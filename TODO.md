@@ -58,6 +58,11 @@
 - [x] **AutoJs6 6.8+ / Rhino 兼容测试计划与外部依据**
   - `docs/rhino-compatibility-test-plan.md` 记录官方 Rhino fork/JAR、AutoJs6 6.8.1 最终版本边界、语言/宿主/设备分层测试矩阵、项目当前 Expo Android 配置及构建差距；实际目标设备、JAR 和插件的运行时结果仍待授权环境验证。
 
+## 自动化构建与测试
+
+- [ ] **GitHub Actions CI（已配置，待首次运行验证）**
+  - `.github/workflows/ci.yml` 在推送 `main`、面向 `main` 的 Pull Request 和手动触发时使用 Node.js 22、pnpm 9.12.0 与冻结锁文件安装依赖，运行类型检查、lint、Vitest、Express/tRPC 服务端构建和 Expo Web 静态导出；流程只读仓库内容，不使用 secrets，也不生成 Android/iOS 原生安装包。首次 GitHub Actions 运行成功后再更新状态。
+
 ## MCP 规范参考
 
 - [x] **官方协议实现依据已记录**
