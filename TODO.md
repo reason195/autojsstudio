@@ -60,8 +60,8 @@
 
 ## 自动化构建与测试
 
-- [ ] **GitHub Actions CI（已配置，待首次运行验证）**
-  - `.github/workflows/ci.yml` 在推送 `main`、面向 `main` 的 Pull Request 和手动触发时使用 Node.js 22、pnpm 9.12.0 与冻结锁文件安装依赖，运行类型检查、lint、Vitest、Express/tRPC 服务端构建和 Expo Web 静态导出；流程只读仓库内容，不使用 secrets，也不生成 Android/iOS 原生安装包。首次 GitHub Actions 运行成功后再更新状态。
+- [x] **GitHub Actions CI（首次云端运行通过）**
+  - `.github/workflows/ci.yml` 在推送 `main`、面向 `main` 的 Pull Request 和手动触发时使用 Node.js 22、pnpm 9.12.0 与冻结锁文件安装依赖，运行类型检查、lint、Vitest、Express/tRPC 服务端构建和 Expo Web 静态导出；首次 GitHub Actions 运行 `47904073829` 全部通过。流程只读仓库内容，不使用 secrets，也不生成 Android/iOS 原生安装包。
 
 ## MCP 规范参考
 
