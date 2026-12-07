@@ -51,8 +51,18 @@ server/
 lib/studio/sample-project.ts      # 本地示例流程
 docs/mcp-protocol-notes.md       # 官方协议实现依据
 docs/native-blueprint.md          # 原生实现蓝图（非 Gradle 工程）
+scripts/withAndroidUploadSigning.js # Expo config plugin；仅 CI 签名构建配置 Play upload key
+.github/workflows/android-play-aab.yml # main-only 手动构建签名 AAB artifact
+docs/android-play-release.md      # Play upload secrets 与 AAB 发布说明
 tests/                            # Vitest 单元与 mock 测试
 ```
+
+## Android 发布与签名
+
+- 个人用途 APK 仍通过 Expo Dashboard 的 Android APK (Personal Use) 构建流程生成；Sandbox 中的服务端 `pnpm build` 不是 APK 构建。
+- Google Play AAB 由 `.github/workflows/android-play-aab.yml` 在 `main` 上手动构建；`app.config.ts` 校验 `ANDROID_VERSION_CODE` 并写入 Android `versionCode`，本地 config plugin 仅为该 CI 签名任务注入 upload-key signing config。
+- 新应用的 RSA-2048 JKS upload keystore 已在仓库外生成；GitHub `android-production` Environment 已限制到 `main` 并配置四个上传签名 secrets。私钥及含凭证文件不入库。
+- 尚未完成 Play Console 的上传证书登记，也尚未生成 AAB 工件；不得把未登记证书描述为可直接向 Play 上传。
 
 ## 当前阶段交付
 

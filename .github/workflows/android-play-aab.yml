@@ -1,0 +1,109 @@
+name: Android Play AAB
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: Android versionCode, greater than every version already uploaded to Play
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-play-aab
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build signed Google Play AAB
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: android-production
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      ANDROID_VERSION_CODE: ${{ inputs.version_code }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9.12.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Android project
+        run: CI=1 pnpm exec expo prebuild --platform android --clean --no-install
+
+      - name: Validate and decode Google Play upload keystore
+        shell: bash
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ANDROID_UPLOAD_KEYSTORE_BASE64:-}" ]]; then
+            echo "::error::Missing environment secret ANDROID_UPLOAD_KEYSTORE_BASE64"
+            exit 1
+          fi
+          if [[ -z "${ANDROID_UPLOAD_KEYSTORE_PASSWORD:-}" ]]; then
+            echo "::error::Missing environment secret ANDROID_UPLOAD_KEYSTORE_PASSWORD"
+            exit 1
+          fi
+          if [[ -z "${ANDROID_UPLOAD_KEY_ALIAS:-}" ]]; then
+            echo "::error::Missing environment secret ANDROID_UPLOAD_KEY_ALIAS"
+            exit 1
+          fi
+          if [[ -z "${ANDROID_UPLOAD_KEY_PASSWORD:-}" ]]; then
+            echo "::error::Missing environment secret ANDROID_UPLOAD_KEY_PASSWORD"
+            exit 1
+          fi
+          printf '%s' "$ANDROID_UPLOAD_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-upload-key.jks"
+          if [[ ! -s "$RUNNER_TEMP/android-upload-key.jks" ]]; then
+            echo "::error::Decoded upload keystore is empty"
+            exit 1
+          fi
+          chmod 600 "$RUNNER_TEMP/android-upload-key.jks"
+          printf 'ANDROID_KEYSTORE_FILE=%s\n' "$RUNNER_TEMP/android-upload-key.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed Google Play AAB
+        working-directory: android
+        env:
+          ANDROID_RELEASE_SIGNING_REQUIRED: "true"
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ANDROID_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ANDROID_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:bundleRelease
+
+      - name: Upload signed AAB artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: autojsstudio-play-aab-v${{ inputs.version_code }}-${{ github.run_number }}
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

@@ -26,6 +26,15 @@ const bundleId =
 const timestamp = bundleId.split(".").pop()?.replace(/^t/, "") ?? "";
 const schemeFromBundleId = `manus${timestamp}`;
 
+const androidVersionCodeInput = process.env.ANDROID_VERSION_CODE ?? "1";
+if (!/^[1-9]\d*$/.test(androidVersionCodeInput)) {
+  throw new Error("ANDROID_VERSION_CODE must be a positive integer.");
+}
+const androidVersionCode = Number(androidVersionCodeInput);
+if (!Number.isSafeInteger(androidVersionCode)) {
+  throw new Error("ANDROID_VERSION_CODE must be a safe integer.");
+}
+
 const env = {
   // App branding - update these values directly (do not use env vars)
   appName: "AutoJs6 Mobile Studio",
@@ -85,6 +94,7 @@ const config: ExpoConfig = {
     },
     predictiveBackGestureEnabled: false,
     package: env.androidPackage,
+    versionCode: androidVersionCode,
     permissions: ["POST_NOTIFICATIONS"],
     intentFilters: [
       {
@@ -106,6 +116,7 @@ const config: ExpoConfig = {
     favicon: "./assets/images/favicon.png",
   },
   plugins: [
+    "./scripts/withAndroidUploadSigning.js",
     "expo-asset",
     "expo-router",
     [

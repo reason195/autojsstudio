@@ -63,6 +63,15 @@
 - [x] **GitHub Actions CI（首次云端运行通过）**
   - `.github/workflows/ci.yml` 在推送 `main`、面向 `main` 的 Pull Request 和手动触发时使用 Node.js 22、pnpm 9.12.0 与冻结锁文件安装依赖，运行类型检查、lint、Vitest、Express/tRPC 服务端构建和 Expo Web 静态导出；首次 GitHub Actions 运行 `47904073829` 全部通过。流程只读仓库内容，不使用 secrets，也不生成 Android/iOS 原生安装包。
 
+## Android 发布包与签名
+
+- [x] **Google Play AAB 上传签名基础设施**
+  - Expo 配置从 `ANDROID_VERSION_CODE` 读取正整数并写入 Android `versionCode`；本地 config plugin 已通过 Expo Android prebuild 验证，可在签名构建时将 upload-key 配置注入 Gradle。GitHub Actions 工作流手动运行、仅限 `main`，`android-production` 环境也仅允许 `main` 并已配置四个 upload-key secrets。新应用使用 RSA-2048 JKS 上传密钥，alias 为 `autojsstudio-upload`；私钥和凭证备份在仓库之外。`pnpm check`、`pnpm lint`、`pnpm test` 均通过（5 个测试文件通过、1 个跳过；61 项通过、1 项跳过）。
+- [ ] **新应用 Play Console 上传证书登记与签名 AAB 工件**
+  - 仍须在 Play Console 创建应用并登记公开 PEM 上传证书；之后才能向 Play 上传 AAB。AAB 工作流工件尚未生成、尚未上传或发布。
+- [ ] **个人用途 Android APK**
+  - 仍须在 Expo Dashboard 选择 Android APK (Personal Use) 并启动构建；Sandbox 中的 `pnpm build` 不是 APK。完成后从 Dashboard 下载 APK。
+
 ## MCP 规范参考
 
 - [x] **官方协议实现依据已记录**
