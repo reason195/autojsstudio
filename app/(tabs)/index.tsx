@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Modal,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -16,7 +17,11 @@ import { parseDevicePluginStatuses } from "@/lib/mcp/device-info";
 import { sampleProject } from "@/lib/studio/sample-project";
 import { aiProjectSchema } from "@/lib/autojs/ai-schema";
 import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
-import { trpc } from "@/lib/trpc";
+import AiServiceSettings from "@/components/studio/AiServiceSettings";
+import {
+  AiServiceNotConfiguredError,
+  rewriteProjectWithUserConfig,
+} from "@/lib/autojs/direct-rewrite";
 
 const C = {
   bg: "#09100E",
@@ -118,17 +123,26 @@ export default function HomeScreen() {
   const [project, setProject] = useState(sampleProject);
   const [plugins, setPlugins] = useState<DevicePlugins>(emptyPlugins);
   const [bridgeReady, setBridgeReady] = useState(false);
-  const rewrite = trpc.autojs.rewrite.useMutation();
+  const [rewriting, setRewriting] = useState(false);
+  const [aiSettingsVisible, setAiSettingsVisible] = useState(false);
   const code = useMemo(() => generateCode(project), [project]);
   const diagnostics = useMemo(() => diagnoseScript(code, plugins), [code, plugins]);
   const send = async () => {
+    setRewriting(true);
     try {
       const safeProject = aiProjectSchema.parse(project);
-      const result = await rewrite.mutateAsync({ prompt, project: safeProject });
+      const result = await rewriteProjectWithUserConfig({ prompt, project: safeProject });
       setProject(result.project);
       setNotice(`${result.summary} · 已通过 Block DSL 安全校验`);
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : "AI 改写失败；当前项目未更改。");
+      if (error instanceof AiServiceNotConfiguredError) {
+        setNotice(error.message);
+        setAiSettingsVisible(true);
+      } else {
+        setNotice(error instanceof Error ? error.message : "AI 改写失败；当前项目未更改。");
+      }
+    } finally {
+      setRewriting(false);
     }
   };
   const run = () => setNotice(bridgeReady
@@ -155,6 +169,14 @@ export default function HomeScreen() {
         >
           <View style={[s.dot, bridgeReady && { backgroundColor: C.lime }]} />
           <Text style={s.devicePillText}>{bridgeReady ? "Bridge 已响应" : "未连接"}</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          onPress={() => setAiSettingsVisible(true)}
+          accessibilityRole="button"
+          accessibilityLabel="AI 服务设置"
+          style={{ width: 32, height: 32, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center" }}
+        >
+          <Text style={{ color: C.lime, fontSize: 16, fontWeight: "700" }}>⚙</Text>
         </TouchableOpacity>
       </View>
       {notice ? (
@@ -187,7 +209,7 @@ export default function HomeScreen() {
               <SectionHead
                 eyebrow="NATURAL LANGUAGE"
                 title="描述你的自动化"
-                right={rewrite.isPending ? "正在改写…" : "AI 改写需主动触发"}
+                right={rewriting ? "正在改写…" : "AI 改写需主动触发"}
               />
               <TextInput
                 value={prompt}
@@ -201,14 +223,14 @@ export default function HomeScreen() {
                 AI 仅返回受限 Block DSL；通过结构与表达式校验后才替换当前草稿。不会调用 MCP 或执行脚本。
               </Text>
               <Text style={[s.smallMuted, { marginTop: 8 }]}>
-                点击改写会调用 Manus 内置 AI，并消耗项目 AI allowance / paid WebDev balance；提交前请确认额度可用。
+                提示词和当前积木草稿会直连你配置的模型服务；本应用不经手 API Key。云端服务可能计费。
               </Text>
               <View style={s.promptFoot}>
                 <Text style={s.smallMuted}>
                   建议补充目标 App、退出条件与等待时间
                 </Text>
-                <TouchableOpacity disabled={rewrite.isPending || !prompt.trim()} style={s.primaryButton} onPress={send}>
-                  <Text style={s.primaryButtonText}>{rewrite.isPending ? "AI 改写中…" : "AI 改写积木 ↗"}</Text>
+                <TouchableOpacity disabled={rewriting || !prompt.trim()} style={s.primaryButton} onPress={send}>
+                  <Text style={s.primaryButtonText}>{rewriting ? "AI 改写中…" : "AI 改写积木 ↗"}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -448,6 +470,19 @@ export default function HomeScreen() {
           </TouchableOpacity>
         ))}
       </View>
+      <Modal
+        visible={aiSettingsVisible}
+        animationType="slide"
+        presentationStyle="fullScreen"
+        onRequestClose={() => setAiSettingsVisible(false)}
+      >
+        <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }} edges={["top", "bottom"]}>
+          <AiServiceSettings
+            onBack={() => setAiSettingsVisible(false)}
+            onSaved={() => setNotice("本机 AI 服务已保存；后续改写将直连所选服务。")}
+          />
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }

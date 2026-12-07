@@ -1,7 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import type { InvokeParams, InvokeResult } from "../server/_core/llm";
+import { describe, expect, it } from "vitest";
 import { aiProjectSchema, isSafeCondition, parseAiRewriteContent } from "../lib/autojs/ai-schema";
-import { AUTOJS_REWRITE_MODEL, rewriteProject } from "../server/autojs/rewrite";
 import { sampleProject } from "../lib/studio/sample-project";
 
 const safeSampleProject = aiProjectSchema.parse(sampleProject);
@@ -59,46 +57,5 @@ describe("AI Block DSL security schema", () => {
       root: Array.from({ length: 81 }, (_, index) => ({ id: `block-${index}`, type: "back" })),
     };
     expect(aiProjectSchema.safeParse(tooMany).success).toBe(false);
-  });
-});
-
-describe("server AI rewrite route logic", () => {
-  it("validates model availability and parses mocked output without a live model call", async () => {
-    const mockResponse: InvokeResult = {
-      id: "mock",
-      created: 0,
-      model: AUTOJS_REWRITE_MODEL,
-      choices: [{ index: 0, message: { role: "assistant" as const, content: JSON.stringify(goodResponse) }, finish_reason: "stop" }],
-      usage: { prompt_tokens: 10, completion_tokens: 20, total_tokens: 30 },
-    };
-    const invoke = vi.fn(async (_params: InvokeParams) => mockResponse);
-    const getModels = vi.fn(async () => ({
-      object: "list" as const,
-      data: [{ id: AUTOJS_REWRITE_MODEL, object: "model" as const, created: 0, owned_by: "test" }],
-    }));
-    const result = await rewriteProject(
-      { prompt: "点击签到", project: safeSampleProject },
-      { getModels, invoke },
-    );
-    expect(result.project.root).toHaveLength(2);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke.mock.calls[0]?.[0]).toMatchObject({ model: AUTOJS_REWRITE_MODEL, max_tokens: 2400 });
-  });
-
-  it("does not invoke completion when model is absent from the live project catalog", async () => {
-    const invoke = vi.fn();
-    await expect(
-      rewriteProject(
-        { prompt: "改写", project: safeSampleProject },
-        {
-          getModels: async () => ({ object: "list", data: [] }),
-          invoke: async (_params: InvokeParams) => {
-            invoke();
-            throw new Error("must not invoke without a catalog match");
-          },
-        },
-      ),
-    ).rejects.toThrow(AUTOJS_REWRITE_MODEL);
-    expect(invoke).not.toHaveBeenCalled();
   });
 });
