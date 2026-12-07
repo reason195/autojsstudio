@@ -1,0 +1,585 @@
+export const CURRENT_MCP_PROTOCOL = "2026-07-28";
+export const LEGACY_MCP_PROTOCOL = "2025-11-25";
+const LEGACY_VERSIONS = new Set(["2025-11-25", "2025-06-18", "2025-03-26"]);
+const CLIENT_INFO = { name: "AutoJs6MobileStudio", version: "0.2.0" };
+
+type JsonRecord = Record<string, unknown>;
+type McpResult = JsonRecord;
+export type ProtocolMode = "modern" | "legacy";
+export type McpTool = {
+  name: string;
+  description?: string;
+  inputSchema: JsonRecord;
+};
+type ParamHeaderDescriptor = {
+  path: string[];
+  headerName: string;
+  valueType: "string" | "integer" | "boolean";
+};
+export type McpRequestPreview = {
+  endpoint: string;
+  operation: string;
+  toolName?: string;
+  parameterJson: string;
+  headers: Record<string, string>;
+  requestBodies: Array<{ title: string; body: string }>;
+};
+
+export class McpClientError extends Error {
+  readonly status?: number;
+  readonly rpcCode?: number;
+  readonly supportedVersions?: string[];
+  readonly legacyCompatible: boolean;
+
+  constructor(
+    message: string,
+    options: { status?: number; rpcCode?: number; supportedVersions?: string[]; legacyCompatible?: boolean } = {},
+  ) {
+    super(message);
+    this.name = "McpClientError";
+    this.status = options.status;
+    this.rpcCode = options.rpcCode;
+    this.supportedVersions = options.supportedVersions;
+    this.legacyCompatible = options.legacyCompatible ?? false;
+  }
+}
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function validateMcpEndpoint(input: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(input.trim());
+  } catch {
+    throw new McpClientError("请输入完整的 http:// 或 https:// MCP Bridge 地址。");
+  }
+  if (!(["http:", "https:"].includes(parsed.protocol)) || !parsed.hostname || parsed.username || parsed.password || parsed.hash) {
+    throw new McpClientError("Bridge 地址必须是有效的 HTTP(S) endpoint，且不能在 URL 中嵌入账号、密码或片段。");
+  }
+  return parsed.toString().replace(/\/$/, "");
+}
+
+function safeMeta(protocolVersion: string) {
+  return {
+    "io.modelcontextprotocol/protocolVersion": protocolVersion,
+    "io.modelcontextprotocol/clientInfo": CLIENT_INFO,
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+}
+
+export function buildModernRequest(
+  method: string,
+  params: JsonRecord,
+  protocolVersion = CURRENT_MCP_PROTOCOL,
+  id = 1,
+): JsonRecord {
+  return {
+    jsonrpc: "2.0",
+    id,
+    method,
+    params: { ...params, _meta: safeMeta(protocolVersion) },
+  };
+}
+
+function isHttpToken(value: string): boolean {
+  return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(value);
+}
+
+function inspectHeaderExtensions(schema: unknown): { descriptors: ParamHeaderDescriptor[]; error?: string } {
+  const descriptors: ParamHeaderDescriptor[] = [];
+  const names = new Set<string>();
+  let error: string | undefined;
+
+  const visit = (node: unknown, path: string[], staticallyReachable: boolean) => {
+    if (error || !isRecord(node)) return;
+    if (Object.prototype.hasOwnProperty.call(node, "x-mcp-header")) {
+      const headerName = node["x-mcp-header"];
+      const valueType = node.type;
+      if (!staticallyReachable) error = "x-mcp-header is not reachable through object properties";
+      else if (typeof headerName !== "string" || !isHttpToken(headerName)) error = "invalid x-mcp-header field name";
+      else if (!["string", "integer", "boolean"].includes(String(valueType))) error = "x-mcp-header supports only string, integer, or boolean fields";
+      else if (names.has(headerName.toLowerCase())) error = "duplicate x-mcp-header field name";
+      else {
+        names.add(headerName.toLowerCase());
+        descriptors.push({ path, headerName, valueType: valueType as ParamHeaderDescriptor["valueType"] });
+      }
+    }
+
+    const properties = node.properties;
+    if (isRecord(properties)) {
+      for (const [key, value] of Object.entries(properties)) visit(value, [...path, key], staticallyReachable);
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (key === "properties" || key === "x-mcp-header") continue;
+      if (Array.isArray(value)) {
+        for (const item of value) visit(item, path, false);
+      } else if (isRecord(value)) {
+        visit(value, path, false);
+      }
+    }
+  };
+
+  visit(schema, [], true);
+  return { descriptors, error };
+}
+
+export function validateToolDefinition(value: unknown): value is McpTool {
+  if (!isRecord(value) || typeof value.name !== "string" || !value.name.trim() || !isRecord(value.inputSchema)) return false;
+  const inspected = inspectHeaderExtensions(value.inputSchema);
+  if (inspected.error) return false;
+  return value.description === undefined || typeof value.description === "string";
+}
+
+function encodeBase64Utf8(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let output = "";
+  for (let index = 0; index < bytes.length; index += 3) {
+    const a = bytes[index] ?? 0;
+    const hasB = index + 1 < bytes.length;
+    const hasC = index + 2 < bytes.length;
+    const b = hasB ? bytes[index + 1] : 0;
+    const c = hasC ? bytes[index + 2] : 0;
+    output += alphabet[a >> 2];
+    output += alphabet[((a & 3) << 4) | (b >> 4)];
+    output += hasB ? alphabet[((b & 15) << 2) | (c >> 6)] : "=";
+    output += hasC ? alphabet[c & 63] : "=";
+  }
+  return output;
+}
+
+export function encodeMcpHeaderValue(value: string): string {
+  const unsafe =
+    !/^[\x20-\x7E\t]*$/.test(value) ||
+    /^\s|\s$/.test(value) ||
+    (value.startsWith("=?base64?") && value.endsWith("?="));
+  return unsafe ? `=?base64?${encodeBase64Utf8(value)}?=` : value;
+}
+
+function getOwnPath(value: unknown, path: string[]): unknown {
+  let current: unknown = value;
+  for (const segment of path) {
+    if (!isRecord(current) || !Object.prototype.hasOwnProperty.call(current, segment)) return undefined;
+    current = current[segment];
+  }
+  return current;
+}
+
+export function getMcpParameterHeaders(tool: McpTool, args: JsonRecord): Record<string, string> {
+  const inspected = inspectHeaderExtensions(tool.inputSchema);
+  if (inspected.error) throw new McpClientError(`工具 schema 不合法：${inspected.error}`);
+  const result: Record<string, string> = {};
+  for (const descriptor of inspected.descriptors) {
+    const value = getOwnPath(args, descriptor.path);
+    if (value === undefined || value === null) continue;
+    let text: string;
+    if (descriptor.valueType === "string" && typeof value === "string") text = value;
+    else if (descriptor.valueType === "integer" && typeof value === "number" && Number.isSafeInteger(value)) text = String(value);
+    else if (descriptor.valueType === "boolean" && typeof value === "boolean") text = value ? "true" : "false";
+    else throw new McpClientError(`参数 ${descriptor.path.join(".")} 与 x-mcp-header schema 类型不匹配。`);
+    result[`Mcp-Param-${descriptor.headerName}`] = encodeMcpHeaderValue(text);
+  }
+  return result;
+}
+
+function parseSseMessages(text: string): unknown[] {
+  const messages: unknown[] = [];
+  for (const event of text.split(/\r?\n\r?\n/)) {
+    const data = event
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).replace(/^ /, ""))
+      .join("\n");
+    if (!data || data === "[DONE]") continue;
+    try {
+      messages.push(JSON.parse(data) as unknown);
+    } catch {
+      throw new McpClientError("Bridge 返回无法解析的 SSE 数据。");
+    }
+  }
+  return messages;
+}
+
+function parseResponsePayload(text: string, contentType: string): unknown[] {
+  if (!text.trim()) return [];
+  if (contentType.toLowerCase().includes("text/event-stream") || /^\s*(?:id|event|data):/m.test(text)) {
+    return parseSseMessages(text);
+  }
+  try {
+    return [JSON.parse(text) as unknown];
+  } catch {
+    throw new McpClientError("Bridge 返回的响应既不是 JSON，也不是有效 SSE。");
+  }
+}
+
+function supportedVersionsFrom(value: unknown): string[] | undefined {
+  if (!isRecord(value) || !isRecord(value.error) || !isRecord(value.error.data)) return undefined;
+  const supported = value.error.data.supported;
+  return Array.isArray(supported) && supported.every((version) => typeof version === "string")
+    ? supported
+    : undefined;
+}
+
+function getRpcError(value: unknown): { message: string; code?: number } | undefined {
+  if (!isRecord(value) || !isRecord(value.error)) return undefined;
+  return {
+    message: typeof value.error.message === "string" ? value.error.message : "MCP JSON-RPC error",
+    code: typeof value.error.code === "number" ? value.error.code : undefined,
+  };
+}
+
+function findRpcMessage(messages: unknown[], id?: number): JsonRecord | undefined {
+  for (const value of messages) {
+    if (!isRecord(value)) continue;
+    if (id === undefined || value.id === id) return value;
+  }
+  return undefined;
+}
+
+function legacyEnvelope(method: string, params: JsonRecord, id: number): JsonRecord {
+  return { jsonrpc: "2.0", id, method, params };
+}
+
+function getToolList(result: unknown): McpTool[] {
+  if (!isRecord(result) || !Array.isArray(result.tools)) {
+    throw new McpClientError("Bridge 的 tools/list 响应缺少 tools 数组。");
+  }
+  const tools: McpTool[] = [];
+  for (const candidate of result.tools) {
+    if (!validateToolDefinition(candidate)) {
+      const name = isRecord(candidate) && typeof candidate.name === "string" ? candidate.name : "(unknown)";
+      console.warn(`MCP tool excluded because its definition or x-mcp-header schema is invalid: ${name}`);
+      continue;
+    }
+    tools.push(candidate);
+  }
+  return tools;
+}
+
+export class McpClient {
+  readonly endpoint: string;
+  private readonly bearerToken?: string;
+  private readonly timeoutMs: number;
+  private readonly fetcher: typeof fetch;
+  private requestId = 1;
+  private legacySessionId?: string;
+  private legacyProtocolVersion?: string;
+
+  constructor(options: { endpoint: string; bearerToken?: string; timeoutMs?: number; fetcher?: typeof fetch }) {
+    this.endpoint = validateMcpEndpoint(options.endpoint);
+    this.bearerToken = options.bearerToken?.trim() || undefined;
+    this.timeoutMs = Math.max(1_000, Math.min(options.timeoutMs ?? 15_000, 60_000));
+    this.fetcher = options.fetcher ?? fetch;
+  }
+
+  private nextId(): number {
+    this.requestId += 1;
+    return this.requestId;
+  }
+
+  private authHeaders(): Record<string, string> {
+    return this.bearerToken ? { Authorization: `Bearer ${this.bearerToken}` } : {};
+  }
+
+  private async post(
+    body: JsonRecord,
+    headers: Record<string, string>,
+    expectedId?: number,
+    allowEmpty = false,
+  ): Promise<{ result?: unknown; response: Response; message?: JsonRecord }> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let response: Response;
+    let text: string;
+    try {
+      response = await this.fetcher(this.endpoint, {
+        method: "POST",
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          ...this.authHeaders(),
+          ...headers,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      text = await response.text();
+    } catch (error) {
+      const timedOut = controller.signal.aborted;
+      throw new McpClientError(timedOut ? "MCP Bridge 请求超时。" : `无法连接 MCP Bridge：${error instanceof Error ? error.message : "网络错误"}`);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    let messages: unknown[];
+    try {
+      messages = parseResponsePayload(text, response.headers.get("content-type") ?? "");
+    } catch (error) {
+      if (response.ok) throw error;
+      messages = [];
+    }
+    const message = findRpcMessage(messages, expectedId);
+    const errorInfo = message ? getRpcError(message) : undefined;
+    if (!response.ok) {
+      const modernError = Boolean(errorInfo);
+      const versions = message ? supportedVersionsFrom(message) : undefined;
+      throw new McpClientError(
+        errorInfo?.message ?? `MCP Bridge HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`,
+        {
+          status: response.status,
+          rpcCode: errorInfo?.code,
+          supportedVersions: versions,
+          legacyCompatible: !modernError && [400, 404, 405].includes(response.status),
+        },
+      );
+    }
+    if (errorInfo) {
+      throw new McpClientError(errorInfo.message, {
+        status: response.status,
+        rpcCode: errorInfo.code,
+        supportedVersions: message ? supportedVersionsFrom(message) : undefined,
+      });
+    }
+    if (allowEmpty && (response.status === 202 || !text.trim())) return { response };
+    if (!message || !Object.prototype.hasOwnProperty.call(message, "result")) {
+      throw new McpClientError("MCP Bridge 响应中缺少对应的 JSON-RPC result。");
+    }
+    return { result: message.result, response, message };
+  }
+
+  previewDiscovery(mode: ProtocolMode, protocolVersion = CURRENT_MCP_PROTOCOL): McpRequestPreview {
+    const hiddenAuth: Record<string, string> = this.bearerToken
+      ? { Authorization: "Bearer [已配置，隐藏]" }
+      : {};
+    if (mode === "modern") {
+      const body = buildModernRequest("tools/list", {}, protocolVersion, this.requestId + 1);
+      return {
+        endpoint: this.endpoint,
+        operation: "tools/list",
+        parameterJson: "{}",
+        headers: {
+          ...hiddenAuth,
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": protocolVersion,
+          "Mcp-Method": "tools/list",
+        },
+        requestBodies: [{ title: "POST tools/list", body: JSON.stringify(body, null, 2) }],
+      };
+    }
+    const initialize = legacyEnvelope("initialize", {
+      protocolVersion: LEGACY_MCP_PROTOCOL,
+      capabilities: {},
+      clientInfo: CLIENT_INFO,
+    }, this.requestId + 1);
+    const initialized = { jsonrpc: "2.0", method: "notifications/initialized" };
+    const list = legacyEnvelope("tools/list", {}, this.requestId + 2);
+    return {
+      endpoint: this.endpoint,
+      operation: "legacy initialize → tools/list",
+      parameterJson: "{}",
+      headers: {
+        ...hiddenAuth,
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "(initialize 后按协商版本发送)",
+        "MCP-Session-Id": "(若服务端返回则后续请求携带)",
+      },
+      requestBodies: [
+        { title: "1. initialize（不带版本/会话 header）", body: JSON.stringify(initialize, null, 2) },
+        { title: "2. notifications/initialized（initialize 成功后）", body: JSON.stringify(initialized, null, 2) },
+        { title: "3. tools/list（使用协商版本及可选 session ID）", body: JSON.stringify(list, null, 2) },
+      ],
+    };
+  }
+
+  async listTools(mode: ProtocolMode, protocolVersion = CURRENT_MCP_PROTOCOL): Promise<McpTool[]> {
+    if (mode === "legacy") {
+      await this.initializeLegacy();
+      const notificationHeaders: Record<string, string> = {
+        "MCP-Protocol-Version": this.legacyProtocolVersion!,
+      };
+      if (this.legacySessionId) notificationHeaders["MCP-Session-Id"] = this.legacySessionId;
+      await this.post(
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        notificationHeaders,
+        undefined,
+        true,
+      );
+      const id = this.nextId();
+      const headers: Record<string, string> = { "MCP-Protocol-Version": this.legacyProtocolVersion! };
+      if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
+      const response = await this.post(legacyEnvelope("tools/list", {}, id), headers, id);
+      return getToolList(response.result);
+    }
+
+    const id = this.nextId();
+    const body = buildModernRequest("tools/list", {}, protocolVersion, id);
+    const response = await this.post(
+      body,
+      {
+        "MCP-Protocol-Version": protocolVersion,
+        "Mcp-Method": "tools/list",
+      },
+      id,
+    );
+    return getToolList(response.result);
+  }
+
+  private async initializeLegacy(): Promise<void> {
+    if (this.legacyProtocolVersion) return;
+    const id = this.nextId();
+    const body = legacyEnvelope("initialize", {
+      protocolVersion: LEGACY_MCP_PROTOCOL,
+      capabilities: {},
+      clientInfo: CLIENT_INFO,
+    }, id);
+    const response = await this.post(body, {}, id);
+    if (!isRecord(response.result) || typeof response.result.protocolVersion !== "string") {
+      throw new McpClientError("Legacy initialize 响应缺少协商的 protocolVersion。");
+    }
+    const selected = response.result.protocolVersion;
+    if (!LEGACY_VERSIONS.has(selected)) {
+      throw new McpClientError(`Bridge 协商了尚未支持的旧协议版本 ${selected}。`);
+    }
+    this.legacyProtocolVersion = selected;
+    const sessionId = response.response.headers.get("mcp-session-id");
+    if (sessionId) this.legacySessionId = sessionId;
+  }
+
+  previewToolCall(
+    tool: McpTool,
+    args: JsonRecord,
+    mode: ProtocolMode,
+    protocolVersion = CURRENT_MCP_PROTOCOL,
+  ): McpRequestPreview {
+    const id = this.requestId + 1;
+    const headers: Record<string, string> = {
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+      ...(this.bearerToken ? { Authorization: "Bearer [已配置，隐藏]" } : {}),
+    };
+    const body = mode === "modern"
+      ? buildModernRequest("tools/call", { name: tool.name, arguments: args }, protocolVersion, id)
+      : legacyEnvelope("tools/call", { name: tool.name, arguments: args }, id);
+    if (mode === "modern") {
+      headers["MCP-Protocol-Version"] = protocolVersion;
+      headers["Mcp-Method"] = "tools/call";
+      headers["Mcp-Name"] = encodeMcpHeaderValue(tool.name);
+      Object.assign(headers, getMcpParameterHeaders(tool, args));
+    } else {
+      if (!this.legacyProtocolVersion) throw new McpClientError("旧版 Bridge 尚未通过初始化流程，请先确认并发现工具。");
+      headers["MCP-Protocol-Version"] = this.legacyProtocolVersion;
+      if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
+    }
+    return {
+      endpoint: this.endpoint,
+      operation: "tools/call",
+      toolName: tool.name,
+      parameterJson: JSON.stringify(args, null, 2),
+      headers,
+      requestBodies: [{ title: "POST tools/call", body: JSON.stringify(body, null, 2) }],
+    };
+  }
+
+  async callTool(
+    tool: McpTool,
+    args: JsonRecord,
+    mode: ProtocolMode,
+    protocolVersion = CURRENT_MCP_PROTOCOL,
+  ): Promise<McpResult> {
+    const id = this.nextId();
+    const headers: Record<string, string> = {};
+    let body: JsonRecord;
+    if (mode === "modern") {
+      body = buildModernRequest("tools/call", { name: tool.name, arguments: args }, protocolVersion, id);
+      headers["MCP-Protocol-Version"] = protocolVersion;
+      headers["Mcp-Method"] = "tools/call";
+      headers["Mcp-Name"] = encodeMcpHeaderValue(tool.name);
+      Object.assign(headers, getMcpParameterHeaders(tool, args));
+    } else {
+      if (!this.legacyProtocolVersion) throw new McpClientError("Legacy session 尚未初始化；请先通过确认流程发现工具。");
+      body = legacyEnvelope("tools/call", { name: tool.name, arguments: args }, id);
+      headers["MCP-Protocol-Version"] = this.legacyProtocolVersion;
+      if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
+    }
+    const response = await this.post(body, headers, id);
+    if (!isRecord(response.result)) throw new McpClientError("MCP tools/call result 不是对象。");
+    return response.result;
+  }
+}
+
+export function isScriptExecutionTool(toolName: string): boolean {
+  return /(?:script.*(?:run|exec|execute)|(?:run|exec|execute).*script)/i.test(toolName);
+}
+
+export function isWriteLikeTool(toolName: string): boolean {
+  return /(?:write|save|delete|remove|update|create|move|install|run|exec|execute|send|tap|click|swipe)/i.test(toolName);
+}
+
+function findStringByKey(value: unknown, keyPattern: RegExp): string | undefined {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findStringByKey(item, keyPattern);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  for (const [key, child] of Object.entries(value)) {
+    if (keyPattern.test(key) && typeof child === "string" && child.trim()) return child;
+  }
+  for (const child of Object.values(value)) {
+    const found = findStringByKey(child, keyPattern);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+export function getScriptExecutionDetails(args: JsonRecord): { path?: string; script?: string } {
+  return {
+    path: findStringByKey(args, /^(?:path|file|filepath|file_path|targetpath|target_path|uri)$/i),
+    script: findStringByKey(args, /^(?:script|scripttext|script_text|code|source|content)$/i),
+  };
+}
+
+export type PreparedToolAction = {
+  preview: McpRequestPreview;
+  tool: McpTool;
+  args: JsonRecord;
+  confirm: () => Promise<McpResult>;
+  cancel: () => void;
+};
+
+export function prepareToolAction(
+  client: McpClient,
+  tool: McpTool,
+  args: JsonRecord,
+  mode: ProtocolMode,
+  protocolVersion = CURRENT_MCP_PROTOCOL,
+): PreparedToolAction {
+  const snapshot = JSON.parse(JSON.stringify(args)) as JsonRecord;
+  const preview = client.previewToolCall(tool, snapshot, mode, protocolVersion);
+  if (isScriptExecutionTool(tool.name)) {
+    const details = getScriptExecutionDetails(snapshot);
+    if (!details.path || !details.script) {
+      throw new McpClientError("脚本运行工具必须在调用参数中包含目标路径和完整脚本文本；缺少任一项时不允许调用。");
+    }
+  }
+  let state: "pending" | "confirmed" | "cancelled" = "pending";
+  return {
+    preview,
+    tool,
+    args: snapshot,
+    confirm: async () => {
+      if (state !== "pending") throw new McpClientError("此 MCP 确认已使用或取消，请重新发起调用。");
+      state = "confirmed";
+      return client.callTool(tool, snapshot, mode, protocolVersion);
+    },
+    cancel: () => {
+      if (state === "pending") state = "cancelled";
+    },
+  };
+}

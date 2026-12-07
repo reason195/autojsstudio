@@ -1,0 +1,236 @@
+import { z } from "zod";
+
+const blockTypes = [
+  "waitForAccessibility",
+  "sleep",
+  "keepAwake",
+  "back",
+  "home",
+  "intent",
+  "clickSelector",
+  "swipe",
+  "ocr",
+  "findColor",
+  "findMultiColors",
+  "barcodeDetectAll",
+  "yoloDetect",
+  "if",
+  "forOf",
+  "whileGuard",
+  "tryCatch",
+  "flow",
+  "mailSend",
+] as const;
+
+export type AiBlockType = (typeof blockTypes)[number];
+export type AiBlock = {
+  id: string;
+  type: AiBlockType;
+  params?: Record<string, string | number | boolean>;
+  body?: AiBlock[];
+  else?: AiBlock[];
+  catch?: AiBlock[];
+};
+
+const paramValueSchema = z.union([
+  z.string().max(1200),
+  z.number().finite().min(-1_000_000).max(1_000_000),
+  z.boolean(),
+]);
+
+const jsIdentifier = /^[A-Za-z_$][A-Za-z0-9_$]{0,39}$/;
+const safeExpressionCharacters = /^[A-Za-z0-9_$\s.'"!<>=&|()+*%\[\]\-/]+$/;
+const unsafeExpressionTokens =
+  /\b(?:new|this|globalThis|window|document|process|require|eval|Function|constructor|prototype|__proto__|import|fetch|XMLHttpRequest|Java|Packages)\b/i;
+
+export function isSafeCondition(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 160 &&
+    safeExpressionCharacters.test(value) &&
+    !unsafeExpressionTokens.test(value) &&
+    !/\b[A-Za-z_$][A-Za-z0-9_$]*\s*\(/.test(value)
+  );
+}
+
+function isSafeListExpression(value: string): boolean {
+  const trimmed = value.trim();
+  if (jsIdentifier.test(trimmed)) return true;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return (
+      Array.isArray(parsed) &&
+      parsed.length <= 100 &&
+      parsed.every(
+        (item) =>
+          item === null ||
+          typeof item === "string" ||
+          typeof item === "boolean" ||
+          (typeof item === "number" && Number.isFinite(item)),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+const allowedParams: Record<AiBlockType, readonly string[]> = {
+  waitForAccessibility: [],
+  sleep: ["ms"],
+  keepAwake: ["ms"],
+  back: [],
+  home: [],
+  intent: ["url"],
+  clickSelector: ["id", "desc", "text", "timeout"],
+  swipe: ["x1", "y1", "x2", "y2", "duration"],
+  ocr: ["engine"],
+  findColor: ["color", "x", "y", "width", "height"],
+  findMultiColors: ["color", "dx", "dy", "extraColor"],
+  barcodeDetectAll: [],
+  yoloDetect: ["modelDir", "component"],
+  if: ["condition"],
+  forOf: ["item", "list"],
+  whileGuard: ["condition", "max", "interval"],
+  tryCatch: ["error"],
+  flow: ["selector", "timeout"],
+  mailSend: ["to", "subject", "body"],
+};
+
+const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
+  z
+    .object({
+      id: z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$-]{0,39}$/),
+      type: z.enum(blockTypes),
+      params: z.record(z.string(), paramValueSchema).optional(),
+      body: z.array(blockSchema).max(80).optional(),
+      else: z.array(blockSchema).max(80).optional(),
+      catch: z.array(blockSchema).max(80).optional(),
+    })
+    .strict()
+    .superRefine((block, ctx) => {
+      const params = block.params ?? {};
+      const allowed = new Set(allowedParams[block.type]);
+      for (const key of Object.keys(params)) {
+        if (!allowed.has(key)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", key],
+            message: `Unsupported parameter '${key}' for ${block.type}`,
+          });
+        }
+      }
+
+      if (block.type === "if" || block.type === "whileGuard") {
+        const condition = params.condition;
+        if (condition !== undefined && (typeof condition !== "string" || !isSafeCondition(condition))) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "condition"],
+            message: "Condition must use the restricted, non-executable expression syntax",
+          });
+        }
+      }
+
+      if (block.type === "forOf") {
+        if (params.item !== undefined && (typeof params.item !== "string" || !jsIdentifier.test(params.item))) {
+          ctx.addIssue({ code: "custom", path: ["params", "item"], message: "Loop item must be a simple JavaScript identifier" });
+        }
+        if (params.list !== undefined && (typeof params.list !== "string" || !isSafeListExpression(params.list))) {
+          ctx.addIssue({ code: "custom", path: ["params", "list"], message: "Loop list must be an identifier or a JSON scalar array" });
+        }
+      }
+
+      if (block.type === "ocr" && params.engine !== undefined && !["mlkit", "paddle", "rapid"].includes(String(params.engine))) {
+        ctx.addIssue({ code: "custom", path: ["params", "engine"], message: "Unsupported OCR engine" });
+      }
+
+      if (block.type === "intent" && params.url !== undefined &&
+          (typeof params.url !== "string" || !/^https?:\/\//i.test(params.url))) {
+        ctx.addIssue({ code: "custom", path: ["params", "url"], message: "Intent URL must use http or https" });
+      }
+    }),
+);
+
+const moduleSchema = z
+  .object({
+    name: z.string().regex(jsIdentifier),
+    params: z.array(z.string().regex(jsIdentifier)).max(8).optional(),
+    blocks: z.array(blockSchema).max(80),
+  })
+  .strict();
+
+export const aiProjectSchema = z
+  .object({
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,60}$/),
+    name: z.string().trim().min(1).max(80),
+    targetVersion: z.literal("6.8.0+"),
+    runtime: z.literal("Rhino 2.0.0-SNAPSHOT"),
+    root: z.array(blockSchema).min(1).max(80),
+    modules: z.array(moduleSchema).max(20),
+  })
+  .strict()
+  .superRefine((project, ctx) => {
+    const ids = new Set<string>();
+    let count = 0;
+    const visit = (blocks: AiBlock[], depth: number, path: (string | number)[]) => {
+      for (let index = 0; index < blocks.length; index += 1) {
+        const block = blocks[index];
+        const blockPath = [...path, index];
+        count += 1;
+        if (depth > 6) {
+          ctx.addIssue({ code: "custom", path: blockPath, message: "Block nesting exceeds the safe limit" });
+        }
+        if (ids.has(block.id)) {
+          ctx.addIssue({ code: "custom", path: [...blockPath, "id"], message: "Block IDs must be unique" });
+        }
+        ids.add(block.id);
+        visit(block.body ?? [], depth + 1, [...blockPath, "body"]);
+        visit(block.else ?? [], depth + 1, [...blockPath, "else"]);
+        visit(block.catch ?? [], depth + 1, [...blockPath, "catch"]);
+      }
+    };
+    visit(project.root, 1, ["root"]);
+    project.modules.forEach((module, index) => visit(module.blocks, 1, ["modules", index, "blocks"]));
+    if (count > 120) {
+      ctx.addIssue({ code: "custom", path: ["root"], message: "Project exceeds the 120-block limit" });
+    }
+    for (const module of project.modules) {
+      if (new Set(module.params ?? []).size !== (module.params ?? []).length) {
+        ctx.addIssue({ code: "custom", path: ["modules"], message: "Module parameters must be unique" });
+      }
+    }
+  });
+
+export const aiRewriteResponseSchema = z
+  .object({
+    project: aiProjectSchema,
+    summary: z.string().trim().min(1).max(240),
+  })
+  .strict();
+
+export type AiProject = z.infer<typeof aiProjectSchema>;
+export type AiRewriteResponse = z.infer<typeof aiRewriteResponseSchema>;
+
+export function parseAiRewriteContent(text: string): AiRewriteResponse {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  const candidate = fenced?.[1] ?? trimmed;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(candidate);
+  } catch {
+    const first = candidate.indexOf("{");
+    const last = candidate.lastIndexOf("}");
+    if (first < 0 || last <= first) throw new Error("AI 返回内容不是有效 JSON");
+    try {
+      parsed = JSON.parse(candidate.slice(first, last + 1));
+    } catch {
+      throw new Error("AI 返回内容不是有效 JSON");
+    }
+  }
+  const result = aiRewriteResponseSchema.safeParse(parsed);
+  if (!result.success) {
+    throw new Error(`AI 输出未通过 Block DSL 安全校验：${result.error.issues[0]?.message ?? "结构不匹配"}`);
+  }
+  return result.data;
+}

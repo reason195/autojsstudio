@@ -13,6 +13,9 @@ import { diagnoseScript } from "@/lib/autojs/diagnose";
 import { generateCode } from "@/lib/autojs/codegen";
 import { emptyPlugins } from "@/lib/autojs/models";
 import { sampleProject } from "@/lib/studio/sample-project";
+import { aiProjectSchema } from "@/lib/autojs/ai-schema";
+import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
+import { trpc } from "@/lib/trpc";
 
 const C = {
   bg: "#09100E",
@@ -111,10 +114,19 @@ export default function HomeScreen() {
     "进入频道签到，识别倒计时并浏览 15 秒，然后关闭弹窗",
   );
   const [notice, setNotice] = useState("");
-  const code = useMemo(() => generateCode(sampleProject), []);
+  const [project, setProject] = useState(sampleProject);
+  const rewrite = trpc.autojs.rewrite.useMutation();
+  const code = useMemo(() => generateCode(project), [project]);
   const diagnostics = useMemo(() => diagnoseScript(code, emptyPlugins), [code]);
-  const send = () => {
-    setNotice("已展示固定示例流程 · 输入文本不会改写脚本，未调用在线模型");
+  const send = async () => {
+    try {
+      const safeProject = aiProjectSchema.parse(project);
+      const result = await rewrite.mutateAsync({ prompt, project: safeProject });
+      setProject(result.project);
+      setNotice(`${result.summary} · 已通过 Block DSL 安全校验`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "AI 改写失败；当前项目未更改。");
+    }
   };
   const run = () => setNotice("设备尚未连接：脚本仅在本页预览，未发送或执行。");
   return (
@@ -170,7 +182,7 @@ export default function HomeScreen() {
               <SectionHead
                 eyebrow="NATURAL LANGUAGE"
                 title="描述你的自动化"
-                right="本地演示"
+                right={rewrite.isPending ? "正在改写…" : "AI 改写需主动触发"}
               />
               <TextInput
                 value={prompt}
@@ -181,14 +193,17 @@ export default function HomeScreen() {
                 style={s.input}
               />
               <Text style={s.smallMuted}>
-                当前只展示固定模板；输入文本不会改写流程。
+                AI 仅返回受限 Block DSL；通过结构与表达式校验后才替换当前草稿。不会调用 MCP 或执行脚本。
+              </Text>
+              <Text style={[s.smallMuted, { marginTop: 8 }]}>
+                点击改写会调用 Manus 内置 AI，并消耗项目 AI allowance / paid WebDev balance；提交前请确认额度可用。
               </Text>
               <View style={s.promptFoot}>
                 <Text style={s.smallMuted}>
                   建议补充目标 App、退出条件与等待时间
                 </Text>
-                <TouchableOpacity style={s.primaryButton} onPress={send}>
-                  <Text style={s.primaryButtonText}>展示固定样例 ↗</Text>
+                <TouchableOpacity disabled={rewrite.isPending || !prompt.trim()} style={s.primaryButton} onPress={send}>
+                  <Text style={s.primaryButtonText}>{rewrite.isPending ? "AI 改写中…" : "AI 改写积木 ↗"}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -196,7 +211,7 @@ export default function HomeScreen() {
               <View style={s.rowBetween}>
                 <View>
                   <Text style={s.eyebrow}>CURRENT PROJECT</Text>
-                  <Text style={s.projectTitle}>频道签到与弹窗处理</Text>
+                  <Text style={s.projectTitle}>{project.name}</Text>
                 </View>
                 <Tag tone="lime">草稿</Tag>
               </View>
@@ -207,14 +222,14 @@ export default function HomeScreen() {
               </View>
               <View style={s.modeSwitch}>
                 <View style={[s.mode, s.modeActive]}>
-                  <Text style={s.modeActiveText}>Blocks 5</Text>
+                  <Text style={s.modeActiveText}>Blocks {project.root.length}</Text>
                 </View>
                 <View style={s.mode}>
                   <Text style={s.modeText}>JavaScript</Text>
                 </View>
                 <Text style={{ color: C.muted, fontSize: 11 }}>双视图预览</Text>
               </View>
-              {sampleProject.root.slice(0, 4).map((block, index) => (
+              {project.root.slice(0, 4).map((block, index) => (
                 <BlockRow key={block.id} block={block} index={index} />
               ))}
               <TouchableOpacity
@@ -265,7 +280,7 @@ export default function HomeScreen() {
               </Text>
             </View>
             <View style={s.card}>
-              {sampleProject.root.map((block, index) => (
+              {project.root.map((block, index) => (
                 <BlockRow key={block.id} block={block} index={index} />
               ))}
             </View>
@@ -347,28 +362,9 @@ export default function HomeScreen() {
             <SectionHead
               eyebrow="DEVICE BRIDGE"
               title="设备与插件"
-              right="未连接"
+              right="Bridge 状态见下方"
             />
-            <View style={s.deviceCard}>
-              <View style={s.deviceGlyph}>
-                <Text style={{ color: C.lime, fontSize: 24 }}>⌁</Text>
-              </View>
-              <Text style={s.deviceTitle}>尚未连接 AutoJs6</Text>
-              <Text style={s.deviceDesc}>
-                连接 MCP Bridge 后可读取设备信息、插件清单并运行脚本。此 Expo
-                原型不会直接访问 Android。
-              </Text>
-              <TouchableOpacity
-                onPress={() =>
-                  setNotice(
-                    "MCP HTTP/SSE 与 WebSocket 客户端尚未接入。此按钮仅展示连接入口。",
-                  )
-                }
-                style={s.outlineButton}
-              >
-                <Text style={s.outlineText}>＋ 配置 MCP Bridge</Text>
-              </TouchableOpacity>
-            </View>
+            <View style={s.callout}><Text style={s.calloutTitle}>逐次确认，才会发出 Bridge 请求</Text><Text style={s.calloutText}>设备写入和脚本执行都不会由 AI 自动触发；每次调用前展示完整 payload。</Text></View>
             <View style={s.card}>
               <Text style={s.eyebrow}>PLUGIN INVENTORY</Text>
               {(
@@ -407,6 +403,7 @@ export default function HomeScreen() {
             </View>
           </>
         )}
+        <McpBridgePanel visible={panel === "device"} />
         <View style={s.footer}>
           <Text style={s.footerText}>AUTOJS6 MOBILE STUDIO · PROTOTYPE</Text>
           <Text style={s.footerText}>
