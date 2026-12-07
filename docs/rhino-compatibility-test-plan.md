@@ -33,7 +33,7 @@ Mozilla Rhino 的公开兼容性表展示的是其上游发行版对 ECMAScript 
 
 把每个样例保存为单独脚本并用固定的 AutoJs6 APK 执行。语法错误用例必须单独启动，以免一个不支持的语法阻断整组测试。记录 case ID、源文件 SHA-256、AutoJs6 build、Rhino JAR SHA-256、Android API/ABI、插件版本、开始/结束时间、结果和日志。`PASS` 表示这个目标组合通过，不外推到其他 APK、ABI 或插件版本。
 
-**作用域与闭包（`RHI-SCOPE-01`）**：预期断言值依次为 `7,10,inner,outer`；全部断言不抛异常即通过。该纯语言用例不依赖 AutoJs6 宿主全局对象，同时检查捕获变量更新、函数局部遮蔽和块级 `let`：
+**作用域与闭包（`RHI-SCOPE-01`）**：预期断言值依次为 `7,10,inner,outer`；全部断言不抛异常即通过。该纯 ES5 用例不依赖 AutoJs6 宿主全局对象，单独检查捕获变量更新和函数局部遮蔽：
 
 ```javascript
 (function () {
@@ -60,11 +60,20 @@ Mozilla Rhino 的公开兼容性表展示的是其上游发行版对 ECMAScript 
   })();
   equal(name, "outer", "outer binding unchanged");
 
+})();
+```
+
+**块级作用域（`RHI-SCOPE-02`）**：单独测试 `let`；这样即使目标 parser 不支持 `let`，闭包用例仍可独立报告。
+
+```javascript
+(function () {
   {
     let blockOnly = "block";
-    equal(blockOnly, "block", "block binding");
+    if (blockOnly !== "block") throw new Error("block binding value mismatch");
   }
-  equal(typeof blockOnly, "undefined", "block binding does not escape");
+  if (typeof blockOnly !== "undefined") {
+    throw new Error("RHI-SCOPE-02 let binding escaped its block");
+  }
 })();
 ```
 
@@ -103,7 +112,9 @@ Mozilla Rhino 的公开兼容性表展示的是其上游发行版对 ECMAScript 
 })();
 ```
 
-**Promise 微任务次序及 async 恢复（`RHI-PROMISE-01`）**：测试 runner 必须注入 `__reportTest(id, status, detail)`，在脚本结束或异常时记录结果，并设置有限 deadline（例如 3 秒）。该回调是测试夹具，不是 AutoJs6 内置全局；超时后停止该测试引擎，并记录为 timeout，而不是让整台设备一直等待。
+Promise/async 用例的测试 runner 必须注入 `__reportTest(id, status, detail)`，在脚本结束或异常时记录结果，并设置有限 deadline（例如 3 秒）。该回调是测试夹具，不是 AutoJs6 内置全局；超时后停止该测试引擎，并记录为 timeout，而不是让整台设备一直等待。
+
+**Promise 微任务次序（`RHI-PROMISE-01`）**：不使用 `async/await`，只断言同步代码与 Promise 回调的先后；这使 Promise 调度结果不再受 async 语法解析能力影响。
 
 ```javascript
 var trace = [];
@@ -111,24 +122,48 @@ Promise.resolve().then(function () {
   trace.push("microtask");
 });
 trace.push("sync");
-
-(async function () {
-  var value = await Promise.resolve(7);
-  if (value !== 7) throw new Error("await value mismatch");
+Promise.resolve().then(function () {
   if (trace.join(",") !== "sync,microtask") {
     throw new Error("unexpected job order: " + trace.join(","));
   }
-})().then(
-  function () {
-    __reportTest("RHI-PROMISE-01", "PASS", trace.join(","));
-  },
-  function (error) {
-    __reportTest("RHI-PROMISE-01", "FAIL", String(error));
-  }
-);
+  __reportTest("RHI-PROMISE-01", "PASS", trace.join(","));
+}, function (error) {
+  __reportTest("RHI-PROMISE-01", "FAIL", String(error));
+});
 ```
 
-另建 `RHI-PROMISE-02` 验证 `Promise.reject(new Error("sentinel"))` 经 `await` 进入 `catch`、错误消息不丢失；`RHI-PROMISE-03` 在宿主线程延迟 resolve/reject 后检查 continuation 所在线程与引擎停止后的行为。第三项依赖真实 AutoJs6 宿主调度，不能只用桌面 Rhino 单测代替。Rhino 分支对 async/Promise 的实现细节随构建变更，必须记录实际 APK/JAR，不从 Mozilla 上游推断。[1] [5]
+**async/await 完成与拒绝传播（`RHI-ASYNC-01/02`）**：分别保存为独立脚本，以便把 async 语法解析失败与 Promise rejection 行为区分开来。
+
+```javascript
+(async function () {
+  var value = await Promise.resolve(7);
+  if (value !== 7) throw new Error("RHI-ASYNC-01 await value mismatch");
+})().then(function () {
+  __reportTest("RHI-ASYNC-01", "PASS", "resolved");
+}, function (error) {
+  __reportTest("RHI-ASYNC-01", "FAIL", String(error));
+});
+```
+
+```javascript
+(async function () {
+  try {
+    await Promise.reject(new Error("sentinel"));
+  } catch (error) {
+    if (String(error).indexOf("sentinel") < 0) {
+      throw new Error("RHI-ASYNC-02 rejection detail lost");
+    }
+    return;
+  }
+  throw new Error("RHI-ASYNC-02 expected rejection");
+})().then(function () {
+  __reportTest("RHI-ASYNC-02", "PASS", "rejection propagated");
+}, function (error) {
+  __reportTest("RHI-ASYNC-02", "FAIL", String(error));
+});
+```
+
+另建 `HOST-PROMISE-01`，在宿主线程延迟 resolve/reject 后检查 continuation 所在线程与引擎停止后的行为。该项依赖真实 AutoJs6 宿主调度，不能只用桌面 Rhino 单测代替。Rhino 分支对 async/Promise 的实现细节随构建变更，必须记录实际 APK/JAR，不从 Mozilla 上游推断。[1] [5]
 
 **Java 互操作（`HOST-JAVA-01`）**：在 AutoJs6 实际宿主中检查 Java 类查找、方法调用和 Java 返回值到 JS 值的转换；类可找到且元素/长度断言通过才算通过。
 
