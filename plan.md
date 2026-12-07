@@ -8,7 +8,7 @@
 
 - `app/`：Expo Router 屏幕与导航；单一竖屏工作台承载 AI 描述、Blocks/代码预览、诊断与设备状态。
 - `app/(tabs)/index.tsx`：工作台及面向手机的本地交互；固定路由与模板结构不变。
-- `lib/autojs/`：`models.ts` 定义 Project / Block / DevicePlugins；`codegen.ts` 把受限 Block DSL 转为 AutoJs6 6.8+ JavaScript；`diagnose.ts` 提供明确标为启发式的静态诊断。
+- `lib/autojs/`：`models.ts` 定义 Project / Block / DevicePlugins；`codegen.ts` 把受限 Block DSL 转为 AutoJs6 6.8+ JavaScript；`diagnose.ts` 使用 Acorn AST 与 eslint-scope 提供有边界的作用域、未解析标识符、循环控制流、不可达语句及图像资源生命周期线索；它不等于 Rhino parser/类型检查或实际运行验证。
 - `lib/studio/`：固定示例流程与界面状态；AI 改写成功后才替换当前 Project，失败时保留原内容。
 - `server/autojs/`：受保护 tRPC 改写端点。在服务端从当前模型目录确认所选模型可用后调用 Manus 内置 LLM；将普通 JSON 文本解析为严格 Zod schema 的 Block DSL。模型输出是非可信数据：拒绝 `rawJs`、未支持块/字段、不安全表达式、重复 ID、过大或过深结构；AI 没有 MCP tools 权限。
 - `lib/mcp/`：客户端 Streamable HTTP。首选 `2026-07-28` 无状态请求；按现代协议错误选择服务端声明的共同版本；对现代请求返回非现代 4xx 的 endpoint 通过 legacy `2025-11-25` initialize/session 流程兼容。处理 JSON/SSE 响应、超时、错误、协议 metadata、标准 HTTP 镜像头及 MCP 工具 schema 中的 `x-mcp-header` 参数镜像。

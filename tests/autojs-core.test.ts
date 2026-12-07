@@ -28,6 +28,12 @@ describe("AutoJs6 code generator", () => {
 });
 
 describe("AutoJs6 diagnostics", () => {
+  it("runs scope and resource analysis on the actual generated project script", () => {
+    const items = diagnoseScript(generateCode(sampleProject), emptyPlugins);
+    expect(items.some((x) => x.code === "SCOPE_ANALYSIS_LIMIT")).toBe(false);
+    expect(items.some((x) => x.code === "UNDEFINED_IDENTIFIER")).toBe(false);
+    expect(items.some((x) => x.code === "IMAGE_LEAK")).toBe(false);
+  });
   it("reports const reassignment and unguarded loops", () => {
     const items = diagnoseScript(
       "const count = 1;\ncount = 2;\nwhile (true) { work(); }",
@@ -38,6 +44,99 @@ describe("AutoJs6 diagnostics", () => {
     ).toBe(true);
     expect(items.some((x) => x.code === "LOOP_GUARD")).toBe(true);
   });
+  it("resolves nested lexical scopes and function parameters without shadowing false positives", () => {
+    const items = diagnoseScript(
+      "const value = 1; function read(value) { value = 2; return value; } { let local = 3; log(local); } log(value);",
+      emptyPlugins,
+    );
+    expect(items.some((x) => x.code === "CONST_REASSIGN")).toBe(false);
+    expect(items.some((x) => x.code === "UNDECLARED_ASSIGNMENT")).toBe(false);
+    expect(items.some((x) => x.code === "UNDEFINED_IDENTIFIER")).toBe(false);
+  });
+  it("resolves closure captures and reports a const write inside a closure", () => {
+    const valid = diagnoseScript(
+      "function make() { let count = 0; return () => ++count; } make()();",
+      emptyPlugins,
+    );
+    expect(valid.some((x) => x.code === "UNDEFINED_IDENTIFIER")).toBe(false);
+    expect(valid.some((x) => x.code === "CONST_REASSIGN")).toBe(false);
+    const invalid = diagnoseScript(
+      "function make() { const fixed = 1; return () => fixed++; } make()();",
+      emptyPlugins,
+    );
+    expect(invalid.some((x) => x.code === "CONST_REASSIGN")).toBe(true);
+  });
+  it("reports unresolved reads but ignores object keys, property names, strings, and typeof guards", () => {
+    const items = diagnoseScript(
+      'const message = "mystery"; const item = { mystery: 1 }; item.value; typeof optionalGlobal; missingValue;',
+      emptyPlugins,
+    );
+    expect(items.filter((x) => x.code === "UNDEFINED_IDENTIFIER")).toHaveLength(
+      1,
+    );
+    expect(
+      items.find((x) => x.code === "UNDEFINED_IDENTIFIER")?.message,
+    ).toContain("missingValue");
+  });
+  it("recognizes bounded loops and distinguishes yielding from a proven exit", () => {
+    const bounded = diagnoseScript(
+      "for (let i = 0; i < 5; i++) work(i);",
+      emptyPlugins,
+    );
+    expect(bounded.some((x) => x.code === "LOOP_GUARD")).toBe(false);
+    const yieldingInfinite = diagnoseScript(
+      "while (true) { sleep(100); }",
+      emptyPlugins,
+    );
+    expect(yieldingInfinite.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(
+      true,
+    );
+    expect(yieldingInfinite.some((x) => x.code === "LOOP_GUARD")).toBe(false);
+  });
+  it("detects literal-true for and do-while loops without proven exits", () => {
+    for (const source of [
+      "for (; true;) work();",
+      "do { work(); } while (1);",
+    ]) {
+      const items = diagnoseScript(source, emptyPlugins);
+      expect(items.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
+    }
+    const exiting = diagnoseScript("do { break; } while (true);", emptyPlugins);
+    expect(exiting.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(false);
+  });
+  it("does not treat a nested-loop break as an exit from an outer infinite loop", () => {
+    const items = diagnoseScript(
+      "while (true) { while (ready) { break; } }",
+      emptyPlugins,
+    );
+    expect(items.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
+  });
+  it("keeps continue paths and loop-body counter resets from proving a loop safe", () => {
+    const continued = diagnoseScript(
+      "while (true) { if (ready) continue; break; }",
+      emptyPlugins,
+    );
+    expect(continued.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
+    const reset = diagnoseScript(
+      "for (let i = 0; i < 5; i++) { i = 0; }",
+      emptyPlugins,
+    );
+    expect(reset.some((x) => x.code === "LOOP_GUARD")).toBe(true);
+  });
+  it("accepts branches that all leave an infinite loop and reports unreachable code", () => {
+    const items = diagnoseScript(
+      "function work() { while (true) { if (done) break; else return; } return; log('never'); }",
+      emptyPlugins,
+    );
+    expect(items.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(false);
+    expect(items.some((x) => x.code === "UNREACHABLE_CODE")).toBe(true);
+  });
+  it("reports parser errors rather than silently running text heuristics", () => {
+    const items = diagnoseScript("const value = ;", emptyPlugins);
+    expect(items).toHaveLength(1);
+    expect(items[0].code).toBe("JS_PARSE_ERROR");
+    expect(items[0].severity).toBe("ERROR");
+  });
   it("reports unknown optional plugin dependencies", () => {
     const items = diagnoseScript(
       "// plugins\nocr.rapid.recognizeText(images.captureScreen());\nbarcode.detectAll();\ndocs.open('x');",
@@ -46,8 +145,25 @@ describe("AutoJs6 diagnostics", () => {
     expect(
       items.filter((x) => x.code === "PLUGIN_UNKNOWN").length,
     ).toBeGreaterThanOrEqual(2);
-    expect(items.find((x) => x.code === "PLUGIN_UNKNOWN" && x.line === 2)).toBeTruthy();
-    expect(items.some((x) => x.code === "PLUGIN_UNKNOWN" && x.message.includes("Docs API"))).toBe(true);
+    expect(
+      items.find((x) => x.code === "PLUGIN_UNKNOWN" && x.line === 2),
+    ).toBeTruthy();
+    expect(
+      items.some(
+        (x) => x.code === "PLUGIN_UNKNOWN" && x.message.includes("Docs API"),
+      ),
+    ).toBe(true);
+  });
+  it("does not treat a local variable named like an optional plugin as a device dependency", () => {
+    const items = diagnoseScript(
+      "const ocr = { run() {} }; ocr.run();",
+      emptyPlugins,
+    );
+    expect(
+      items.some(
+        (x) => x.code === "PLUGIN_UNKNOWN" || x.code === "PLUGIN_MISSING",
+      ),
+    ).toBe(false);
   });
   it("accepts resource cleanup", () => {
     const items = diagnoseScript(
@@ -55,5 +171,58 @@ describe("AutoJs6 diagnostics", () => {
       emptyPlugins,
     );
     expect(items.some((x) => x.code === "IMAGE_LEAK")).toBe(false);
+  });
+  it("tracks images assigned after a let declaration", () => {
+    const items = diagnoseScript(
+      "let img; img = images.captureScreen(); try { use(img); } finally { img.recycle(); }",
+      emptyPlugins,
+    );
+    expect(items.some((x) => x.code === "IMAGE_LEAK")).toBe(false);
+  });
+  it("reports an image allocation overwritten before that instance is recycled", () => {
+    const items = diagnoseScript(
+      "let img; img = images.captureScreen(); img = images.captureScreen(); img.recycle();",
+      emptyPlugins,
+    );
+    expect(items.filter((x) => x.code === "IMAGE_LEAK")).toHaveLength(1);
+    expect(items.find((x) => x.code === "IMAGE_LEAK")?.message).toContain(
+      "旧图像",
+    );
+  });
+  it("accepts unconditional normal-path recycle and rejects conditional branch cleanup", () => {
+    const safe = diagnoseScript(
+      "const img = images.captureScreen(); use(img); img.recycle();",
+      emptyPlugins,
+    );
+    expect(safe.some((x) => x.code === "IMAGE_LEAK")).toBe(false);
+    const unsafe = diagnoseScript(
+      "const img = images.captureScreen(); if (keep) use(img); else img.recycle();",
+      emptyPlugins,
+    );
+    expect(unsafe.some((x) => x.code === "IMAGE_LEAK")).toBe(true);
+  });
+  it("flags returns and throws that bypass cleanup, but accepts cleanup in finally", () => {
+    const earlyReturn = diagnoseScript(
+      "function work() { const img = images.captureScreen(); if (missingCondition) return; img.recycle(); }",
+      emptyPlugins,
+    );
+    expect(earlyReturn.some((x) => x.code === "IMAGE_LEAK")).toBe(true);
+    const throwCatch = diagnoseScript(
+      "const img = images.captureScreen(); try { throw new Error(); } catch (e) { img.recycle(); }",
+      emptyPlugins,
+    );
+    expect(throwCatch.some((x) => x.code === "IMAGE_LEAK")).toBe(true);
+    const finallyRelease = diagnoseScript(
+      "const img = images.captureScreen(); try { if (bad) throw new Error(); return img; } finally { img.recycle(); }",
+      emptyPlugins,
+    );
+    expect(finallyRelease.some((x) => x.code === "IMAGE_LEAK")).toBe(false);
+  });
+  it("does not accept a shadowed variable's recycle call as the image cleanup", () => {
+    const items = diagnoseScript(
+      "const img = images.captureScreen(); { const img = { recycle() {} }; img.recycle(); }",
+      emptyPlugins,
+    );
+    expect(items.some((x) => x.code === "IMAGE_LEAK")).toBe(true);
   });
 });

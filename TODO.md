@@ -52,8 +52,11 @@
 
 - [x] **轻量 ERROR/WARN 诊断器**
   - 已覆盖部分 `const` 再赋值、插件未知/缺失、循环风险和图像资源回收风险；实现明确说明它不是 Rhino AST 或运行时验证。
-- [ ] **完整启发式诊断（部分完成）**
-  - 已覆盖插件依赖映射（含 Docs）、插件诊断行号、未声明赋值线索、while 附近等待/退出线索和 capture/clip 与 recycle 的文本配对提示；插件状态现可从用户逐次确认的 device_info 响应解析。仍未实现 parser-based 作用域/未定义读取分析、循环控制流证明或分支安全的图像资源生命周期分析；不能替代 Rhino AST 与真机测试。
+- [x] **有边界的 AST/作用域与控制流诊断**
+  - 已升级为 Acorn AST + eslint-scope：覆盖 lexical scope/闭包/参数、const 非初始化写入、未定义读取/裸写线索、插件根标识符、安全整数边界的简单有界 for、while/do-while/for 恒真或无条件循环出口、continue/break 路径、基本不可达语句，以及直接 captureScreen/clip 变量在 return/throw/分支/try-finally 与 recycle 前重赋值时的生命周期线索；测试含闭包、作用域遮蔽、嵌套循环 break、continue、异常/提前 return、分支泄漏和旧图像被覆盖案例。规则仍是有边界的语法/控制流分析，不等于完整 ECMAScript 类型/控制流语义或 Rhino 诊断；动态 eval/with、Java/AutoJs6 全局白名单、别名/跨函数所有权及任意宿主调用异常仍可能误报/漏报。Rhino 6.8.1 实际引擎与设备集成验证另列于下项，未完成。
+
+- [x] **AutoJs6 6.8+ / Rhino 兼容测试计划与外部依据**
+  - `docs/rhino-compatibility-test-plan.md` 记录官方 Rhino fork/JAR、AutoJs6 6.8.1 最终版本边界、语言/宿主/设备分层测试矩阵、项目当前 Expo Android 配置及构建差距；实际目标设备、JAR 和插件的运行时结果仍待授权环境验证。
 
 ## MCP 规范参考
 
