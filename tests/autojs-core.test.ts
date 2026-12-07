@@ -40,12 +40,14 @@ describe("AutoJs6 diagnostics", () => {
   });
   it("reports unknown optional plugin dependencies", () => {
     const items = diagnoseScript(
-      "ocr.rapid.recognizeText(images.captureScreen()); barcode.detectAll();",
+      "// plugins\nocr.rapid.recognizeText(images.captureScreen());\nbarcode.detectAll();\ndocs.open('x');",
       emptyPlugins,
     );
     expect(
       items.filter((x) => x.code === "PLUGIN_UNKNOWN").length,
     ).toBeGreaterThanOrEqual(2);
+    expect(items.find((x) => x.code === "PLUGIN_UNKNOWN" && x.line === 2)).toBeTruthy();
+    expect(items.some((x) => x.code === "PLUGIN_UNKNOWN" && x.message.includes("Docs API"))).toBe(true);
   });
   it("accepts resource cleanup", () => {
     const items = diagnoseScript(

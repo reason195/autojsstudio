@@ -8,12 +8,13 @@ const pluginRules: Array<[RegExp, PluginName, string]> = [
     "opencv",
     "图像处理接口依赖 OpenCV 插件",
   ],
-  [/\byolo\s*\./, "yolo", "YOLO 需要启用 Provider 插件"],
+  [ /\byolo\s*\./, "yolo", "YOLO 需要启用 Provider 插件" ],
   [/\bflow\s*\./, "flow", "Flow API 需要 AutoJs6 6.8+"],
   [/\bmail\s*\./, "mail", "邮件模块由独立插件提供"],
+  [/\bdocs\s*\./, "docs", "Docs API 需要对应插件或设备能力"],
 ];
 const globals = new Set(
-  "auto device images ocr barcode yolo flow mail app text desc id click swipe back home sleep setTimeout Promise console Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN undefined NaN true false null this const let var function return if else for while try catch finally throw new async await new of in typeof instanceof break continue do switch case default class extends super import from export log toast currentPackage currentActivity packageName require files engines colors dialogs http util context globalThis".split(
+  "auto device images ocr barcode yolo flow mail docs app text desc id click swipe back home sleep setTimeout Promise console Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN undefined NaN true false null this const let var function return if else for while try catch finally throw new async await new of in typeof instanceof break continue do switch case default class extends super import from export log toast currentPackage currentActivity packageName require files engines colors dialogs http util context globalThis".split(
     /\s+/,
   ),
 );
@@ -54,11 +55,14 @@ export function diagnoseScript(
     }
   }
   for (const [pattern, plugin, note] of pluginRules) {
-    if (!pattern.test(code)) continue;
+    const match = pattern.exec(code);
+    if (!match) continue;
+    const line = lineAt(source, match.index ?? 0);
     if (plugins[plugin] === "missing")
       diagnostics.push({
         severity: "ERROR",
         code: "PLUGIN_MISSING",
+        line,
         message: `${note}：目标设备未安装或未启用。`,
         fix: "安装/启用对应插件，或改用已可用的接口。",
       });
@@ -66,6 +70,7 @@ export function diagnoseScript(
       diagnostics.push({
         severity: "WARN",
         code: "PLUGIN_UNKNOWN",
+        line,
         message: `${note}：尚未读取目标设备插件清单。`,
         fix: "连接 MCP Bridge 并读取 device_info.plugins 后再运行。",
       });

@@ -272,7 +272,7 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
         const toolName = operation.action.tool.name;
         setStatus(isRecordResultError(result) ? "工具已返回错误结果，请核对响应内容。" : "工具调用已返回；是否成功须以 Bridge 结果为准。" );
         setStatusTone(isRecordResultError(result) ? "error" : "muted");
-        if (toolName === "device_info") onDeviceInfo?.(result);
+        if (/^(?:get[_-])?device[_-]?info$/i.test(toolName) && !isRecordResultError(result)) onDeviceInfo?.(result);
       }
     } catch (error) {
       if (error instanceof McpClientError) {

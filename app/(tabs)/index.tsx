@@ -11,7 +11,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
 import { generateCode } from "@/lib/autojs/codegen";
-import { emptyPlugins } from "@/lib/autojs/models";
+import { emptyPlugins, type DevicePlugins } from "@/lib/autojs/models";
+import { parseDevicePluginStatuses } from "@/lib/mcp/device-info";
 import { sampleProject } from "@/lib/studio/sample-project";
 import { aiProjectSchema } from "@/lib/autojs/ai-schema";
 import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
@@ -115,9 +116,10 @@ export default function HomeScreen() {
   );
   const [notice, setNotice] = useState("");
   const [project, setProject] = useState(sampleProject);
+  const [plugins, setPlugins] = useState<DevicePlugins>(emptyPlugins);
   const rewrite = trpc.autojs.rewrite.useMutation();
   const code = useMemo(() => generateCode(project), [project]);
-  const diagnostics = useMemo(() => diagnoseScript(code, emptyPlugins), [code]);
+  const diagnostics = useMemo(() => diagnoseScript(code, plugins), [code, plugins]);
   const send = async () => {
     try {
       const safeProject = aiProjectSchema.parse(project);
@@ -380,7 +382,9 @@ export default function HomeScreen() {
               ).map((name) => (
                 <View key={name} style={s.pluginRow}>
                   <Text style={s.pluginName}>{name}</Text>
-                  <Tag>未知</Tag>
+                  <Tag tone={plugins[name] === "available" ? "lime" : plugins[name] === "missing" ? "warn" : "muted"}>
+                    {plugins[name] === "available" ? "已安装/可用" : plugins[name] === "missing" ? "缺失/停用" : "未知"}
+                  </Tag>
                 </View>
               ))}
             </View>
@@ -403,7 +407,15 @@ export default function HomeScreen() {
             </View>
           </>
         )}
-        <McpBridgePanel visible={panel === "device"} />
+        <McpBridgePanel
+          visible={panel === "device"}
+          onDeviceInfo={(result) => {
+            const parsed = parseDevicePluginStatuses(result);
+            if (Object.keys(parsed).length) {
+              setPlugins((previous) => ({ ...previous, ...parsed }));
+            }
+          }}
+        />
         <View style={s.footer}>
           <Text style={s.footerText}>AUTOJS6 MOBILE STUDIO · PROTOTYPE</Text>
           <Text style={s.footerText}>
