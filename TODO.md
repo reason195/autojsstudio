@@ -28,7 +28,7 @@
 - [x] **插件状态来源**
   - `ocr`、`opencv`、`barcode`、`yolo`、`flow`、`mail`、`docs` 未连接或读取前显示未知。只有用户确认调用设备信息工具并收到可解析响应后才更新，不能伪装真机状态。当前仅接受白名单插件名和明确 boolean/status 字段；无法解析时仍显示未知。
 - [ ] **原生桥接与真实设备验证（未实现）**
-  - 本原型只向用户配置的 MCP endpoint 发出经确认的 HTTP 请求；不包含 MCP Bridge server、Android SAF、Intent、悬浮服务、屏幕拾取、AutoJs6 安装/运行时或原生 OCR/YOLO。需部署并授权真实 Bridge、连接真机并验证其返回，之后才能宣称设备文件写入或脚本运行成功。
+  - 本原型只向用户配置的 MCP endpoint 发出经确认的 HTTP 请求；不包含 MCP Bridge server、Android SAF、Intent、悬浮服务、屏幕拾取、AutoJs6 安装/运行时或原生 OCR/YOLO。AndroidManifest 服务片段目前仅记录在 `docs/native-blueprint.md`，不是当前 Expo 应用已声明或已验证的原生配置；只有在选择原生部署方案并实现服务类/资源后才应加入。需部署并授权真实 Bridge、连接真机并验证其返回，之后才能宣称设备文件写入或脚本运行成功。
 
 ## 项目结构与原生实现蓝图
 

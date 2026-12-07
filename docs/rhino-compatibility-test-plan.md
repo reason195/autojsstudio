@@ -29,6 +29,134 @@ Mozilla Rhino 的公开兼容性表展示的是其上游发行版对 ECMAScript 
 | Android/ABI          | minSdk 24，目标实际 Android 版本；armv7 与 arm64；屏幕/权限差异                     | EAS/Gradle 构建成功且每种设备实例安装、打开并运行 smoke test |
 | 安全边界             | 无限循环上限、脚本取消、未授权权限、MCP 不自动调用                                  | deadline 内退出；权限拒绝不执行；MCP 调用只发生在逐次确认后  |
 
+## 可执行测试样例与判定
+
+把每个样例保存为单独脚本并用固定的 AutoJs6 APK 执行。语法错误用例必须单独启动，以免一个不支持的语法阻断整组测试。记录 case ID、源文件 SHA-256、AutoJs6 build、Rhino JAR SHA-256、Android API/ABI、插件版本、开始/结束时间、结果和日志。`PASS` 表示这个目标组合通过，不外推到其他 APK、ABI 或插件版本。
+
+**作用域与闭包（`RHI-SCOPE-01`）**：预期断言值依次为 `7,10,inner,outer`；全部断言不抛异常即通过。该纯语言用例不依赖 AutoJs6 宿主全局对象，同时检查捕获变量更新、函数局部遮蔽和块级 `let`：
+
+```javascript
+(function () {
+  function equal(actual, expected, label) {
+    if (actual !== expected) {
+      throw new Error(label + ": expected " + expected + ", got " + actual);
+    }
+  }
+  function makeCounter(seed) {
+    var count = seed;
+    return function (step) {
+      count += step;
+      return count;
+    };
+  }
+  var next = makeCounter(5);
+  equal(next(2), 7, "closure update 1");
+  equal(next(3), 10, "closure update 2");
+
+  var name = "outer";
+  (function () {
+    var name = "inner";
+    equal(name, "inner", "function shadow");
+  })();
+  equal(name, "outer", "outer binding unchanged");
+
+  {
+    let blockOnly = "block";
+    equal(blockOnly, "block", "block binding");
+  }
+  equal(typeof blockOnly, "undefined", "block binding does not escape");
+})();
+```
+
+**`const` 重赋值与 TDZ（`RHI-CONST-01/02`）**：每项另存为脚本。重赋值要抛出 `TypeError`；在 `let` 初始化前读取要抛出引用类错误。断言错误类别和发生位置，不依赖不同构建的错误文案完全相同。
+
+```javascript
+(function () {
+  const fixed = 1;
+  var caught = null;
+  try {
+    fixed = 2;
+  } catch (error) {
+    caught = error;
+  }
+  if (!caught || String(caught).indexOf("TypeError") < 0) {
+    throw new Error("RHI-CONST-01 expected const reassignment TypeError");
+  }
+})();
+```
+
+```javascript
+(function () {
+  var caught = null;
+  try {
+    (function () {
+      var beforeInit = later;
+      let later = 1;
+      return beforeInit;
+    })();
+  } catch (error) {
+    caught = error;
+  }
+  if (!caught || String(caught).indexOf("ReferenceError") < 0) {
+    throw new Error("RHI-CONST-02 expected TDZ ReferenceError");
+  }
+})();
+```
+
+**Promise 微任务次序及 async 恢复（`RHI-PROMISE-01`）**：测试 runner 必须注入 `__reportTest(id, status, detail)`，在脚本结束或异常时记录结果，并设置有限 deadline（例如 3 秒）。该回调是测试夹具，不是 AutoJs6 内置全局；超时后停止该测试引擎，并记录为 timeout，而不是让整台设备一直等待。
+
+```javascript
+var trace = [];
+Promise.resolve().then(function () {
+  trace.push("microtask");
+});
+trace.push("sync");
+
+(async function () {
+  var value = await Promise.resolve(7);
+  if (value !== 7) throw new Error("await value mismatch");
+  if (trace.join(",") !== "sync,microtask") {
+    throw new Error("unexpected job order: " + trace.join(","));
+  }
+})().then(
+  function () {
+    __reportTest("RHI-PROMISE-01", "PASS", trace.join(","));
+  },
+  function (error) {
+    __reportTest("RHI-PROMISE-01", "FAIL", String(error));
+  }
+);
+```
+
+另建 `RHI-PROMISE-02` 验证 `Promise.reject(new Error("sentinel"))` 经 `await` 进入 `catch`、错误消息不丢失；`RHI-PROMISE-03` 在宿主线程延迟 resolve/reject 后检查 continuation 所在线程与引擎停止后的行为。第三项依赖真实 AutoJs6 宿主调度，不能只用桌面 Rhino 单测代替。Rhino 分支对 async/Promise 的实现细节随构建变更，必须记录实际 APK/JAR，不从 Mozilla 上游推断。[1] [5]
+
+**Java 互操作（`HOST-JAVA-01`）**：在 AutoJs6 实际宿主中检查 Java 类查找、方法调用和 Java 返回值到 JS 值的转换；类可找到且元素/长度断言通过才算通过。
+
+```javascript
+var values = new java.util.ArrayList();
+values.add("alpha");
+values.add("beta");
+if (Number(values.size()) !== 2 || String(values.get(1)) !== "beta") {
+  throw new Error("HOST-JAVA-01 Java collection interop mismatch");
+}
+```
+
+**宿主截图与图像生命周期（`HOST-IMAGE-01`）**：仅在经授权的测试设备运行；先按 AutoJs6 提示授予所需的屏幕捕获能力。此例不触摸其他应用；无截图权限时把权限拒绝单独记为预期拒绝，不要改写成通过。
+
+```javascript
+var screenshot = images.captureScreen();
+if (screenshot == null) throw new Error("captureScreen returned null");
+try {
+  if (Number(screenshot.getWidth()) <= 0) {
+    throw new Error("invalid screenshot width");
+  }
+} finally {
+  screenshot.recycle();
+}
+```
+
+AutoJs6 插件用例应分别在插件缺失、已安装、被禁用和恢复后运行；每个状态预期的 API 可用性和错误路径都单独记录。设备权限、无障碍、SAF 和悬浮层测试见下方原生蓝图，不应从代码生成或静态诊断结果推断设备端已通过。
+
 对异步代码尤其要避免从其他 Rhino 分支推断 Promise 线程/调度语义。需要按 AutoJs6 引擎宿主用例实测：谁完成 Promise、continuation 回到哪个线程、引擎结束时任务如何收尾，以及宿主异常/拒绝如何上报。
 
 ## 本项目静态诊断器的覆盖与误报边界
