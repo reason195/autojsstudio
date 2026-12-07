@@ -307,11 +307,11 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.label}>Streamable HTTP endpoint</Text>
+        <Text style={styles.label}>AutoJs6 MCP Bridge · Streamable HTTP 地址</Text>
         <TextInput
           value={endpoint}
           onChangeText={(value) => { setEndpoint(value); invalidateConnection(); }}
-          placeholder="http://设备局域网地址:端口/mcp"
+          placeholder="http://AutoJs6 Bridge 主机:端口/mcp"
           placeholderTextColor="#65766E"
           autoCapitalize="none"
           autoCorrect={false}
@@ -329,7 +329,7 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
           secureTextEntry
           style={styles.input}
         />
-        <Text style={styles.smallMuted}>连接/发现不会自动调用工具。浏览器访问局域网 Bridge 还受 CORS 与网络策略限制；token 不会发送到 AI 服务。</Text>
+        <Text style={styles.smallMuted}>填入 AutoJs6 端 Bridge 地址与可选 token。连接/发现不会自动调用工具；每次工具调用仍须单独确认。浏览器访问局域网 Bridge 还受 CORS 与网络策略限制；token 仅保存在本页内存，不会发送到 AI 服务。</Text>
         <Text style={[styles.label, { marginTop: 14 }]}>协议模式</Text>
         <View style={styles.choiceRow}>
           <TouchableOpacity onPress={() => { setMode("modern"); setProtocolVersion(CURRENT_MCP_PROTOCOL); }} style={[styles.choice, mode === "modern" && styles.choiceActive]}>

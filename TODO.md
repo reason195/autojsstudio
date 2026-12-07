@@ -28,7 +28,7 @@
 - [x] **插件状态来源**
   - `ocr`、`opencv`、`barcode`、`yolo`、`flow`、`mail`、`docs` 未连接或读取前显示未知。只有用户确认调用设备信息工具并收到可解析响应后才更新，不能伪装真机状态。当前仅接受白名单插件名和明确 boolean/status 字段；无法解析时仍显示未知。
 - [ ] **原生桥接与真实设备验证（未实现）**
-  - 本原型只向用户配置的 MCP endpoint 发出经确认的 HTTP 请求；不包含 MCP Bridge server、Android SAF、Intent、悬浮服务、屏幕拾取、AutoJs6 安装/运行时或原生 OCR/YOLO。AndroidManifest 服务片段目前仅记录在 `docs/native-blueprint.md`，不是当前 Expo 应用已声明或已验证的原生配置；只有在选择原生部署方案并实现服务类/资源后才应加入。需部署并授权真实 Bridge、连接真机并验证其返回，之后才能宣称设备文件写入或脚本运行成功。
+  - 本原型只向用户配置的 MCP endpoint 发出经确认的 HTTP 请求；不包含 MCP Bridge server、Android SAF、Intent、悬浮服务、屏幕拾取、AutoJs6 安装/运行时或原生 OCR/YOLO。AndroidManifest 服务片段目前仅记录在 `docs/native-blueprint.md`，不是当前 Expo 应用已声明或已验证的原生配置；只有在选择原生部署方案并实现服务类/资源后才应加入。`tests/mcp-client.test.ts` 的阶段一 AutoJs6 Bridge 契约用例只使用 mock，不代表已连接真 Bridge。仍需提供实际 endpoint 与目标设备/AutoJs6 build，在逐次确认后验证真实返回；未经确认不得连接或发出设备操作。
 
 ## 项目结构与原生实现蓝图
 
@@ -46,7 +46,7 @@
 - [x] **基础 AutoJs6 代码生成器**
   - 覆盖无障碍、延时、WakeLock、返回/桌面、控件选择/点击、滑动、OCR、找色/多色、条码、YOLO、分支/循环、异常、Flow、邮件与 rawJs 模板；插件模板和可选 API 仍需真机验证。
 - [ ] **完整 6.8+ 语义和 Rhino API 兼容验证（部分完成）**
-  - 继续检查 `const`/`let`、`async/await`、Promise 微任务、模块调用、无障碍点击回退、OCR/图像/插件 API 与安全模板；不得用旧版 Auto.js 4.1 语法。当前无真机逐项编译运行证据。
+  - 继续检查 `const`/`let`、`async/await`、Promise 微任务、模块调用、无障碍点击回退、OCR/图像/插件 API 与安全模板；不得用旧版 Auto.js 4.1 语法。兼容计划中的代码样例已按语法特性隔离；MCP Bridge 用例当前是 mock 协议契约测试，尚无目标 AutoJs6 APK/JAR、真机逐项编译运行或插件集成证据。
 
 ## 静态诊断与结果呈现
 

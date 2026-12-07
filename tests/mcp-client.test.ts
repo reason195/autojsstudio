@@ -6,6 +6,7 @@ import {
   encodeMcpHeaderValue,
   getMcpParameterHeaders,
   prepareToolAction,
+  validateMcpEndpoint,
   type McpTool,
 } from "../lib/mcp/client";
 
@@ -110,5 +111,92 @@ describe("MCP client confirmation and transports", () => {
     expect(headers["Mcp-Method"]).toBe("tools/call");
     expect(headers["Mcp-Name"]).toBe("set_label");
     expect(headers["Mcp-Param-User-Label"]).toBe("=?base64?5Lit5paH?=");
+  });
+});
+
+describe("phase 1 AutoJs6 Bridge contract fixture", () => {
+  const autoJsTools: McpTool[] = [
+    {
+      name: "device_info",
+      description: "Read AutoJs6 device and plugin status",
+      inputSchema: { type: "object", properties: {} },
+    },
+    {
+      name: "script_run_file",
+      description: "Run a script through the confirmed AutoJs6 host",
+      inputSchema: {
+        type: "object",
+        required: ["path", "script"],
+        properties: {
+          path: { type: "string" },
+          script: { type: "string" },
+        },
+      },
+    },
+  ];
+
+  it("normalizes an endpoint and rejects embedded credentials or URL fragments", () => {
+    expect(validateMcpEndpoint("  https://phone.example/mcp/  ")).toBe("https://phone.example/mcp");
+    expect(() => validateMcpEndpoint("ftp://phone.example/mcp")).toThrow();
+    expect(() => validateMcpEndpoint("https://user:secret@phone.example/mcp")).toThrow();
+    expect(() => validateMcpEndpoint("https://phone.example/mcp#token")).toThrow();
+  });
+
+  it("keeps discovery preview inert and redacts a configured bearer token", async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      return response({ jsonrpc: "2.0", id: request.id, result: { tools: autoJsTools } });
+    });
+    const client = new McpClient({
+      endpoint: "https://phone.example/mcp",
+      bearerToken: "fixture-secret",
+      fetcher,
+    });
+
+    const preview = client.previewDiscovery("modern");
+    expect(preview.endpoint).toBe("https://phone.example/mcp");
+    expect(preview.operation).toBe("tools/list");
+    expect(preview.headers.Authorization).toBe("Bearer [已配置，隐藏]");
+    expect(JSON.stringify(preview)).not.toContain("fixture-secret");
+    expect(fetcher).not.toHaveBeenCalled();
+
+    await expect(client.listTools("modern")).resolves.toEqual(autoJsTools);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const requestHeaders = fetcher.mock.calls[0]?.[1]?.headers as Record<string, string>;
+    expect(requestHeaders.Authorization).toBe("Bearer fixture-secret");
+  });
+
+  it("previews the discovered script path and full body, then runs only after one confirmation", async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      const result = request.method === "tools/list"
+        ? { tools: autoJsTools }
+        : { content: [{ type: "text", text: "fixture completed" }] };
+      return response({ jsonrpc: "2.0", id: request.id, result });
+    });
+    const client = new McpClient({ endpoint: "https://phone.example/mcp", fetcher });
+    const discovered = await client.listTools("modern");
+    const runTool = discovered.find((candidate) => candidate.name === "script_run_file");
+    expect(runTool).toBeDefined();
+
+    const args = {
+      path: "/Documents/AutoJsStudio/bridge-smoke.js",
+      script: "log('fixture only');",
+    };
+    const cancelled = prepareToolAction(client, runTool!, args, "modern");
+    expect(cancelled.preview.endpoint).toBe("https://phone.example/mcp");
+    expect(cancelled.preview.toolName).toBe("script_run_file");
+    expect(cancelled.preview.parameterJson).toContain(args.path);
+    expect(cancelled.preview.parameterJson).toContain(args.script);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    cancelled.cancel();
+    await expect(cancelled.confirm()).rejects.toThrow(/已使用或取消/);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    const confirmed = prepareToolAction(client, runTool!, args, "modern");
+    await expect(confirmed.confirm()).resolves.toEqual({ content: [{ type: "text", text: "fixture completed" }] });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    const runRequest = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body));
+    expect(runRequest.params.arguments).toEqual(args);
   });
 });

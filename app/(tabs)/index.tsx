@@ -117,6 +117,7 @@ export default function HomeScreen() {
   const [notice, setNotice] = useState("");
   const [project, setProject] = useState(sampleProject);
   const [plugins, setPlugins] = useState<DevicePlugins>(emptyPlugins);
+  const [bridgeReady, setBridgeReady] = useState(false);
   const rewrite = trpc.autojs.rewrite.useMutation();
   const code = useMemo(() => generateCode(project), [project]);
   const diagnostics = useMemo(() => diagnoseScript(code, plugins), [code, plugins]);
@@ -130,7 +131,9 @@ export default function HomeScreen() {
       setNotice(error instanceof Error ? error.message : "AI 改写失败；当前项目未更改。");
     }
   };
-  const run = () => setNotice("设备尚未连接：脚本仅在本页预览，未发送或执行。");
+  const run = () => setNotice(bridgeReady
+    ? "Bridge 已响应，但此按钮仍只展示运行边界；脚本执行需在设备面板选择工具并逐次确认。"
+    : "设备尚未连接：脚本仅在本页预览，未发送或执行。");
   return (
     <SafeAreaView style={s.safe} edges={["top"]}>
       <StatusBar barStyle="light-content" />
@@ -150,8 +153,8 @@ export default function HomeScreen() {
           style={s.devicePill}
           onPress={() => setPanel("device")}
         >
-          <View style={s.dot} />
-          <Text style={s.devicePillText}>未连接</Text>
+          <View style={[s.dot, bridgeReady && { backgroundColor: C.lime }]} />
+          <Text style={s.devicePillText}>{bridgeReady ? "Bridge 已响应" : "未连接"}</Text>
         </TouchableOpacity>
       </View>
       {notice ? (
@@ -409,6 +412,7 @@ export default function HomeScreen() {
         )}
         <McpBridgePanel
           visible={panel === "device"}
+          onBridgeReady={setBridgeReady}
           onDeviceInfo={(result) => {
             const parsed = parseDevicePluginStatuses(result);
             if (Object.keys(parsed).length) {
