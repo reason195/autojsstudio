@@ -67,3 +67,72 @@ tests/                            # Vitest 单元与 mock 测试
 ## 当前阶段交付
 
 当前 AI 改写方向为本机 BYOK：主界面使用设备端安全存储中的用户配置直接请求其 OpenAI 兼容服务；不要求 Manus 登录，不使用 Manus 内置模型或项目额度。仓库服务端不再提供 Manus AI 改写端点。当前源码的 `pnpm check`、`pnpm lint` 与 `pnpm test` 已通过；测试为 5 个文件、61 项通过、1 项跳过。`pnpm build` 验证的是 Express/tRPC 服务端产物，不是 Android APK。正式个人用途 APK 尚未通过 Dashboard 生成，真机和在线模型验证也未完成；Android APK 构建须由用户在 Dashboard 发起。AI 输出只可成为通过严格 schema 校验的本地 DSL 草稿；设备 Bridge 请求、文件写入和脚本执行仍各自遵循独立授权与确认边界。
+
+
+## 下一开发版本规划（vNext，提案）
+
+**规划基线：2026-12-08。** 本节是建议的开发顺序，不代表功能已实现或正式发布版本号已确定。`app.config.ts` 当前仍为 `1.0.0`；待下一版范围和发布目标确认后，再决定是否调整应用版本与 Android `versionCode`。
+
+### 版本目标
+
+把当前“固定示例 + AI 改写 + 代码预览”的 Expo 原型推进为**可管理本地项目、可直接编辑流程、可导出脚本，并能在明确授权条件下连接真实 AutoJs6 MCP Bridge 验证**的工作台。先建立可靠的本地创作闭环；再验收 BYOK 和设备桥接；不把原生运行时或设备权限能力混入未完成的 Expo 原型。
+
+### 现状与规划依据
+
+- 工作台以 `useState(sampleProject)` 持有当前项目；尚无项目列表、创建/切换/重命名/复制/删除或冷启动恢复。
+- 积木区当前显示流程和目录，没有积木添加、参数编辑、删除或排序操作；JavaScript 只是生成预览，没有反向解析器。部分展示文案和块数为静态值，应改为反映当前 `Project` 的事实。
+- BYOK 代码与 SecureStore 路径已实现，但 Android APK、设备端冷启动和在线服务验证尚未完成；网页不持久化 API Key 的限制应保留。
+- MCP Streamable HTTP 客户端与逐次 `tools/call` 确认界面已实现，现有测试使用 mock；仓库没有 Bridge server、AutoJs6/Rhino runtime 或真实设备验证证据。
+- `pnpm build` 是 API 服务构建；CI 测试 APK、Dashboard 个人用途 APK 与 Play 签名 AAB 是不同产物。个人用途 APK 尚未生成，Play 上传证书登记和 AAB 构建仍待完成。
+
+### 推荐范围与顺序
+
+#### 阶段 0：解锁原生验证（进入 Android 验收前）
+
+沿用本计划后部 `TODO.md` 中既有未完成项：生成并安装 Android APK；验证原生 BYOK 配置；取得授权的 Android 测试设备、AutoJs6 版本和实际 Bridge endpoint。使用 mock 的测试仍标记为 mock；没有设备、endpoint 或用户授权时，应将真机任务标记为阻塞，不得用模拟结果代替。
+
+BYOK 设备验收至少覆盖服务配置新增/编辑/设为默认/删除、进程重启后安全存储读取、请求成功/超时/授权失败时保留原项目，以及确认 API Key 不写入普通项目数据、日志或 AutoJs Studio 服务端。任何在线模型请求必须由测试者主动选择服务与模型；测试需说明提示词和当前草稿会发送给该服务并可能产生费用。
+
+#### 阶段 1：本机项目库与可靠持久化（核心）
+
+复用已安装的 `@react-native-async-storage/async-storage` 保存 Project 数据；不要把 API Key、MCP bearer token 或其他凭证放入 AsyncStorage。为本地项目文档加入 `schemaVersion`、Zod 校验和迁移策略。
+
+验收结果：用户能从空白项目或示例创建项目，查看/切换、重命名、复制和删除项目（删除前确认）；切换屏幕、关闭并重启 App 后能恢复项目和当前选择；每个项目隔离保存，AI 成功改写只更新当前项目，AI 失败不更改原草稿；损坏或未知版本的数据有明确恢复提示，不得静默覆盖最后一份有效数据。所有数据留在设备本地，不要求 Manus 登录或项目服务端同步。
+
+#### 阶段 2：积木编辑器 MVP（本地创作闭环）
+
+先实现稳定的线性流程编辑：新增、删除、复制、排序积木，并通过类型化表单编辑参数。首批可编辑类型建议为 `waitForAccessibility`、`sleep`、`back`、`home`、`intent`、`clickSelector`、`swipe`。后续在同一阶段完成 `if/else`、`forOf`、`whileGuard`、`tryCatch` 的嵌套槽位编辑；复杂视觉/插件积木在设备兼容测试前可以只读展示，不允许静默丢弃参数。
+
+每次修改都更新同一个 Project；生成代码和诊断必须从当前项目派生并即时刷新。编辑、保存、重载、重排及嵌套编辑均须有单元测试。动态显示实际块数，并把“可运行”“双向编辑”等未获真实运行/反向解析支持的文字改为准确的“代码预览”表述。AI schema 仍须排除 `rawJs`，不能因开放手动编辑而放宽 AI 输出限制。
+
+#### 阶段 3：脚本导出与 AI 改写可恢复性
+
+提供从当前项目复制/分享生成的 JavaScript 的路径（若需文件附件，再选择兼容 Expo SDK 58 的文件与分享实现并验证 Android/iOS 行为）。导出内容须与当前代码预览一致，标注项目名及“未经目标 Rhino/设备验证”；导出/取消不触发 MCP、设备写入或脚本运行。
+
+建议为 AI 改写加入“预览候选 → 用户接受/放弃”或至少提供一步撤销，使它与手动编辑、自动保存共存。输出仍经过既有严格 schema 校验；失败、拒绝或取消时保留原项目。此项属于本版可用性增强，若影响项目库与编辑器交付，应优先保证前两阶段。
+
+#### 阶段 4：MCP Bridge 真实设备 Beta（条件性范围）
+
+仅针对用户自行部署并明确提供的兼容 Bridge endpoint 与授权测试设备；本版不默认新建原生 Bridge server，也不把 MCP 客户端描述成设备 runtime。依次验收连接/`tools/list` 不发送 `tools/call`、只读设备状态、一个可逆/低风险写操作、最后在隔离测试路径进行脚本执行。每次调用继续展示真实 endpoint、工具名、完整参数；运行脚本时显示完整脚本文本和目标路径；取消不发请求，缺路径或缺完整脚本时禁止调用。确认后的失败/超时须反馈，不得因重试造成重复写入。
+
+记录实际测试的 Android 版本、AutoJs6 build、Bridge 版本、MCP 协议版本、工具及结果；凭证和个人数据不进入测试报告。优先 HTTPS；如目标 Bridge 必须使用 HTTP，连接 bearer token 前应给出明确信息并取得单独风险确认，不应静默向不可信网络发送明文凭证。若 endpoint/设备不可用，保留阻塞项，不以 mock 结果关闭本任务。
+
+#### 阶段 5：发布门（按发布目标启用）
+
+先完成既有个人用途 APK 待办，安装并验证主要屏幕、冷启动项目恢复和原生 BYOK。只有决定进行 Play 测试发布时，才继续完成 Play Console 应用创建与上传证书登记、手动生成签名 AAB、下载工件并上传到内部测试轨道。上传证书登记和 AAB 发布待办仍以 `TODO.md` 与 `docs/android-play-release.md` 为准；工作流不自动上传或发布。
+
+### 暂不纳入 vNext
+
+- 独立 Kotlin/KMP 宿主、内嵌 AutoJs6/Rhino runtime 或本仓库自带 MCP Bridge server。
+- Android SAF 任意目录浏览/授权、无障碍服务、悬浮窗/前台服务、屏幕拾取与原生 OCR/YOLO 插件接入。
+- 完整 JavaScript → Blocks 反向 AST 解析、任意脚本编辑器或“静态诊断即 Rhino 兼容”的承诺。
+- 用户账号、云同步、多设备协作，以及无逐次确认的自动执行或 Play 自动发布。
+
+上述范围需要独立原生架构、设备权限和目标环境决策，不应以改 Expo Manifest 或通过 mock 测试替代。
+
+### vNext 完成门槛
+
+- `pnpm check`、`pnpm lint`、`pnpm test` 通过；新增项目序列化/迁移、编辑/代码生成一致性、AI 接受/撤销（若纳入）和 MCP 不调用/取消/重复调用保护测试。
+- Android 构建安装后，至少在授权目标设备完成项目创建、保存、重启恢复、基础积木编辑与代码导出验收；BYOK 与在线服务分别记录真实设备/服务验证证据或明确标为阻塞。
+- 真实 Bridge 操作只有在真实 endpoint 与设备证据齐全后才标为完成；mock、静态分析和 APK 构建成功均不能替代运行验证。
+- 发布说明清楚区分个人用途 APK、CI 测试 APK 与 Play AAB；未完成 Play Console 登记时不宣称已可发布到 Google Play。
