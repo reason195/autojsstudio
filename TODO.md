@@ -84,23 +84,23 @@
 
 ### P1：本机项目库与流程编辑
 
-- [ ] **本机项目库与 Project 持久化**
-  - 支持空白/示例新建、打开/切换、重命名、复制和删除（删除前确认）；不同项目草稿互相隔离，应用冷启动后恢复当前项目。用本地 Project 文档版本号、Zod 校验及迁移策略处理结构变化；数据损坏时明确提示且不得静默覆盖最后一份有效数据。可复用 AsyncStorage 保存 Project，但绝不将 API Key 或 MCP bearer token 放入普通存储，不依赖服务端或 Manus 登录。
-- [ ] **类型化 Block 编辑器 MVP**
-  - 对 `waitForAccessibility`、`sleep`、`back`、`home`、`intent`、`clickSelector`、`swipe` 提供新增、删除、复制、排序及参数编辑；支持后续编辑 `if/else`、`forOf`、`whileGuard`、`tryCatch` 的嵌套槽位。所有编辑均作用于当前 Project，保存/重载后保持一致；生成代码与诊断随项目变化刷新。未支持的插件/视觉积木应保留并只读显示，不得静默丢弃。
-- [ ] **工作台真实状态与边界文案**
-  - 将“主流程 · 5 块”等静态值改为根据当前 Project 计算；未实现代码反向解析或真机运行前，不宣称“完整双向编辑”或“已可运行”。预览、保存、诊断与设备调用状态应明确区分。
-- [ ] **生成脚本复制/分享**
-  - 从当前 Project 复制或分享与屏幕预览一致的生成 JavaScript，标注项目名及未经目标 Rhino/设备验证；失败或取消不得更改草稿，也不得触发 MCP、设备写入或脚本执行。若扩展成 `.js` 文件附件，先验证与 Expo SDK 58 兼容的文件/分享实现。
+- [x] **本机项目库与 Project 持久化**
+  - 已实现 `lib/studio/project-store.ts`、`lib/studio/project-storage.ts` 与 `components/studio/ProjectLibraryModal.tsx`：支持空白/示例新建、打开/切换、重命名、复制和删除（删除前确认）；不同项目草稿互相隔离，冷启动通过 AsyncStorage 恢复项目列表与当前项目。包含 `schemaVersion: 1`、Zod 校验与旧版迁移策略；数据损坏或高版本时明确提示恢复备份或手动重置，不静默覆盖原数据。不存储 API Key 或 MCP bearer token，不依赖服务端或 Manus 登录；已通过 `tests/studio-vnext.test.ts` 单测（真机 APK 冷启动仍待设备验收）。
+- [x] **类型化 Block 编辑器 MVP**
+  - 已实现 `lib/studio/block-editor.ts` 与 `components/studio/BlockEditorSection.tsx`：对 `waitForAccessibility`、`sleep`、`back`、`home`、`intent`、`clickSelector`、`swipe` 提供新增、删除、复制、上下排序及类型化参数编辑；支持 `if/else`、`forOf`、`whileGuard`、`tryCatch` 的嵌套槽位编辑。所有编辑实时刷新 `generateCode` 与静态诊断；`ocr`、视觉、插件与 `rawJs` 积木以只读形式完整保留，不静默丢弃；`aiProjectSchema` 仍拒绝 `rawJs`。已通过 `tests/studio-vnext.test.ts` 单测。
+- [x] **工作台真实状态与边界文案**
+  - 已更新 `app/(tabs)/index.tsx`：移除“主流程 · 5 块”“checkin.js”“双向视图已就绪”“可运行的脚本”等静态或误导文案，改为按当前 Project 动态计算块数、文件名与预览/未验证状态。
+- [x] **生成脚本复制/分享**
+  - 已实现 `lib/studio/export-script.ts` 与 `components/studio/ScriptExportModal.tsx`：导出与当前预览一致的 JavaScript，标注项目名与“未经目标 Rhino 引擎或真机设备验证”，支持复制与系统 `Share.share` 分享；失败或取消不更改草稿，也不触发 MCP、设备写入或脚本执行。已通过 `tests/studio-vnext.test.ts` 单测。
 
 ### P2：可靠性与真实设备验证（承接上方既有未完成门槛）
 
-- [ ] **AI 改写候选审阅与撤销**
-  - 在当前项目库/编辑器上提供改写前后审阅并由用户接受/放弃，或至少能一步撤销；失败、拒绝、取消时保留当前内容，成功只改写选定项目。仍执行既有严格 Block schema 校验，不让 AI 调用 MCP 或执行脚本。
-- [ ] **授权 Android 设备上的 MCP Bridge Beta 验收**
+- [x] **AI 改写候选审阅与撤销**
+  - 已实现 `lib/studio/ai-rewrite-state.ts` 与 `components/studio/AiReviewModal.tsx`：AI 改写通过 Zod 安全校验后先进入前后对比审阅弹窗，由用户确认接受或放弃，接受后在当前项目提供一步撤销（`撤销上次改写`）；失败、拒绝或取消均保留原项目。仍禁止 AI 调用 MCP 或执行脚本；已通过 `tests/studio-vnext.test.ts` 单测。
+- [ ] **授权 Android 设备上的 MCP Bridge Beta 验收（当前阻塞：缺少授权测试设备与真实 Bridge endpoint）**
   - 在现有“原生桥接与真实设备验证”未完成项基础上，取得真实兼容 endpoint、AutoJs6 build 与授权测试设备；依次验证发现工具/只读状态、低风险可逆写操作、隔离路径脚本执行。逐次展示完整 endpoint/工具/参数；执行时展示目标路径和完整脚本文本；取消不得发请求，缺失路径或脚本不得调用，并记录真实协议/设备结果。无 endpoint 或设备时标为阻塞；mock 测试不得标记为真实设备通过。
-- [ ] **MCP 不安全传输提示**
-  - HTTPS 为首选；若使用 HTTP endpoint，尤其配置 bearer token 时，在发送凭证前显示传输风险并要求针对该连接的明确确认；不得静默向不可信网络发送明文 token。
+- [x] **MCP 不安全传输提示**
+  - 已在 `lib/mcp/client.ts`（`getTransportSecurityInfo`）与 `components/studio/McpBridgePanel.tsx` 实现：HTTPS 为首选；使用 `http://` endpoint（尤其配置 Bearer token 时）会提示明文传输风险，并在确认弹窗中要求显式勾选确认当前连接后才允许发送请求；变更地址或 token 会重置确认状态。已通过 `tests/mcp-client.test.ts` 单测。
 
 ### P3：有条件的发布门
 

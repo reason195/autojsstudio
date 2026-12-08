@@ -5,6 +5,7 @@ import {
   McpClient,
   encodeMcpHeaderValue,
   getMcpParameterHeaders,
+  getTransportSecurityInfo,
   prepareToolAction,
   validateMcpEndpoint,
   type McpTool,
@@ -140,6 +141,25 @@ describe("phase 1 AutoJs6 Bridge contract fixture", () => {
     expect(() => validateMcpEndpoint("ftp://phone.example/mcp")).toThrow();
     expect(() => validateMcpEndpoint("https://user:secret@phone.example/mcp")).toThrow();
     expect(() => validateMcpEndpoint("https://phone.example/mcp#token")).toThrow();
+  });
+
+  it("flags insecure HTTP endpoints and plaintext bearer tokens for explicit confirmation", () => {
+    const httpsInfo = getTransportSecurityInfo("https://phone.example/mcp", "secret");
+    expect(httpsInfo.isHttp).toBe(false);
+    expect(httpsInfo.requiresExplicitAck).toBe(false);
+
+    const httpNoToken = getTransportSecurityInfo("http://192.168.1.20:3001/mcp", "");
+    expect(httpNoToken.isHttp).toBe(true);
+    expect(httpNoToken.hasBearerToken).toBe(false);
+    expect(httpNoToken.requiresExplicitAck).toBe(true);
+    expect(httpNoToken.warningMessage).toContain("HTTP 明文连接");
+
+    const httpWithToken = getTransportSecurityInfo("http://192.168.1.20:3001/mcp", "secret-token");
+    expect(httpWithToken.isHttp).toBe(true);
+    expect(httpWithToken.hasBearerToken).toBe(true);
+    expect(httpWithToken.requiresExplicitAck).toBe(true);
+    expect(httpWithToken.warningMessage).toContain("Bearer token");
+    expect(httpWithToken.connectionKey).not.toBe(httpNoToken.connectionKey);
   });
 
   it("keeps discovery preview inert and redacts a configured bearer token", async () => {

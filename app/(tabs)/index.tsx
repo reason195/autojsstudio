@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Modal,
   ScrollView,
@@ -12,16 +12,44 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
 import { generateCode } from "@/lib/autojs/codegen";
-import { emptyPlugins, type DevicePlugins } from "@/lib/autojs/models";
+import { emptyPlugins, type Block, type DevicePlugins, type Project } from "@/lib/autojs/models";
 import { parseDevicePluginStatuses } from "@/lib/mcp/device-info";
-import { sampleProject } from "@/lib/studio/sample-project";
 import { aiProjectSchema } from "@/lib/autojs/ai-schema";
 import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
 import AiServiceSettings from "@/components/studio/AiServiceSettings";
+import { ProjectLibraryModal } from "@/components/studio/ProjectLibraryModal";
+import { BlockEditorSection } from "@/components/studio/BlockEditorSection";
+import { ScriptExportModal } from "@/components/studio/ScriptExportModal";
+import { AiReviewModal } from "@/components/studio/AiReviewModal";
 import {
   AiServiceNotConfiguredError,
   rewriteProjectWithUserConfig,
 } from "@/lib/autojs/direct-rewrite";
+import { countProjectBlocks, describeBlock } from "@/lib/studio/block-editor";
+import { getScriptFilename } from "@/lib/studio/export-script";
+import {
+  acceptAiCandidateReview,
+  applyAiUndoSnapshot,
+  createAiCandidateReview,
+  type AiCandidateReview,
+  type AiUndoSnapshot,
+} from "@/lib/studio/ai-rewrite-state";
+import {
+  createInitialLibrary,
+  createProjectInLibrary,
+  deleteProjectInLibrary,
+  duplicateProjectInLibrary,
+  getActiveProject,
+  renameProjectInLibrary,
+  switchActiveProject,
+  updateProjectInLibrary,
+  type ProjectLibraryState,
+} from "@/lib/studio/project-store";
+import {
+  loadStoredProjectLibrary,
+  restoreStoredProjectLibraryBackup,
+  saveStoredProjectLibrary,
+} from "@/lib/studio/project-storage";
 
 const C = {
   bg: "#09100E",
@@ -42,15 +70,6 @@ const panels: [Panel, string, string][] = [
   ["diagnose", "⌕", "诊断"],
   ["device", "◉", "设备"],
 ];
-const labels: Record<string, [string, string]> = {
-  waitForAccessibility: ["等待无障碍服务", "权限 / 设备"],
-  clickSelector: ["定位并点击控件", "无障碍优先 · 坐标回退"],
-  ocr: ["读取屏幕文字", "局部 OCR · 自动回收"],
-  sleep: ["等待 15 秒", "动态延时"],
-  back: ["返回", "设备操作"],
-  home: ["回到桌面", "设备操作"],
-  flow: ["等待并操作", "Flow 链式"],
-};
 
 function Tag({
   children,
@@ -95,9 +114,9 @@ function BlockRow({
   block,
 }: {
   index: number;
-  block: (typeof sampleProject.root)[number];
+  block: Block;
 }) {
-  const [title, detail] = labels[block.type] ?? [block.type, "AutoJs6 6.8+"];
+  const info = describeBlock(block);
   const color = index === 2 ? C.cyan : index === 3 ? C.orange : C.lime;
   return (
     <View style={s.blockRow}>
@@ -107,10 +126,10 @@ function BlockRow({
         </Text>
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={s.blockTitle}>{title}</Text>
-        <Text style={s.blockDetail}>{detail}</Text>
+        <Text style={s.blockTitle}>{info.title}</Text>
+        <Text style={s.blockDetail}>{info.detail}</Text>
       </View>
-      <Text style={{ color: C.muted, fontSize: 18 }}>⋮</Text>
+      <Text style={{ color: C.muted, fontSize: 12 }}>{info.editable ? "可编" : "只读"}</Text>
     </View>
   );
 }
@@ -120,20 +139,84 @@ export default function HomeScreen() {
     "进入频道签到，识别倒计时并浏览 15 秒，然后关闭弹窗",
   );
   const [notice, setNotice] = useState("");
-  const [project, setProject] = useState(sampleProject);
+  const [library, setLibrary] = useState<ProjectLibraryState>(() => createInitialLibrary());
+  const [storageReady, setStorageReady] = useState(false);
+  const [corruptedError, setCorruptedError] = useState<string | null>(null);
+  const [hasBackup, setHasBackup] = useState(false);
+  const [libraryVisible, setLibraryVisible] = useState(false);
+  const [exportVisible, setExportVisible] = useState(false);
+  const [aiCandidate, setAiCandidate] = useState<AiCandidateReview | null>(null);
+  const [aiUndo, setAiUndo] = useState<AiUndoSnapshot | null>(null);
   const [plugins, setPlugins] = useState<DevicePlugins>(emptyPlugins);
   const [bridgeReady, setBridgeReady] = useState(false);
   const [rewriting, setRewriting] = useState(false);
   const [aiSettingsVisible, setAiSettingsVisible] = useState(false);
+
+  const project = useMemo(() => getActiveProject(library), [library]);
+  const totalBlocks = useMemo(() => countProjectBlocks(project), [project]);
+  const scriptFilename = useMemo(() => getScriptFilename(project), [project]);
   const code = useMemo(() => generateCode(project), [project]);
   const diagnostics = useMemo(() => diagnoseScript(code, plugins), [code, plugins]);
+
+  useEffect(() => {
+    let mounted = true;
+    loadStoredProjectLibrary()
+      .then((res) => {
+        if (!mounted) return;
+        setLibrary(res.state);
+        setHasBackup(res.hasBackup);
+        if (res.corruptedError) {
+          setCorruptedError(res.corruptedError);
+          setNotice(res.corruptedError);
+        }
+        setStorageReady(true);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setStorageReady(true);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const commitLibrary = useCallback(
+    (next: ProjectLibraryState, forceOverwrite = false) => {
+      setLibrary(next);
+      if (corruptedError && !forceOverwrite) {
+        setNotice("存储存在待恢复的异常数据，当前更改暂仅保存在内存；请打开项目库恢复或重置。");
+        return;
+      }
+      saveStoredProjectLibrary(next).catch(() => {
+        setNotice("保存本机项目失败，请检查设备存储空间。");
+      });
+    },
+    [corruptedError],
+  );
+
+  const handleProjectChange = useCallback(
+    (nextProject: Project, nextNotice?: string) => {
+      const nextLibrary = updateProjectInLibrary(library, nextProject);
+      commitLibrary(nextLibrary);
+      if (nextNotice) setNotice(nextNotice);
+    },
+    [library, commitLibrary],
+  );
+
   const send = async () => {
     setRewriting(true);
     try {
-      const safeProject = aiProjectSchema.parse(project);
+      const seedForAi: Project =
+        project.root.length > 0
+          ? project
+          : {
+              ...project,
+              root: [{ id: "wait-accessibility", type: "waitForAccessibility" }],
+            };
+      const safeProject = aiProjectSchema.parse(seedForAi);
       const result = await rewriteProjectWithUserConfig({ prompt, project: safeProject });
-      setProject(result.project);
-      setNotice(`${result.summary} · 已通过 Block DSL 安全校验`);
+      setAiCandidate(createAiCandidateReview(project, result.project, result.summary));
+      setNotice("AI 改写候选已生成，请审阅对比后决定是否应用。");
     } catch (error) {
       if (error instanceof AiServiceNotConfiguredError) {
         setNotice(error.message);
@@ -145,6 +228,26 @@ export default function HomeScreen() {
       setRewriting(false);
     }
   };
+
+  const acceptCandidate = () => {
+    if (!aiCandidate) return;
+    const { updatedProject, undoSnapshot } = acceptAiCandidateReview(aiCandidate);
+    const nextLibrary = updateProjectInLibrary(library, updatedProject);
+    commitLibrary(nextLibrary);
+    setAiUndo(undoSnapshot);
+    setAiCandidate(null);
+    setNotice(`${undoSnapshot.summary} · 已应用改写（支持一步撤销）`);
+  };
+
+  const undoLastAiRewrite = () => {
+    const { restoredProject, nextUndo } = applyAiUndoSnapshot(project, aiUndo);
+    if (!restoredProject) return;
+    const nextLibrary = updateProjectInLibrary(library, restoredProject);
+    commitLibrary(nextLibrary);
+    setAiUndo(nextUndo);
+    setNotice("已撤销上次 AI 改写并恢复原草稿。");
+  };
+
   const run = () => setNotice(bridgeReady
     ? "Bridge 已响应，但此按钮仍只展示运行边界；脚本执行需在设备面板选择工具并逐次确认。"
     : "设备尚未连接：脚本仅在本页预览，未发送或执行。");
@@ -161,8 +264,16 @@ export default function HomeScreen() {
           <Text style={s.brand}>
             AUTOJS6 <Text style={{ color: C.lime }}>STUDIO</Text>
           </Text>
-          <Text style={s.projectSub}>掌上脚本工作台 · v6.8+</Text>
+          <Text style={s.projectSub}>
+            {project.name} · {storageReady ? "本机存储" : "加载中"}
+          </Text>
         </View>
+        <TouchableOpacity
+          style={s.devicePill}
+          onPress={() => setLibraryVisible(true)}
+        >
+          <Text style={s.devicePillText}>项目 ({library.projects.length})</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={s.devicePill}
           onPress={() => setPanel("device")}
@@ -195,16 +306,31 @@ export default function HomeScreen() {
           <>
             <View style={s.hero}>
               <View style={s.heroTop}>
-                <Tag tone="lime">新建自动化</Tag>
-                <Text style={s.projectId}>PROJECT / 01</Text>
+                <TouchableOpacity onPress={() => setLibraryVisible(true)}>
+                  <Tag tone="lime">切换 / 管理项目 ▾</Tag>
+                </TouchableOpacity>
+                <Text style={s.projectId}>ID / {project.id}</Text>
               </View>
               <Text style={s.heroTitle}>
-                把想做的事，{`\n`}写成可运行的脚本。
+                把想做的事，{`\n`}编排成脚本预览。
               </Text>
               <Text style={s.heroDesc}>
-                描述目标后生成流程与代码。先诊断，再连接设备。
+                本地编辑流程或通过 AI 生成 Block 候选；先静态诊断，再连接设备确认执行。
               </Text>
             </View>
+            {corruptedError ? (
+              <TouchableOpacity
+                onPress={() => setLibraryVisible(true)}
+                style={[s.callout, { borderColor: C.red + "88" }]}
+              >
+                <Text style={[s.calloutTitle, { color: C.red }]}>
+                  检测到本地项目存储异常（未自动覆盖）
+                </Text>
+                <Text style={s.calloutText}>
+                  点击打开项目库，选择从上次有效备份恢复或手动重置。
+                </Text>
+              </TouchableOpacity>
+            ) : null}
             <View style={s.card}>
               <SectionHead
                 eyebrow="NATURAL LANGUAGE"
@@ -220,7 +346,7 @@ export default function HomeScreen() {
                 style={s.input}
               />
               <Text style={s.smallMuted}>
-                AI 仅返回受限 Block DSL；通过结构与表达式校验后才替换当前草稿。不会调用 MCP 或执行脚本。
+                AI 仅返回受限 Block DSL；通过结构与表达式校验后将打开审阅窗口，确认接受才替换当前草稿，且不会调用 MCP 或执行脚本。
               </Text>
               <Text style={[s.smallMuted, { marginTop: 8 }]}>
                 提示词和当前积木草稿会直连你配置的模型服务；本应用不经手 API Key。云端服务可能计费。
@@ -229,18 +355,27 @@ export default function HomeScreen() {
                 <Text style={s.smallMuted}>
                   建议补充目标 App、退出条件与等待时间
                 </Text>
-                <TouchableOpacity disabled={rewriting || !prompt.trim()} style={s.primaryButton} onPress={send}>
-                  <Text style={s.primaryButtonText}>{rewriting ? "AI 改写中…" : "AI 改写积木 ↗"}</Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: "row", gap: 8 }}>
+                  {aiUndo && aiUndo.projectId === project.id ? (
+                    <TouchableOpacity onPress={undoLastAiRewrite} style={s.runButton}>
+                      <Text style={s.runButtonText}>撤销上次改写</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  <TouchableOpacity disabled={rewriting || !prompt.trim()} style={s.primaryButton} onPress={send}>
+                    <Text style={s.primaryButtonText}>{rewriting ? "AI 改写中…" : "AI 改写积木 ↗"}</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </View>
             <View style={s.card}>
               <View style={s.rowBetween}>
-                <View>
+                <View style={{ flex: 1 }}>
                   <Text style={s.eyebrow}>CURRENT PROJECT</Text>
                   <Text style={s.projectTitle}>{project.name}</Text>
                 </View>
-                <Tag tone="lime">草稿</Tag>
+                <TouchableOpacity onPress={() => setLibraryVisible(true)}>
+                  <Tag tone="lime">本机草稿 · 管理</Tag>
+                </TouchableOpacity>
               </View>
               <View style={s.metaRow}>
                 <Text style={s.metaText}>Rhino 2.0.0-SNAPSHOT</Text>
@@ -249,33 +384,40 @@ export default function HomeScreen() {
               </View>
               <View style={s.modeSwitch}>
                 <View style={[s.mode, s.modeActive]}>
-                  <Text style={s.modeActiveText}>Blocks {project.root.length}</Text>
+                  <Text style={s.modeActiveText}>
+                    Blocks {project.root.length}（共 {totalBlocks} 块）
+                  </Text>
                 </View>
                 <View style={s.mode}>
-                  <Text style={s.modeText}>JavaScript</Text>
+                  <Text style={s.modeText}>JavaScript 预览</Text>
                 </View>
-                <Text style={{ color: C.muted, fontSize: 11 }}>双视图预览</Text>
               </View>
-              {project.root.slice(0, 4).map((block, index) => (
-                <BlockRow key={block.id} block={block} index={index} />
-              ))}
+              {project.root.length === 0 ? (
+                <Text style={[s.smallMuted, { paddingVertical: 10 }]}>
+                  当前空白项目暂无积木；点击下方进入积木编辑器添加步骤。
+                </Text>
+              ) : (
+                project.root.slice(0, 4).map((block, index) => (
+                  <BlockRow key={block.id} block={block} index={index} />
+                ))
+              )}
               <TouchableOpacity
                 style={s.textAction}
                 onPress={() => setPanel("blocks")}
               >
-                <Text style={s.actionText}>查看完整流程 →</Text>
+                <Text style={s.actionText}>打开积木编辑器（{project.root.length} 块）→</Text>
               </TouchableOpacity>
             </View>
             <View style={s.card}>
               <View style={s.rowBetween}>
-                <SectionHead eyebrow="SCRIPT PREVIEW" title="生成代码" />
-                <TouchableOpacity onPress={() => setPanel("blocks")}>
-                  <Text style={s.actionText}>查看积木 →</Text>
+                <SectionHead eyebrow="SCRIPT PREVIEW" title="生成代码预览" />
+                <TouchableOpacity onPress={() => setExportVisible(true)}>
+                  <Text style={s.actionText}>复制 / 分享 ↗</Text>
                 </TouchableOpacity>
               </View>
               <View style={s.codeHeader}>
                 <View style={s.codeDot} />
-                <Text style={s.codeLabel}>checkin.js</Text>
+                <Text style={s.codeLabel}>{scriptFilename}</Text>
                 <Text style={s.codeLabel}>JS</Text>
               </View>
               <View style={s.codeBox}>
@@ -284,7 +426,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
               <View style={s.runRow}>
-                <Tag>未运行</Tag>
+                <Tag>仅预览 · 未真机验证</Tag>
                 <TouchableOpacity onPress={run} style={s.runButton}>
                   <Text style={s.runButtonText}>▷ 查看运行边界</Text>
                 </TouchableOpacity>
@@ -293,45 +435,12 @@ export default function HomeScreen() {
           </>
         )}
         {panel === "blocks" && (
-          <>
-            <SectionHead
-              eyebrow="VISUAL EDITOR"
-              title="流程积木"
-              right="主流程 · 5 块"
-            />
-            <View style={s.callout}>
-              <Text style={s.calloutTitle}>双向视图已就绪</Text>
-              <Text style={s.calloutText}>
-                当前演示显示 Block DSL 树与对应 JavaScript 预览。完整文本 AST
-                反向解析器尚未接入。
-              </Text>
-            </View>
-            <View style={s.card}>
-              {project.root.map((block, index) => (
-                <BlockRow key={block.id} block={block} index={index} />
-              ))}
-            </View>
-            <SectionHead eyebrow="NESTED SLOTS" title="流程控制目录" />
-            <View style={s.catalog}>
-              {[
-                "if / else",
-                "for (const x of list)",
-                "whileGuard ≤ max",
-                "try / catch",
-                "Flow 链式等待",
-                "rawJs 局部片段",
-              ].map((item) => (
-                <View key={item} style={s.catalogItem}>
-                  <Text style={s.catalogPlus}>＋</Text>
-                  <Text style={s.catalogText}>{item}</Text>
-                </View>
-              ))}
-            </View>
-            <View style={s.card}>
-              <Text style={s.eyebrow}>JAVASCRIPT OUTPUT</Text>
-              <Text style={s.codeText}>{code}</Text>
-            </View>
-          </>
+          <BlockEditorSection
+            project={project}
+            code={code}
+            onChangeProject={handleProjectChange}
+            onOpenExport={() => setExportVisible(true)}
+          />
         )}
         {panel === "diagnose" && (
           <>
@@ -483,6 +592,70 @@ export default function HomeScreen() {
           />
         </SafeAreaView>
       </Modal>
+      <ProjectLibraryModal
+        visible={libraryVisible}
+        library={library}
+        corruptedError={corruptedError}
+        hasBackup={hasBackup}
+        onClose={() => setLibraryVisible(false)}
+        onSelectProject={(id) => {
+          commitLibrary(switchActiveProject(library, id));
+          setAiCandidate(null);
+          setNotice("已切换当前项目。");
+        }}
+        onCreateProject={(kind, name) => {
+          const created = createProjectInLibrary(library, { kind, name });
+          commitLibrary(created.state);
+          setAiCandidate(null);
+          setNotice(`已创建项目：${created.project.name}`);
+        }}
+        onRenameProject={(id, name) => {
+          commitLibrary(renameProjectInLibrary(library, id, name));
+          setNotice("项目已重命名。");
+        }}
+        onDuplicateProject={(id) => {
+          const duplicated = duplicateProjectInLibrary(library, id);
+          commitLibrary(duplicated.state);
+          setAiCandidate(null);
+          setNotice(`已复制副本：${duplicated.project.name}`);
+        }}
+        onDeleteProject={(id) => {
+          commitLibrary(deleteProjectInLibrary(library, id));
+          setAiCandidate(null);
+          setNotice("已删除项目。");
+        }}
+        onRestoreBackup={async () => {
+          try {
+            const restored = await restoreStoredProjectLibraryBackup();
+            setCorruptedError(null);
+            setLibrary(restored);
+            setNotice("已从有效备份恢复本地项目库。");
+          } catch (error) {
+            setNotice(error instanceof Error ? error.message : "备份恢复失败。");
+          }
+        }}
+        onResetCorrupted={() => {
+          const fresh = createInitialLibrary();
+          setCorruptedError(null);
+          commitLibrary(fresh, true);
+          setNotice("已重置为默认示例项目库。");
+        }}
+      />
+      <ScriptExportModal
+        visible={exportVisible}
+        project={project}
+        code={code}
+        onClose={() => setExportVisible(false)}
+        onExportNotice={(msg) => setNotice(msg)}
+      />
+      <AiReviewModal
+        candidate={aiCandidate}
+        onDiscard={() => {
+          setAiCandidate(null);
+          setNotice("已放弃 AI 改写候选，原项目未更改。");
+        }}
+        onAccept={acceptCandidate}
+      />
     </SafeAreaView>
   );
 }

@@ -13,6 +13,7 @@ import {
   McpClient,
   McpClientError,
   getScriptExecutionDetails,
+  getTransportSecurityInfo,
   isScriptExecutionTool,
   isWriteLikeTool,
   prepareToolAction,
@@ -20,6 +21,7 @@ import {
   type McpTool,
   type PreparedToolAction,
   type ProtocolMode,
+  type TransportSecurityInfo,
 } from "@/lib/mcp/client";
 
 const C = {
@@ -36,8 +38,19 @@ const C = {
 };
 
 type PendingOperation =
-  | { kind: "discover"; client: McpClient; mode: ProtocolMode; version: string; preview: McpRequestPreview }
-  | { kind: "tool"; action: PreparedToolAction };
+  | {
+      kind: "discover";
+      client: McpClient;
+      mode: ProtocolMode;
+      version: string;
+      preview: McpRequestPreview;
+      transportSecurity: TransportSecurityInfo;
+    }
+  | {
+      kind: "tool";
+      action: PreparedToolAction;
+      transportSecurity: TransportSecurityInfo;
+    };
 
 type Props = {
   visible: boolean;
@@ -81,14 +94,19 @@ function StatusMessage({ children, tone = "muted" }: { children: string; tone?: 
 function ReviewModal({
   pending,
   busy,
+  acknowledgedTransportKey,
+  onAcknowledgeTransport,
   onCancel,
   onConfirm,
 }: {
   pending: PendingOperation | null;
   busy: boolean;
+  acknowledgedTransportKey: string | null;
+  onAcknowledgeTransport: (key: string) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const [httpConfirmed, setHttpConfirmed] = useState(false);
   if (!pending) return null;
   const preview = pending.kind === "discover" ? pending.preview : pending.action.preview;
   const tool = pending.kind === "tool" ? pending.action.tool : undefined;
@@ -97,6 +115,10 @@ function ReviewModal({
     ? getScriptExecutionDetails(pending.action.args)
     : undefined;
   const sideEffect = tool ? isWriteLikeTool(tool.name) : false;
+  const needsTransportAck =
+    pending.transportSecurity.requiresExplicitAck &&
+    acknowledgedTransportKey !== pending.transportSecurity.connectionKey;
+  const confirmBlocked = busy || (needsTransportAck && !httpConfirmed);
   const title = pending.kind === "discover" ? "确认发现 MCP 工具" : scriptRun ? "确认执行脚本工具" : "确认 MCP 工具调用";
   const confirmLabel = pending.kind === "discover"
     ? "确认并请求工具清单"
@@ -126,6 +148,22 @@ function ReviewModal({
               <Text style={styles.reviewLabel}>MCP 方法 / 工具名</Text>
               <Text selectable style={styles.mono}>{preview.operation}{preview.toolName ? ` · ${preview.toolName}` : ""}</Text>
             </View>
+            {needsTransportAck && pending.transportSecurity.warningMessage ? (
+              <View style={[styles.safetyNotice, { borderColor: C.red + "99" }]}>
+                <Text style={[styles.safetyTitle, { color: C.red }]}>不安全传输确认（HTTP 明文）</Text>
+                <Text style={styles.safetyText}>{pending.transportSecurity.warningMessage}</Text>
+                <TouchableOpacity
+                  onPress={() => setHttpConfirmed((prev) => !prev)}
+                  style={[styles.choice, httpConfirmed && styles.choiceActive, { marginTop: 4 }]}
+                >
+                  <Text style={[styles.choiceText, httpConfirmed && styles.choiceTextActive]}>
+                    {httpConfirmed
+                      ? "☑ 已确认：我信任此 HTTP 地址并接受明文传输风险"
+                      : "☐ 勾选以确认：我信任此 HTTP 地址并接受明文传输风险"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
             {sideEffect ? (
               <View style={[styles.safetyNotice, { borderColor: C.orange + "88" }]}>
                 <Text style={[styles.safetyTitle, { color: C.orange }]}>可能产生设备写入或外部副作用</Text>
@@ -159,10 +197,31 @@ function ReviewModal({
             ))}
           </ScrollView>
           <View style={styles.modalActions}>
-            <TouchableOpacity disabled={busy} onPress={onCancel} style={styles.cancelButton}>
+            <TouchableOpacity
+              disabled={busy}
+              onPress={() => {
+                setHttpConfirmed(false);
+                onCancel();
+              }}
+              style={styles.cancelButton}
+            >
               <Text style={styles.cancelText}>取消，不发送请求</Text>
             </TouchableOpacity>
-            <TouchableOpacity disabled={busy} onPress={onConfirm} style={[styles.confirmButton, scriptRun && { backgroundColor: C.red }]}>
+            <TouchableOpacity
+              disabled={confirmBlocked}
+              onPress={() => {
+                if (needsTransportAck) {
+                  onAcknowledgeTransport(pending.transportSecurity.connectionKey);
+                }
+                setHttpConfirmed(false);
+                onConfirm();
+              }}
+              style={[
+                styles.confirmButton,
+                scriptRun && { backgroundColor: C.red },
+                confirmBlocked && { opacity: 0.45 },
+              ]}
+            >
               <Text style={styles.confirmText}>{busy ? "请求中…" : confirmLabel}</Text>
             </TouchableOpacity>
           </View>
@@ -189,14 +248,24 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
   const [status, setStatus] = useState("");
   const [statusTone, setStatusTone] = useState<"muted" | "warn" | "error">("muted");
   const [lastResult, setLastResult] = useState<unknown>(null);
+  const [acknowledgedTransportKey, setAcknowledgedTransportKey] = useState<string | null>(null);
 
   const selectedTool = useMemo(() => tools.find((tool) => tool.name === selectedToolName), [tools, selectedToolName]);
+  const transportPreview = useMemo(() => {
+    if (!endpoint.trim()) return null;
+    try {
+      return getTransportSecurityInfo(endpoint, token);
+    } catch {
+      return null;
+    }
+  }, [endpoint, token]);
 
   const invalidateConnection = () => {
     setActiveClient(null);
     setTools([]);
     setSelectedToolName("");
     setLastResult(null);
+    setAcknowledgedTransportKey(null);
     onBridgeReady?.(false);
   };
 
@@ -204,9 +273,10 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
 
   const prepareDiscovery = () => {
     try {
+      const transportSecurity = getTransportSecurityInfo(endpoint, token);
       const client = createClient();
       const preview = client.previewDiscovery(mode, protocolVersion);
-      setPending({ kind: "discover", client, mode, version: protocolVersion, preview });
+      setPending({ kind: "discover", client, mode, version: protocolVersion, preview, transportSecurity });
       setStatus("");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Bridge 地址无效。");
@@ -234,8 +304,9 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
       return;
     }
     try {
+      const transportSecurity = getTransportSecurityInfo(endpoint, token);
       const action = prepareToolAction(activeClient, selectedTool, parsed as Record<string, unknown>, activeMode, activeVersion);
-      setPending({ kind: "tool", action });
+      setPending({ kind: "tool", action, transportSecurity });
       setStatus("");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "无法准备工具调用。");
@@ -329,7 +400,12 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
           secureTextEntry
           style={styles.input}
         />
-        <Text style={styles.smallMuted}>填入 AutoJs6 端 Bridge 地址与可选 token。连接/发现不会自动调用工具；每次工具调用仍须单独确认。浏览器访问局域网 Bridge 还受 CORS 与网络策略限制；token 仅保存在本页内存，不会发送到 AI 服务。</Text>
+        <Text style={styles.smallMuted}>填入 AutoJs6 端 Bridge 地址与可选 token。推荐优先使用 HTTPS；连接/发现不会自动调用工具，每次调用仍须单独确认。浏览器访问局域网 Bridge 还受 CORS 与网络策略限制；token 仅保存在本页内存，不会发送到 AI 服务。</Text>
+        {transportPreview?.requiresExplicitAck && transportPreview.warningMessage ? (
+          <StatusMessage tone={transportPreview.hasBearerToken ? "error" : "warn"}>
+            {transportPreview.warningMessage}
+          </StatusMessage>
+        ) : null}
         <Text style={[styles.label, { marginTop: 14 }]}>协议模式</Text>
         <View style={styles.choiceRow}>
           <TouchableOpacity onPress={() => { setMode("modern"); setProtocolVersion(CURRENT_MCP_PROTOCOL); }} style={[styles.choice, mode === "modern" && styles.choiceActive]}>
@@ -399,7 +475,14 @@ export function McpBridgePanel({ visible, onBridgeReady, onDeviceInfo }: Props) 
         <Text style={styles.safetyText}>此 Expo 客户端不会直接访问 Android SAF、悬浮窗或 AutoJs6 Rhino。真实读写/运行结果取决于已部署并授权的 Bridge，并须按每次请求返回核验。</Text>
       </View>
 
-      <ReviewModal pending={pending} busy={busy} onCancel={cancelPending} onConfirm={confirmPending} />
+      <ReviewModal
+        pending={pending}
+        busy={busy}
+        acknowledgedTransportKey={acknowledgedTransportKey}
+        onAcknowledgeTransport={setAcknowledgedTransportKey}
+        onCancel={cancelPending}
+        onConfirm={confirmPending}
+      />
     </>
   );
 }

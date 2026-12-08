@@ -511,6 +511,46 @@ export class McpClient {
   }
 }
 
+export type TransportSecurityInfo = {
+  normalizedEndpoint: string;
+  isHttp: boolean;
+  hasBearerToken: boolean;
+  requiresExplicitAck: boolean;
+  connectionKey: string;
+  warningMessage?: string;
+};
+
+export function getTransportSecurityInfo(
+  endpoint: string,
+  bearerToken?: string,
+): TransportSecurityInfo {
+  const normalizedEndpoint = validateMcpEndpoint(endpoint);
+  const parsed = new URL(normalizedEndpoint);
+  const isHttp = parsed.protocol === "http:";
+  const hasBearerToken = Boolean(bearerToken?.trim());
+  const connectionKey = `${normalizedEndpoint}|${hasBearerToken ? "token" : "no-token"}`;
+  if (!isHttp) {
+    return {
+      normalizedEndpoint,
+      isHttp: false,
+      hasBearerToken,
+      requiresExplicitAck: false,
+      connectionKey,
+    };
+  }
+  const warningMessage = hasBearerToken
+    ? "当前使用 HTTP 明文传输且配置了 Bearer token，凭证会以明文发送，存在窃听风险。请仅在可信本机或隔离局域网中使用。"
+    : "当前使用 HTTP 明文连接（推荐使用 HTTPS），请求与响应内容未经过传输层加密。请仅在可信本机或隔离局域网中使用。";
+  return {
+    normalizedEndpoint,
+    isHttp: true,
+    hasBearerToken,
+    requiresExplicitAck: true,
+    connectionKey,
+    warningMessage,
+  };
+}
+
 export function isScriptExecutionTool(toolName: string): boolean {
   return /(?:script.*(?:run|exec|execute)|(?:run|exec|execute).*script)/i.test(toolName);
 }
