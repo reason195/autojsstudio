@@ -273,6 +273,13 @@ export function McpBridgePanel({
     }
   };
 
+  // Latest callbacks/state for the mount-only and signal-driven effects below:
+  // they must not re-run on every render, but must never call stale closures.
+  const latestRef = useRef({ discover, refreshDeviceInformation, activeClient, tools, activeMode, activeVersion });
+  useEffect(() => {
+    latestRef.current = { discover, refreshDeviceInformation, activeClient, tools, activeMode, activeVersion };
+  });
+
   useEffect(() => {
     if (autoStartedRef.current) return;
     autoStartedRef.current = true;
@@ -283,7 +290,7 @@ export function McpBridgePanel({
         return;
       }
       setAutoConnecting(true);
-      void discover(
+      void latestRef.current.discover(
         defaultTestMcp.endpoint,
         defaultTestMcp.token ?? "",
         defaultTestMcp.mode ?? "modern",
@@ -297,8 +304,9 @@ export function McpBridgePanel({
     if (refreshSignal === undefined) return;
     if (refreshSignal === lastRefreshRef.current) return;
     lastRefreshRef.current = refreshSignal;
-    if (activeClient) {
-      void refreshDeviceInformation(activeClient, tools, activeMode, activeVersion);
+    const latest = latestRef.current;
+    if (latest.activeClient) {
+      void latest.refreshDeviceInformation(latest.activeClient, latest.tools, latest.activeMode, latest.activeVersion);
     }
   }, [refreshSignal]);
 
