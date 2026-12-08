@@ -1,5 +1,5 @@
 {
-  "name": "app-template",
+  "name": "autojs6-mobile-studio",
   "version": "1.0.0",
   "private": true,
   "main": "expo-router/entry",
@@ -13,6 +13,7 @@
     "lint": "expo lint",
     "format": "prettier --write .",
     "test": "vitest run",
+    "postinstall": "node scripts/ensure-test-providers.mjs",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
     "android": "expo start --android",
     "ios": "expo start --ios",

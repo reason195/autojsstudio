@@ -2,7 +2,18 @@
 
 ## 蓝图与技术边界
 
-保留 WebDev Mobile 固定模板：Expo Router / React Native / TypeScript / NativeWind，8081 Preview 与 3000 Express/tRPC API。本项目不是 Kotlin/Jetpack Compose Android 工程；交付为可交互的 Expo 手机工作台原型，不得宣称为已可编译 Kotlin APK。SAF、Android 悬浮窗、屏幕拾取和设备端 AutoJs6 安装/运行时仍须 Android 原生工程或用户部署并授权的 Bridge 才能提供。
+保留 WebDev Mobile 固定模板：Expo Router / React Native / TypeScript / NativeWind，8081 Preview 与 3000 Express/tRPC API。Expo 工程仍是可交互的手机工作台原型；Android 原生系统能力不在本仓库范围内，设备端 AutoJs6 安装/运行时仍须用户部署的 Bridge。
+
+## 2026-12-08 第二轮变更（已实现）
+
+- 参考工程使用独立标识 `autojs6.mobile.studio.expo`，scheme 为 `autojs6studioexpo`，可与原生应用同机共存。
+- 移除 Manus 模板运行时、OAuth 回调页和设置页 Manus 文案；保留纯 BYOK 的本地 AI 配置。
+- MCP 客户端在 App 启动后自动连接默认 Bridge，自动 `tools/list` 并在 modern/legacy 之间回落；连接后自动读取 `device_info`/插件工具。
+- 按产品要求移除逐次确认：工具发现、工具调用、脚本执行、AI 改写应用、项目/配置删除都直接执行。风险提示、自动执行开关、停止按钮和完整调用日志保留。
+- 新增模型选择：AI 设置从 `/models` 拉取列表，AI 设备助手切换服务与模型。
+- 新增 ProxyPin 抓包工作台：按官方 `SKILL.md` 接入代理状态、流量、搜索、历史、详情、重放、cURL/代码导出。
+- UI 收紧头部、标签、SectionHead 与按钮文案，允许换行/收缩，修复小屏截断。
+- 新增 `docs/proxypin-mcp.md`、`docs/expo-removal.md`；新增 ProxyPin/模型/插件解析测试。
 
 ## 实施架构
 
@@ -16,22 +27,21 @@
 - `server/routers.ts`：保留 system/auth 通用路由；不再提供 Manus AI 改写端点。
 - `lib/mcp/`：客户端 Streamable HTTP。首选 `2026-07-28` 无状态请求；按现代协议错误选择服务端声明的共同版本；对现代请求返回非现代 4xx 的 endpoint 通过 legacy `2025-11-25` initialize/session 流程兼容。处理 JSON/SSE 响应、超时、错误、协议 metadata、标准 HTTP 镜像头及 MCP 工具 schema 中的 `x-mcp-header` 参数镜像。
 - `components/studio/McpBridgePanel.tsx`：Bridge endpoint 和可选 bearer token 输入、连接与 `tools/list` 发现、工具参数编辑、确认与结果界面。token 仅保存在组件内存，不持久化、不发送至项目服务端或 LLM。
-- `docs/native-blueprint.md`：后续 Android/KMP 工程目录、依赖建议和原生桥接边界；不是当前 Gradle 工程。
 - `tests/`：覆盖代码生成/诊断、AI Block schema 和表达式 allowlist、MCP 请求/版本/SSE 行为，以及用户确认前不触发 `tools/call`。
 
 数据模型仍支持 `Project.root/modules` 与 `Block.body/else/catch`；生成器可能支持 `rawJs` 供手动编辑用途，但 AI schema 必须排除 `rawJs`。代码生成和诊断均不等于 Rhino AST 校验或真机执行。
 
 ## AI 与设备桥接安全边界
 
-用户明确提交提示后，客户端才使用设备内默认配置向用户指定的 OpenAI 兼容模型服务发送一次请求。提示词把用户文本、项目内容当作数据，模型不得生成任意 JavaScript，也不接收 MCP 工具定义；返回文本经严格 Zod schema 校验后才替换本地草稿。API Key 不经 AutoJs Studio 服务端、Manus LLM、数据库或日志；云端模型仍会收到用户提示与当前积木草稿，并按其服务条款与计费规则处理。AI 改写只产出 DSL 和预览代码，不连接 Bridge、不写设备、不运行脚本。网页预览不持久化密钥，原生端使用系统安全存储。开发测试需使用 mock；用户主动在线调用会产生用户选定服务商的请求/费用。
+用户明确提交提示后，客户端才使用设备内默认配置向用户指定的 OpenAI 兼容模型服务发送一次请求。提示词把用户文本、项目内容当作数据，模型不得生成任意 JavaScript，也不接收 MCP 工具定义；返回文本经严格 Zod schema 校验后才替换本地草稿。API Key 不经 AutoJs Studio 服务端、Manus LLM、数据库或日志；云端模型仍会收到用户提示与当前积木草稿，并按其服务条款与计费规则处理。AI 改写只产出 DSL 和预览代码，不连接 Bridge、不写设备、不运行脚本。网页预览不持久化密钥，原生端使用系统安全存储。2026-12-08 更新：新增独立的 AI 设备助手；用户显式开启自动执行后，模型可连续调用 MCP 工具（含写操作/脚本），不逐次确认；积木改写路径仍保持上述限制。开发测试需使用 mock；用户主动在线调用会产生用户选定服务商的请求/费用。
 
-MCP 工具清单、输入 schema 和结果均为不可信数据。AI 不会自动发现或调用 MCP。手动连接或发现工具不会调用 `tools/call`。每次工具调用都必须先通过 UI 展示当前 Bridge 的完整 URL、工具名和完整参数 JSON，再由用户对该次调用单独确认；用户取消时不得发送请求。工具 schema 的 `x-mcp-header` 参数按当前规范镜像到 HTTP headers，并对非安全 ASCII 值使用 Base64 sentinel 格式。
+MCP 工具清单、输入 schema 和结果均为不可信数据。积木改写 AI 不会自动发现或调用 MCP；独立的 AI 设备助手在用户显式开启自动执行后，可以连续调用已发现的 MCP 工具。手动连接或发现工具不会调用 `tools/call`。当前版本按产品选择不再逐次确认：执行按钮会展示当前 Bridge 的完整 URL、工具名和完整参数 JSON，点击后直接发送请求。工具 schema 的 `x-mcp-header` 参数按当前规范镜像到 HTTP headers，并对非安全 ASCII 值使用 Base64 sentinel 格式。
 
-运行/写入脚本的 MCP 工具（如服务器确实提供 `script_run_file`）须在单独确认界面额外突出显示完整脚本正文和目标文件路径；确认后才向用户配置的 Bridge 发请求。若 payload 无法证明目标路径和完整脚本文本已显示，不调用。AI 改写、预览、诊断、Bridge 连接或 `tools/list` 都不得运行脚本。当前客户端不能代替用户部署/授权的 Android Bridge、SAF、Intent 或 AutoJs6 服务。
+运行/写入脚本的 MCP 工具（如服务器确实提供 `script_run_file`）仍校验完整脚本正文和目标文件路径；payload 无法证明目标路径和完整脚本文本时不调用。积木改写 AI、预览、诊断、Bridge 连接或 `tools/list` 本身都不得运行脚本；独立的 AI 设备助手是另一个显式开启的自动执行模式。当前客户端不能代替用户部署/授权的 Android Bridge、SAF、Intent 或 AutoJs6 服务。
 
 ## 设计
 
-采用既定的深色精密仪器台。核心原则：手机单手优先；清晰区分预览/调用/执行状态；代码与积木相互对应；任何未接入原生能力都如实标注。炭黑蓝灰为底，AutoJs 荧光黄绿用于主要操作，青蓝用于设备/视觉信息，橙红仅表风险。布局采用竖向工作流叙事；积木编号/短色线作为签名元素，诊断用紧凑级别与边色。按钮均以显式用户动作触发；确认弹窗应可读完整参数和脚本，不靠默认选中或误触。动效克制（150–220ms），尊重减少动态效果。系统无衬线用于 UI，等宽字体用于脚本/参数。品牌定位：为 AutoJs6 作者服务的掌上编排与诊断台，可靠、利落、透明；口吻工程化且友好。Logo 使用简洁节点/脚本括号符号；品牌色 `#C6F36A`。
+采用既定的深色精密仪器台。核心原则：手机单手优先；清晰区分预览/调用/执行状态；代码与积木相互对应；任何未接入原生能力都如实标注。炭黑蓝灰为底，AutoJs 荧光黄绿用于主要操作，青蓝用于设备/视觉信息，橙红仅表风险。布局采用竖向工作流叙事；积木编号/短色线作为签名元素，诊断用紧凑级别与边色。按钮均以显式用户动作触发；执行区应可读完整参数和脚本，不靠默认选中或误触。动效克制（150–220ms），尊重减少动态效果。系统无衬线用于 UI，等宽字体用于脚本/参数。品牌定位：为 AutoJs6 作者服务的掌上编排与诊断台，可靠、利落、透明；口吻工程化且友好。Logo 使用简洁节点/脚本括号符号；品牌色 `#C6F36A`。
 
 ## 项目结构
 
@@ -40,7 +50,7 @@ app/
   (tabs)/index.tsx               # 工作台、自然语言改写、预览与导航
 components/studio/
   AiServiceSettings.tsx           # 本机 AI 配置与 Key 管理
-  McpBridgePanel.tsx              # Bridge 配置、工具发现、逐次确认
+  McpBridgePanel.tsx              # Bridge 配置、自动连接、工具发现与直接执行
 lib/autojs/
   models.ts codegen.ts diagnose.ts # 数据模型、生成器、静态诊断
   ai-service-store.ts direct-rewrite.ts # 本机安全存储与 BYOK 改写
@@ -50,7 +60,6 @@ server/
   routers.ts                      # 仅 system/auth 通用路由，无 AI 改写端点
 lib/studio/sample-project.ts      # 本地示例流程
 docs/mcp-protocol-notes.md       # 官方协议实现依据
-docs/native-blueprint.md          # 原生实现蓝图（非 Gradle 工程）
 scripts/withAndroidUploadSigning.js # Expo config plugin；仅 CI 签名构建配置 Play upload key
 .github/workflows/android-play-aab.yml # main-only 手动构建签名 AAB artifact
 docs/android-play-release.md      # Play upload secrets 与 AAB 发布说明
@@ -66,7 +75,7 @@ tests/                            # Vitest 单元与 mock 测试
 
 ## 当前阶段交付
 
-当前 AI 改写方向为本机 BYOK：主界面使用设备端安全存储中的用户配置直接请求其 OpenAI 兼容服务；不要求 Manus 登录，不使用 Manus 内置模型或项目额度。仓库服务端不再提供 Manus AI 改写端点。当前源码的 `pnpm check`、`pnpm lint` 与 `pnpm test` 已通过；测试为 5 个文件、61 项通过、1 项跳过。`pnpm build` 验证的是 Express/tRPC 服务端产物，不是 Android APK。正式个人用途 APK 尚未通过 Dashboard 生成，真机和在线模型验证也未完成；Android APK 构建须由用户在 Dashboard 发起。AI 输出只可成为通过严格 schema 校验的本地 DSL 草稿；设备 Bridge 请求、文件写入和脚本执行仍各自遵循独立授权与确认边界。
+当前 AI 改写方向为本机 BYOK：主界面使用设备端安全存储中的用户配置直接请求其 OpenAI 兼容服务；不要求 Manus 登录，不使用 Manus 内置模型或项目额度。仓库服务端不再提供 Manus AI 改写端点。当前源码的 `pnpm check`、`pnpm lint` 与 `pnpm test` 已通过；测试为 9 个文件、85 项通过、1 项跳过。`pnpm build` 验证的是 Express/tRPC 服务端产物，不是 Android APK。正式个人用途 APK 尚未通过 Dashboard 生成；但本地已构建并安装 arm64 测试 APK，且 2026-12-08 已在 Meizu 17 Pro 真机验证 AI 设备助手连接 OnePlus 12 AutoJs6 MCP 并自动执行工具。Android APK 的 Dashboard 构建仍须由用户发起。AI 输出只可成为通过严格 schema 校验的本地 DSL 草稿；设备 Bridge 请求、文件写入和脚本执行仍各自遵循独立授权与确认边界。
 
 
 ## 下一开发版本规划（vNext，提案）
@@ -82,7 +91,7 @@ tests/                            # Vitest 单元与 mock 测试
 - 工作台以 `useState(sampleProject)` 持有当前项目；尚无项目列表、创建/切换/重命名/复制/删除或冷启动恢复。
 - 积木区当前显示流程和目录，没有积木添加、参数编辑、删除或排序操作；JavaScript 只是生成预览，没有反向解析器。部分展示文案和块数为静态值，应改为反映当前 `Project` 的事实。
 - BYOK 代码与 SecureStore 路径已实现，但 Android APK、设备端冷启动和在线服务验证尚未完成；网页不持久化 API Key 的限制应保留。
-- MCP Streamable HTTP 客户端与逐次 `tools/call` 确认界面已实现，现有测试使用 mock；仓库没有 Bridge server、AutoJs6/Rhino runtime 或真实设备验证证据。
+- MCP Streamable HTTP 客户端与直接 `tools/call` 界面已实现，现有测试使用 mock；仓库没有 Bridge server、AutoJs6/Rhino runtime 或真实设备验证证据。
 - `pnpm build` 是 API 服务构建；CI 测试 APK、Dashboard 个人用途 APK 与 Play 签名 AAB 是不同产物。个人用途 APK 尚未生成，Play 上传证书登记和 AAB 构建仍待完成。
 
 ### 推荐范围与顺序
@@ -113,7 +122,7 @@ BYOK 设备验收至少覆盖服务配置新增/编辑/设为默认/删除、进
 
 #### 阶段 4：MCP Bridge 真实设备 Beta（条件性范围）
 
-仅针对用户自行部署并明确提供的兼容 Bridge endpoint 与授权测试设备；本版不默认新建原生 Bridge server，也不把 MCP 客户端描述成设备 runtime。依次验收连接/`tools/list` 不发送 `tools/call`、只读设备状态、一个可逆/低风险写操作、最后在隔离测试路径进行脚本执行。每次调用继续展示真实 endpoint、工具名、完整参数；运行脚本时显示完整脚本文本和目标路径；取消不发请求，缺路径或缺完整脚本时禁止调用。确认后的失败/超时须反馈，不得因重试造成重复写入。
+仅针对用户自行部署并明确提供的兼容 Bridge endpoint 与授权测试设备；本版不默认新建原生 Bridge server，也不把 MCP 客户端描述成设备 runtime。依次验收连接/`tools/list` 不发送 `tools/call`、只读设备状态、一个可逆/低风险写操作、最后在隔离测试路径进行脚本执行。每次调用展示真实 endpoint、工具名、完整参数；运行脚本时显示完整脚本文本和目标路径；缺路径或缺完整脚本时禁止调用。确认后的失败/超时须反馈，不得因重试造成重复写入。
 
 记录实际测试的 Android 版本、AutoJs6 build、Bridge 版本、MCP 协议版本、工具及结果；凭证和个人数据不进入测试报告。优先 HTTPS；如目标 Bridge 必须使用 HTTP，连接 bearer token 前应给出明确信息并取得单独风险确认，不应静默向不可信网络发送明文凭证。若 endpoint/设备不可用，保留阻塞项，不以 mock 结果关闭本任务。
 
@@ -126,7 +135,7 @@ BYOK 设备验收至少覆盖服务配置新增/编辑/设为默认/删除、进
 - 独立 Kotlin/KMP 宿主、内嵌 AutoJs6/Rhino runtime 或本仓库自带 MCP Bridge server。
 - Android SAF 任意目录浏览/授权、无障碍服务、悬浮窗/前台服务、屏幕拾取与原生 OCR/YOLO 插件接入。
 - 完整 JavaScript → Blocks 反向 AST 解析、任意脚本编辑器或“静态诊断即 Rhino 兼容”的承诺。
-- 用户账号、云同步、多设备协作，以及无逐次确认的自动执行或 Play 自动发布。
+- 用户账号、云同步、多设备协作，以及 Play 自动发布。
 
 上述范围需要独立原生架构、设备权限和目标环境决策，不应以改 Expo Manifest 或通过 mock 测试替代。
 

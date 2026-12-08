@@ -9,18 +9,22 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
 import { generateCode } from "@/lib/autojs/codegen";
 import { emptyPlugins, type Block, type DevicePlugins, type Project } from "@/lib/autojs/models";
-import { parseDevicePluginStatuses } from "@/lib/mcp/device-info";
+import { parseDevicePluginStatuses, parseDeviceSummary, type DeviceSummary } from "@/lib/mcp/device-info";
 import { aiProjectSchema } from "@/lib/autojs/ai-schema";
 import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
+import { AiAgentSection } from "@/components/studio/AiAgentSection";
 import AiServiceSettings from "@/components/studio/AiServiceSettings";
+import { ProxyPinPanel } from "@/components/studio/ProxyPinPanel";
+import { isProxypinSession } from "@/lib/mcp/proxypin";
+import { seedTestAiProviders } from "@/lib/dev/seed-test-ai";
+import type { McpSession } from "@/lib/mcp/session";
 import { ProjectLibraryModal } from "@/components/studio/ProjectLibraryModal";
 import { BlockEditorSection } from "@/components/studio/BlockEditorSection";
 import { ScriptExportModal } from "@/components/studio/ScriptExportModal";
-import { AiReviewModal } from "@/components/studio/AiReviewModal";
 import {
   AiServiceNotConfiguredError,
   rewriteProjectWithUserConfig,
@@ -31,7 +35,6 @@ import {
   acceptAiCandidateReview,
   applyAiUndoSnapshot,
   createAiCandidateReview,
-  type AiCandidateReview,
   type AiUndoSnapshot,
 } from "@/lib/studio/ai-rewrite-state";
 import {
@@ -63,11 +66,12 @@ const C = {
   orange: "#F3B66D",
   red: "#FF8379",
 };
-type Panel = "write" | "blocks" | "diagnose" | "device";
+type Panel = "write" | "blocks" | "diagnose" | "agent" | "device";
 const panels: [Panel, string, string][] = [
   ["write", "⌁", "生成"],
   ["blocks", "▤", "积木"],
   ["diagnose", "⌕", "诊断"],
+  ["agent", "✦", "AI"],
   ["device", "◉", "设备"],
 ];
 
@@ -105,7 +109,7 @@ function SectionHead({
         <Text style={s.eyebrow}>{eyebrow}</Text>
         <Text style={s.sectionTitle}>{title}</Text>
       </View>
-      {right ? <Text style={s.smallMuted}>{right}</Text> : null}
+      {right ? <Text style={s.headRight} numberOfLines={2}>{right}</Text> : null}
     </View>
   );
 }
@@ -134,6 +138,7 @@ function BlockRow({
   );
 }
 export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
   const [panel, setPanel] = useState<Panel>("write");
   const [prompt, setPrompt] = useState(
     "进入频道签到，识别倒计时并浏览 15 秒，然后关闭弹窗",
@@ -145,10 +150,12 @@ export default function HomeScreen() {
   const [hasBackup, setHasBackup] = useState(false);
   const [libraryVisible, setLibraryVisible] = useState(false);
   const [exportVisible, setExportVisible] = useState(false);
-  const [aiCandidate, setAiCandidate] = useState<AiCandidateReview | null>(null);
   const [aiUndo, setAiUndo] = useState<AiUndoSnapshot | null>(null);
   const [plugins, setPlugins] = useState<DevicePlugins>(emptyPlugins);
+  const [deviceSummary, setDeviceSummary] = useState<DeviceSummary>({});
   const [bridgeReady, setBridgeReady] = useState(false);
+  const [mcpSession, setMcpSession] = useState<McpSession | null>(null);
+  const [pluginRefreshSignal, setPluginRefreshSignal] = useState(0);
   const [rewriting, setRewriting] = useState(false);
   const [aiSettingsVisible, setAiSettingsVisible] = useState(false);
 
@@ -178,6 +185,12 @@ export default function HomeScreen() {
     return () => {
       mounted = false;
     };
+  }, []);
+
+  useEffect(() => {
+    void seedTestAiProviders().catch(() => {
+      // Seeding is best-effort; manual AI settings remain available.
+    });
   }, []);
 
   const commitLibrary = useCallback(
@@ -215,8 +228,11 @@ export default function HomeScreen() {
             };
       const safeProject = aiProjectSchema.parse(seedForAi);
       const result = await rewriteProjectWithUserConfig({ prompt, project: safeProject });
-      setAiCandidate(createAiCandidateReview(project, result.project, result.summary));
-      setNotice("AI 改写候选已生成，请审阅对比后决定是否应用。");
+      const review = createAiCandidateReview(project, result.project, result.summary);
+      const { updatedProject, undoSnapshot } = acceptAiCandidateReview(review);
+      commitLibrary(updateProjectInLibrary(library, updatedProject));
+      setAiUndo(undoSnapshot);
+      setNotice(`${undoSnapshot.summary} · 已应用改写（可撤销）`);
     } catch (error) {
       if (error instanceof AiServiceNotConfiguredError) {
         setNotice(error.message);
@@ -229,16 +245,6 @@ export default function HomeScreen() {
     }
   };
 
-  const acceptCandidate = () => {
-    if (!aiCandidate) return;
-    const { updatedProject, undoSnapshot } = acceptAiCandidateReview(aiCandidate);
-    const nextLibrary = updateProjectInLibrary(library, updatedProject);
-    commitLibrary(nextLibrary);
-    setAiUndo(undoSnapshot);
-    setAiCandidate(null);
-    setNotice(`${undoSnapshot.summary} · 已应用改写（支持一步撤销）`);
-  };
-
   const undoLastAiRewrite = () => {
     const { restoredProject, nextUndo } = applyAiUndoSnapshot(project, aiUndo);
     if (!restoredProject) return;
@@ -248,47 +254,48 @@ export default function HomeScreen() {
     setNotice("已撤销上次 AI 改写并恢复原草稿。");
   };
 
-  const run = () => setNotice(bridgeReady
-    ? "Bridge 已响应，但此按钮仍只展示运行边界；脚本执行需在设备面板选择工具并逐次确认。"
-    : "设备尚未连接：脚本仅在本页预览，未发送或执行。");
   return (
     <SafeAreaView style={s.safe} edges={["top"]}>
       <StatusBar barStyle="light-content" />
       <View style={s.header}>
-        <View style={s.brandMark}>
-          <Text style={{ color: C.bg, fontWeight: "900", fontSize: 17 }}>
-            ⌘
-          </Text>
+        <View style={s.headerTop}>
+          <View style={s.brandMark}>
+            <Text style={{ color: C.bg, fontWeight: "900", fontSize: 17 }}>
+              ⌘
+            </Text>
+          </View>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.brand} numberOfLines={1}>
+              AUTOJS6 <Text style={{ color: C.lime }}>STUDIO</Text>
+            </Text>
+            <Text style={s.projectSub} numberOfLines={1}>
+              {project.name} · {storageReady ? "本机" : "加载中"}
+            </Text>
+          </View>
+          <TouchableOpacity
+            onPress={() => setAiSettingsVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel="AI 服务设置"
+            style={s.settingsButton}
+          >
+            <Text style={{ color: C.lime, fontSize: 16, fontWeight: "700" }}>⚙</Text>
+          </TouchableOpacity>
         </View>
-        <View style={{ flex: 1 }}>
-          <Text style={s.brand}>
-            AUTOJS6 <Text style={{ color: C.lime }}>STUDIO</Text>
-          </Text>
-          <Text style={s.projectSub}>
-            {project.name} · {storageReady ? "本机存储" : "加载中"}
-          </Text>
+        <View style={s.headerPills}>
+          <TouchableOpacity
+            style={s.devicePill}
+            onPress={() => setLibraryVisible(true)}
+          >
+            <Text style={s.devicePillText} numberOfLines={1}>项目 {library.projects.length}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={s.devicePill}
+            onPress={() => setPanel("device")}
+          >
+            <View style={[s.dot, bridgeReady && { backgroundColor: C.lime }]} />
+            <Text style={s.devicePillText} numberOfLines={1}>{bridgeReady ? "Bridge 在线" : "Bridge 未连接"}</Text>
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity
-          style={s.devicePill}
-          onPress={() => setLibraryVisible(true)}
-        >
-          <Text style={s.devicePillText}>项目 ({library.projects.length})</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={s.devicePill}
-          onPress={() => setPanel("device")}
-        >
-          <View style={[s.dot, bridgeReady && { backgroundColor: C.lime }]} />
-          <Text style={s.devicePillText}>{bridgeReady ? "Bridge 已响应" : "未连接"}</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          onPress={() => setAiSettingsVisible(true)}
-          accessibilityRole="button"
-          accessibilityLabel="AI 服务设置"
-          style={{ width: 32, height: 32, borderRadius: 10, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center" }}
-        >
-          <Text style={{ color: C.lime, fontSize: 16, fontWeight: "700" }}>⚙</Text>
-        </TouchableOpacity>
       </View>
       {notice ? (
         <TouchableOpacity onPress={() => setNotice("")} style={s.notice}>
@@ -315,7 +322,7 @@ export default function HomeScreen() {
                 把想做的事，{`\n`}编排成脚本预览。
               </Text>
               <Text style={s.heroDesc}>
-                本地编辑流程或通过 AI 生成 Block 候选；先静态诊断，再连接设备确认执行。
+                本地编辑流程，或用 AI 生成 Block 候选；静态诊断后可直接在设备上执行。
               </Text>
             </View>
             {corruptedError ? (
@@ -335,7 +342,7 @@ export default function HomeScreen() {
               <SectionHead
                 eyebrow="NATURAL LANGUAGE"
                 title="描述你的自动化"
-                right={rewriting ? "正在改写…" : "AI 改写需主动触发"}
+                right={rewriting ? "正在改写…" : "手动触发"}
               />
               <TextInput
                 value={prompt}
@@ -346,23 +353,20 @@ export default function HomeScreen() {
                 style={s.input}
               />
               <Text style={s.smallMuted}>
-                AI 仅返回受限 Block DSL；通过结构与表达式校验后将打开审阅窗口，确认接受才替换当前草稿，且不会调用 MCP 或执行脚本。
-              </Text>
-              <Text style={[s.smallMuted, { marginTop: 8 }]}>
-                提示词和当前积木草稿会直连你配置的模型服务；本应用不经手 API Key。云端服务可能计费。
+                结果经结构与表达式校验后直接应用；不会调用 MCP 或执行脚本。提示词与草稿会直连你配置的模型服务，可能计费。
               </Text>
               <View style={s.promptFoot}>
-                <Text style={s.smallMuted}>
+                <Text style={s.promptHint} numberOfLines={2}>
                   建议补充目标 App、退出条件与等待时间
                 </Text>
-                <View style={{ flexDirection: "row", gap: 8 }}>
+                <View style={s.promptActions}>
                   {aiUndo && aiUndo.projectId === project.id ? (
                     <TouchableOpacity onPress={undoLastAiRewrite} style={s.runButton}>
-                      <Text style={s.runButtonText}>撤销上次改写</Text>
+                      <Text style={s.runButtonText}>撤销改写</Text>
                     </TouchableOpacity>
                   ) : null}
                   <TouchableOpacity disabled={rewriting || !prompt.trim()} style={s.primaryButton} onPress={send}>
-                    <Text style={s.primaryButtonText}>{rewriting ? "AI 改写中…" : "AI 改写积木 ↗"}</Text>
+                    <Text style={s.primaryButtonText}>{rewriting ? "改写中…" : "改写积木 ↗"}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -371,7 +375,7 @@ export default function HomeScreen() {
               <View style={s.rowBetween}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.eyebrow}>CURRENT PROJECT</Text>
-                  <Text style={s.projectTitle}>{project.name}</Text>
+                  <Text style={s.projectTitle} numberOfLines={1}>{project.name}</Text>
                 </View>
                 <TouchableOpacity onPress={() => setLibraryVisible(true)}>
                   <Tag tone="lime">本机草稿 · 管理</Tag>
@@ -384,12 +388,12 @@ export default function HomeScreen() {
               </View>
               <View style={s.modeSwitch}>
                 <View style={[s.mode, s.modeActive]}>
-                  <Text style={s.modeActiveText}>
-                    Blocks {project.root.length}（共 {totalBlocks} 块）
+                  <Text style={s.modeActiveText} numberOfLines={1}>
+                    Blocks {project.root.length} · 共 {totalBlocks}
                   </Text>
                 </View>
                 <View style={s.mode}>
-                  <Text style={s.modeText}>JavaScript 预览</Text>
+                  <Text style={s.modeText} numberOfLines={1}>JavaScript 预览</Text>
                 </View>
               </View>
               {project.root.length === 0 ? (
@@ -427,8 +431,8 @@ export default function HomeScreen() {
               </View>
               <View style={s.runRow}>
                 <Tag>仅预览 · 未真机验证</Tag>
-                <TouchableOpacity onPress={run} style={s.runButton}>
-                  <Text style={s.runButtonText}>▷ 查看运行边界</Text>
+                <TouchableOpacity onPress={() => setPanel("device")} style={s.runButton}>
+                  <Text style={s.runButtonText}>设备工具</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -493,16 +497,53 @@ export default function HomeScreen() {
             </View>
           </>
         )}
+        {panel === "agent" && (
+          <AiAgentSection
+            session={mcpSession}
+            onOpenDevice={() => setPanel("device")}
+            onOpenAiSettings={() => setAiSettingsVisible(true)}
+          />
+        )}
+        <McpBridgePanel
+          visible={panel === "device"}
+          refreshSignal={pluginRefreshSignal}
+          onBridgeReady={setBridgeReady}
+          onSessionChanged={setMcpSession}
+          onDeviceInfo={(result) => {
+            const parsed = parseDevicePluginStatuses(result);
+            if (Object.keys(parsed).length) {
+              setPlugins((previous) => ({ ...previous, ...parsed }));
+            }
+            setDeviceSummary(parseDeviceSummary(result));
+          }}
+        />
         {panel === "device" && (
           <>
             <SectionHead
               eyebrow="DEVICE BRIDGE"
               title="设备与插件"
-              right="Bridge 状态见下方"
+              right={bridgeReady ? "MCP 在线" : "自动连接中"}
             />
-            <View style={s.callout}><Text style={s.calloutTitle}>逐次确认，才会发出 Bridge 请求</Text><Text style={s.calloutText}>设备写入和脚本执行都不会由 AI 自动触发；每次调用前展示完整 payload。</Text></View>
+            <View style={s.callout}>
+              <Text style={s.calloutTitle}>已接入 MCP 工具调用</Text>
+              <Text style={s.calloutText}>
+                打开 App 会自动连接默认 Bridge；工具发现、设备信息和工具调用不再逐次确认。执行结果以设备返回为准。
+              </Text>
+            </View>
             <View style={s.card}>
-              <Text style={s.eyebrow}>PLUGIN INVENTORY</Text>
+              <View style={s.rowBetween}>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.eyebrow}>PLUGIN INVENTORY</Text>
+                  <Text style={s.projectTitle}>插件状态</Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setPluginRefreshSignal((value) => value + 1)}
+                  disabled={!bridgeReady}
+                  style={[s.runButton, !bridgeReady && { opacity: 0.45 }]}
+                >
+                  <Text style={s.runButtonText}>刷新</Text>
+                </TouchableOpacity>
+              </View>
               {(
                 [
                   "ocr",
@@ -517,48 +558,62 @@ export default function HomeScreen() {
                 <View key={name} style={s.pluginRow}>
                   <Text style={s.pluginName}>{name}</Text>
                   <Tag tone={plugins[name] === "available" ? "lime" : plugins[name] === "missing" ? "warn" : "muted"}>
-                    {plugins[name] === "available" ? "已安装/可用" : plugins[name] === "missing" ? "缺失/停用" : "未知"}
+                    {plugins[name] === "available" ? "已安装" : plugins[name] === "missing" ? "缺失" : "未知"}
                   </Tag>
                 </View>
               ))}
-            </View>
-            <View style={s.card}>
-              <SectionHead eyebrow="SCREEN PICKER" title="屏幕拾取器" />
-              <Text style={s.mutedBody}>
-                原生悬浮窗权限、控件树拾取、ROI 框选与取色尚未接入。计划通过
-                Android 前台服务与 AutoJs6 MCP Bridge 实现。
+              {deviceSummary.model || deviceSummary.android || deviceSummary.battery ? (
+                <View style={s.deviceSummary}>
+                  <Text style={s.smallMuted}>
+                    {[
+                      deviceSummary.model,
+                      deviceSummary.android ? `Android ${deviceSummary.android}` : undefined,
+                      deviceSummary.sdk ? `API ${deviceSummary.sdk}` : undefined,
+                      deviceSummary.battery ? `电量 ${deviceSummary.battery}` : undefined,
+                      deviceSummary.charging,
+                      deviceSummary.autoJs ? `AutoJs6 ${deviceSummary.autoJs}` : undefined,
+                    ].filter(Boolean).join(" · ")}
+                  </Text>
+                </View>
+              ) : null}
+              <Text style={[s.smallMuted, { marginTop: 8 }]}>
+                未知表示 Bridge 尚未返回该插件字段。连接后会自动读取 device_info；若仍未知，说明设备端没有上报插件清单，可点“刷新”重试。
               </Text>
-              <TouchableOpacity
-                onPress={() =>
-                  setNotice(
-                    "屏幕拾取器未连接：需要 Android 原生权限和 AutoJs6 端配合。",
-                  )
-                }
-                style={s.textAction}
-              >
-                <Text style={s.actionText}>了解接入边界 →</Text>
-              </TouchableOpacity>
+            </View>
+            {mcpSession && isProxypinSession(mcpSession.endpoint, mcpSession.tools) ? (
+              <ProxyPinPanel session={mcpSession} onNotice={setNotice} />
+            ) : null}
+            <View style={s.card}>
+              <Text style={s.eyebrow}>CAPABILITIES</Text>
+              <Text style={s.projectTitle}>能力状态</Text>
+              {[
+                ["MCP 工具调用", bridgeReady ? `已接入 · ${mcpSession?.tools.length ?? 0} 个工具` : "等待连接", bridgeReady],
+                ["设备信息与插件", bridgeReady ? "已接入 · 自动读取" : "等待连接", bridgeReady],
+                ["ProxyPin 抓包", mcpSession && isProxypinSession(mcpSession.endpoint, mcpSession.tools) ? "已接入" : "未连接", Boolean(mcpSession && isProxypinSession(mcpSession.endpoint, mcpSession.tools))],
+                ["屏幕拾取 / 悬浮窗", "需 Android 前台服务，尚未接入", false],
+              ].map(([label, detail, ok]) => (
+                <View key={String(label)} style={s.pluginRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.pluginName}>{String(label)}</Text>
+                    <Text style={s.smallMuted}>{String(detail)}</Text>
+                  </View>
+                  <Tag tone={ok ? "lime" : "muted"}>{ok ? "在线" : "未接入"}</Tag>
+                </View>
+              ))}
             </View>
           </>
         )}
-        <McpBridgePanel
-          visible={panel === "device"}
-          onBridgeReady={setBridgeReady}
-          onDeviceInfo={(result) => {
-            const parsed = parseDevicePluginStatuses(result);
-            if (Object.keys(parsed).length) {
-              setPlugins((previous) => ({ ...previous, ...parsed }));
-            }
-          }}
-        />
         <View style={s.footer}>
-          <Text style={s.footerText}>AUTOJS6 MOBILE STUDIO · PROTOTYPE</Text>
-          <Text style={s.footerText}>
-            原生桥接待接入 · 脚本运行前请在设备端复核
-          </Text>
+          <Text style={s.footerText}>AUTOJS6 MOBILE STUDIO</Text>
+          <Text style={s.footerText}>MCP BRIDGE 已接入 · 执行结果以设备返回为准</Text>
         </View>
       </ScrollView>
-      <View style={s.dock}>
+      <View
+        style={[
+          s.dock,
+          { paddingBottom: Math.max(8, insets.bottom + 6) },
+        ]}
+      >
         {panels.map(([key, icon, title]) => (
           <TouchableOpacity
             key={key}
@@ -600,13 +655,11 @@ export default function HomeScreen() {
         onClose={() => setLibraryVisible(false)}
         onSelectProject={(id) => {
           commitLibrary(switchActiveProject(library, id));
-          setAiCandidate(null);
           setNotice("已切换当前项目。");
         }}
         onCreateProject={(kind, name) => {
           const created = createProjectInLibrary(library, { kind, name });
           commitLibrary(created.state);
-          setAiCandidate(null);
           setNotice(`已创建项目：${created.project.name}`);
         }}
         onRenameProject={(id, name) => {
@@ -616,12 +669,10 @@ export default function HomeScreen() {
         onDuplicateProject={(id) => {
           const duplicated = duplicateProjectInLibrary(library, id);
           commitLibrary(duplicated.state);
-          setAiCandidate(null);
           setNotice(`已复制副本：${duplicated.project.name}`);
         }}
         onDeleteProject={(id) => {
           commitLibrary(deleteProjectInLibrary(library, id));
-          setAiCandidate(null);
           setNotice("已删除项目。");
         }}
         onRestoreBackup={async () => {
@@ -648,14 +699,6 @@ export default function HomeScreen() {
         onClose={() => setExportVisible(false)}
         onExportNotice={(msg) => setNotice(msg)}
       />
-      <AiReviewModal
-        candidate={aiCandidate}
-        onDiscard={() => {
-          setAiCandidate(null);
-          setNotice("已放弃 AI 改写候选，原项目未更改。");
-        }}
-        onAccept={acceptCandidate}
-      />
     </SafeAreaView>
   );
 }
@@ -663,13 +706,22 @@ export default function HomeScreen() {
 const s = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   header: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 13,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
     borderBottomWidth: 1,
     borderBottomColor: C.line,
-    gap: 11,
+    gap: 9,
+  },
+  headerTop: { flexDirection: "row", alignItems: "center", gap: 11 },
+  headerPills: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 47 },
+  settingsButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: C.line,
+    alignItems: "center",
+    justifyContent: "center",
   },
   brandMark: {
     width: 36,
@@ -679,20 +731,22 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  brand: { color: C.text, fontSize: 12, fontWeight: "900", letterSpacing: 1.4 },
+  brand: { color: C.text, fontSize: 12, fontWeight: "900", letterSpacing: 1.2 },
   projectSub: { color: C.muted, fontSize: 10, marginTop: 3 },
   devicePill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: C.line,
     paddingHorizontal: 9,
     paddingVertical: 6,
+    maxWidth: 160,
+    flexShrink: 1,
   },
   dot: { width: 6, height: 6, backgroundColor: C.orange, borderRadius: 3 },
-  devicePillText: { color: C.muted, fontSize: 10 },
+  devicePillText: { color: C.muted, fontSize: 10, flexShrink: 1 },
   content: { padding: 18, paddingBottom: 24, gap: 14 },
   notice: {
     backgroundColor: C.panel2,
@@ -742,7 +796,9 @@ const s = StyleSheet.create({
     alignItems: "flex-end",
     justifyContent: "space-between",
     marginBottom: 13,
+    gap: 10,
   },
+  headRight: { color: C.muted, fontSize: 10, flexShrink: 1, textAlign: "right", maxWidth: "46%" },
   eyebrow: {
     color: C.cyan,
     fontSize: 9,
@@ -772,6 +828,8 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 8,
   },
+  promptHint: { color: C.muted, fontSize: 10, flex: 1, lineHeight: 15 },
+  promptActions: { flexDirection: "row", gap: 7, flexShrink: 0 },
   primaryButton: {
     backgroundColor: C.lime,
     borderRadius: 10,
@@ -784,7 +842,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  projectTitle: { color: C.text, fontSize: 15, fontWeight: "700" },
+  projectTitle: { color: C.text, fontSize: 15, fontWeight: "700", flexShrink: 1 },
   metaRow: { flexDirection: "row", gap: 7, marginTop: 6, marginBottom: 13 },
   metaText: { color: C.muted, fontSize: 10 },
   metaSep: { color: C.lime, fontSize: 10 },
@@ -797,10 +855,10 @@ const s = StyleSheet.create({
     marginBottom: 5,
     gap: 6,
   },
-  mode: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 7 },
+  mode: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 7, flexShrink: 1 },
   modeActive: { backgroundColor: C.panel2 },
-  modeText: { color: C.muted, fontSize: 10 },
-  modeActiveText: { color: C.lime, fontSize: 10, fontWeight: "700" },
+  modeText: { color: C.muted, fontSize: 10, flexShrink: 1 },
+  modeActiveText: { color: C.lime, fontSize: 10, fontWeight: "700", flexShrink: 1 },
   blockRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -852,13 +910,15 @@ const s = StyleSheet.create({
     justifyContent: "space-between",
     alignItems: "center",
     marginTop: 12,
+    gap: 8,
   },
   runButton: {
     borderWidth: 1,
     borderColor: C.lime + "66",
     borderRadius: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 8,
+    flexShrink: 0,
   },
   runButtonText: { color: C.lime, fontWeight: "700", fontSize: 10 },
   callout: {
@@ -939,8 +999,10 @@ const s = StyleSheet.create({
     paddingVertical: 9,
     borderBottomColor: C.line,
     borderBottomWidth: 1,
+    gap: 8,
   },
-  pluginName: { color: C.text, fontFamily: "monospace", fontSize: 12 },
+  pluginName: { color: C.text, fontFamily: "monospace", fontSize: 12, flexShrink: 1 },
+  deviceSummary: { backgroundColor: C.bg, borderRadius: 9, padding: 9, marginTop: 8 },
   footer: { alignItems: "center", gap: 5, paddingVertical: 10 },
   footerText: { color: "#65766E", fontSize: 8, letterSpacing: 0.7 },
   dock: {

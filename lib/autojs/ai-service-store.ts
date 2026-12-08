@@ -1,25 +1,21 @@
 import { Platform } from "react-native";
 import * as SecureStore from "expo-secure-store";
 
-export type AiProviderKind = "openai-compatible" | "local-openai-compatible";
+import type {
+  AiProviderKind,
+  AiServiceCredentials,
+  AiServiceIndex,
+  AiServiceProfile,
+} from "./ai-types";
+import { normalizeAiBaseUrl } from "./ai-url";
 
-export type AiServiceProfile = {
-  id: string;
-  name: string;
-  provider: AiProviderKind;
-  baseUrl: string;
-  model: string;
-};
-
-export type AiServiceIndex = {
-  profiles: AiServiceProfile[];
-  defaultProfileId: string | null;
-};
-
-export type AiServiceCredentials = {
-  profile: AiServiceProfile;
-  apiKey: string;
-};
+export type {
+  AiProviderKind,
+  AiServiceCredentials,
+  AiServiceIndex,
+  AiServiceProfile,
+} from "./ai-types";
+export { normalizeAiBaseUrl } from "./ai-url";
 
 const INDEX_KEY = "autojsstudio.ai-services.index.v1";
 const SECRET_PREFIX = "autojsstudio.ai-services.key.";
@@ -29,51 +25,6 @@ function requireNativeSecureStore() {
   if (Platform.OS === "web") {
     throw new Error("网页环境不持久化 API Key；请在 Android/iOS 原生应用中配置。");
   }
-}
-
-function trimBaseUrl(value: string) {
-  return value.trim().replace(/\/+$/, "");
-}
-
-function isPrivateOrLoopbackHost(host: string) {
-  const normalized = host.toLowerCase();
-  if (
-    normalized === "localhost" ||
-    normalized === "127.0.0.1" ||
-    normalized === "10.0.2.2" ||
-    normalized.endsWith(".local")
-  ) {
-    return true;
-  }
-  if (/^10\./.test(normalized) || /^192\.168\./.test(normalized)) return true;
-  const match = normalized.match(/^172\.(\d+)\./);
-  if (match) {
-    const secondOctet = Number(match[1]);
-    return secondOctet >= 16 && secondOctet <= 31;
-  }
-  return false;
-}
-
-export function normalizeAiBaseUrl(raw: string, provider: AiProviderKind) {
-  const value = trimBaseUrl(raw);
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new Error("请输入完整的 API 地址，例如 https://api.example.com/v1。");
-  }
-
-  const isAllowedLocalHttp =
-    provider === "local-openai-compatible" &&
-    parsed.protocol === "http:" &&
-    isPrivateOrLoopbackHost(parsed.hostname);
-  if (parsed.protocol !== "https:" && !isAllowedLocalHttp) {
-    throw new Error("远程 API 必须使用 HTTPS；仅本地或局域网服务允许 HTTP。");
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error("API 地址中不要包含账号或密码。");
-  }
-  return value;
 }
 
 function apiKeyStorageKey(profileId: string) {
@@ -115,16 +66,23 @@ export async function readAiServiceApiKey(profileId: string): Promise<string | n
   return SecureStore.getItemAsync(apiKeyStorageKey(profileId));
 }
 
-export async function getDefaultAiServiceCredentials(): Promise<AiServiceCredentials | null> {
+export async function getAiServiceCredentials(profileId: string): Promise<AiServiceCredentials | null> {
   requireNativeSecureStore();
   const index = await readIndexUnsafe();
-  const profile = index.profiles.find((item) => item.id === index.defaultProfileId);
+  const profile = index.profiles.find((item) => item.id === profileId);
   if (!profile) return null;
   const apiKey = (await SecureStore.getItemAsync(apiKeyStorageKey(profile.id))) ?? "";
   if (profile.provider === "openai-compatible" && !apiKey) {
-    throw new Error("默认 AI 服务没有可用的 API Key，请在 AI 设置中更新配置。");
+    throw new Error(`“${profile.name}”没有可用的 API Key，请在 AI 设置中更新配置。`);
   }
   return { profile, apiKey };
+}
+
+export async function getDefaultAiServiceCredentials(): Promise<AiServiceCredentials | null> {
+  requireNativeSecureStore();
+  const index = await readIndexUnsafe();
+  if (!index.defaultProfileId) return null;
+  return getAiServiceCredentials(index.defaultProfileId);
 }
 
 export async function saveAiServiceProfile(input: {

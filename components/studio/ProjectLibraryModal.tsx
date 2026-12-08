@@ -56,7 +56,6 @@ export function ProjectLibraryModal({
   const [newName, setNewName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [localError, setLocalError] = useState("");
 
   if (!visible) return null;
@@ -80,17 +79,6 @@ export function ProjectLibraryModal({
       setRenameText("");
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "重命名失败。");
-    }
-  };
-
-  const confirmDelete = (id: string) => {
-    setLocalError("");
-    try {
-      onDeleteProject(id);
-      setConfirmDeleteId(null);
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "删除失败。");
-      setConfirmDeleteId(null);
     }
   };
 
@@ -160,7 +148,6 @@ export function ProjectLibraryModal({
             {library.projects.map((item) => {
               const active = item.id === library.activeProjectId;
               const isRenaming = renamingId === item.id;
-              const isConfirmingDelete = confirmDeleteId === item.id;
               const totalBlocks = countProjectBlocks(item);
 
               return (
@@ -170,11 +157,11 @@ export function ProjectLibraryModal({
                 >
                   <View style={s.rowBetween}>
                     <View style={{ flex: 1, gap: 3 }}>
-                      <Text style={s.projectName}>
+                      <Text style={s.projectName} numberOfLines={1}>
                         {item.name} {active ? "· 当前" : ""}
                       </Text>
-                      <Text style={s.mono}>
-                        {item.id} · 主流程 {item.root.length} 块（共 {totalBlocks} 块）
+                      <Text style={s.mono} numberOfLines={1}>
+                        {item.id} · {item.root.length} 块 · 共 {totalBlocks}
                       </Text>
                     </View>
                     {!active ? (
@@ -216,55 +203,36 @@ export function ProjectLibraryModal({
                     </View>
                   ) : null}
 
-                  {isConfirmingDelete ? (
-                    <View style={[s.alert, { borderColor: C.red + "88", marginTop: 8 }]}>
-                      <Text style={[s.muted, { color: C.red }]}>
-                        确认永久删除“{item.name}”？此操作不可撤销。
-                      </Text>
-                      <View style={s.rowActions}>
-                        <TouchableOpacity onPress={() => confirmDelete(item.id)} style={s.dangerBtn}>
-                          <Text style={s.dangerBtnText}>确认删除</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => setConfirmDeleteId(null)}
-                          style={s.ghostBtn}
-                        >
-                          <Text style={s.ghostBtnText}>取消</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={[s.rowActions, { marginTop: 8 }]}>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setRenamingId(item.id);
-                          setRenameText(item.name);
-                          setConfirmDeleteId(null);
-                        }}
-                        style={s.ghostBtn}
-                      >
-                        <Text style={s.ghostBtnText}>重命名</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => {
-                          onDuplicateProject(item.id);
-                          setConfirmDeleteId(null);
-                        }}
-                        style={s.ghostBtn}
-                      >
-                        <Text style={s.ghostBtnText}>复制副本</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setConfirmDeleteId(item.id);
-                          setRenamingId(null);
-                        }}
-                        style={s.ghostBtn}
-                      >
-                        <Text style={[s.ghostBtnText, { color: C.red }]}>删除</Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
+                  <View style={[s.rowActions, { marginTop: 8 }]}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setRenamingId(item.id);
+                        setRenameText(item.name);
+                      }}
+                      style={s.ghostBtn}
+                    >
+                      <Text style={s.ghostBtnText}>重命名</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => onDuplicateProject(item.id)}
+                      style={s.ghostBtn}
+                    >
+                      <Text style={s.ghostBtnText}>复制副本</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setRenamingId(null);
+                        try {
+                          onDeleteProject(item.id);
+                        } catch (error) {
+                          setLocalError(error instanceof Error ? error.message : "删除失败。");
+                        }
+                      }}
+                      style={s.ghostBtn}
+                    >
+                      <Text style={[s.ghostBtnText, { color: C.red }]}>删除</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               );
             })}

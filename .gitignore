@@ -3,7 +3,6 @@
 # dependencies
 node_modules/
 .pnpm-store/
-*.manus-starter-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]
 
 # Expo
 .expo/
@@ -34,6 +33,9 @@ yarn-error.*
 
 # local env files
 .env*.local
+
+# local test-only MCP/AI credentials (never commit)
+lib/dev/test-providers.local.json
 
 # typescript
 *.tsbuildinfo

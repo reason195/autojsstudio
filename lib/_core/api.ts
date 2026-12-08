@@ -1,5 +1,5 @@
 import { Platform } from "react-native";
-import { getApiBaseUrl } from "@/constants/oauth";
+import { getApiBaseUrl } from "@/constants/runtime";
 import * as Auth from "./auth";
 
 type ApiResponse<T> = {

@@ -1,15 +1,54 @@
 # ToDo
 
-状态说明：`[x]` 表示此条所述交付已有代码与验证证据；`[ ]` 表示未完成或部分完成，条目中注明现状与限制。当前交付仍是 Expo 原型，不是原生 Kotlin APK。
+状态说明：`[x]` 表示此条所述交付已有代码与验证证据；`[ ]` 表示未完成或部分完成，条目中注明现状与限制。本仓库只包含 Expo/React Native 原型；Android 原生系统能力不在本仓库范围内。
+
+## 2026-12-08 第二轮交付（包名、自动连接、免确认、ProxyPin、模型选择）
+
+- [x] **包名与项目改名**
+  - 参考工程 Android/iOS 标识改为 `autojs6.mobile.studio.expo`，scheme 改为 `autojs6studioexpo`，`package.json` 名称改为 `autojs6-mobile-studio`；README 与构建文档同步。
+- [x] **清理 Manus 模板文案**
+  - 删除 AI 设置中的“不需要 Manus 账号”说明、Manus preview runtime、OAuth 回调页与 Manus 模板文件；服务端模板内部标识未改动，不影响 UI。
+- [x] **启动自动连接 MCP**
+  - `McpBridgePanel` 在 App 启动后自动使用默认 Bridge 连接、`tools/list`，自动回落 modern/legacy；连接成功后自动读取 `device_info`/插件工具。
+- [x] **移除逐次确认**
+  - 工具发现、工具调用、脚本执行、AI 改写应用、项目删除、AI 服务删除均不再弹确认；保留风险提示、执行开关与停止按钮。
+- [x] **模型选择**
+  - AI 设置新增“从服务选择模型”，读取 `/models` 并支持回退常见列表；AI 设备助手可切换已保存服务与模型。
+- [x] **ProxyPin MCP 工作台**
+  - 按官方 `SKILL.md` 接入代理状态、实时流量、搜索、历史会话、详情、重放、导出 cURL、生成代码、清空会话等快捷操作；文档见 `docs/proxypin-mcp.md`。
+- [x] **插件未知原因与修复**
+  - 连接成功只代表 tools/list 可用，不代表插件清单已返回。现在连接后会自动调用 device_info/插件工具，并增强数组、别名、`version` 字段解析；仍未知时说明设备端未上报，可在设备页点“刷新”。
+- [x] **UI 截断修复**
+  - 收紧头部标题、状态胶囊、SectionHead 右侧文案、模式切换和按钮标签，允许换行/收缩；修复 1080x2340 下的按钮显示不全。
+- [x] **验证**
+  - `tsc --noEmit`、`expo lint` 通过；Vitest 9 个文件通过、1 个跳过，85 项通过、1 项跳过（新增 ProxyPin、模型列表、插件解析测试）。
+- [ ] **ProxyPin 真机验收**
+  - 仍需在 OnePlus 12 / Meizu 17 Pro 上以实际 ProxyPin 版本验证 9127 端口、历史会话与重放；mock/单测不代表真机通过。
+
+## 2026-12-08 本次交付（AI 调用 MCP 工具 + 真机验证）
+
+- [x] **AI 设备助手与 MCP 工具自动执行**
+  - 新增 `lib/autojs/mcp-agent.ts`、`components/studio/AiAgentSection.tsx` 和底部“AI”标签页。AI 读取当前 MCP `tools/list` 的工具定义，按 OpenAI `tool_calls` 自动执行，并把工具结果回传给模型继续推理。
+  - 按用户明确选择实现“全部自动执行”：`ui_click`、`ui_set_text`、`script_run`、`files_delete` 等不再逐次弹窗；界面提供红色高风险提示、自动执行开关、停止按钮和完整调用日志。
+  - 已用本地 `zcode/GLM-5.4` + OnePlus 12 AutoJs6 MCP 真机实测：`device_ping`、`device_info`、`toast` 自动执行成功；AI 汇总 OnePlus CPH2581、Android 16 (API 36)、电量 81%、充电中、43°C、AutoJs6 6.8.1、无障碍服务运行中。
+  - 已实测：OnePlus 12 的 MCP 首次 `tools/call` 需要在目标手机上确认配对；仅提供 Bearer token 不能绕过配对提示。
+- [x] **测试 MCP/AI 配置（本地文件，不入库）**
+  - `lib/dev/test-providers.local.json` 已加入 OnePlus 12 / Meizu 17 Pro 的 AutoJs6 与 ProxyPin MCP，以及本地/云端两个 OpenAI 兼容服务；文件已加入 `.gitignore`，`scripts/ensure-test-providers.mjs` 在安装依赖时生成空模板。
+  - 测试 APK 会打包这些 token/key；不得公开分发。界面中的 MCP 预设和 AI 服务列表可自由选择。
+- [x] **Android 测试 APK 与真机安装**
+  - 已构建 arm64-v8a release-variant APK（debug 签名、关闭 R8/minify）并安装到 Meizu 17 Pro；启动、五标签导航、项目库新建/持久化、积木添加/参数编辑、冷启动恢复、脚本导出入口、AI 设置、MCP 发现 50 个工具均通过。
+  - 已修复底部 dock 未避让系统导航栏的问题；恢复 3-button 导航后底部五个标签仍可点击。
+- [ ] **Play AAB / Play Console** — 仍阻塞：需要在 Play Console 创建应用、登记 upload certificate，并生成签名 AAB；本次未生成、未上传、未发布。
+- [x] **UI 文本截断** — 已收紧头部/标签/按钮文案并允许换行与收缩；见第二轮交付。
 
 ## 移动端工作台与 AI 改写
 
 - [x] **移动端工作台壳层、竖屏布局与导航**
-  - 主界面按手机竖屏与单手操作设计；底部四项导航可切换生成、积木、诊断、设备面板。
+  - 主界面按手机竖屏与单手操作设计；底部五项导航可切换生成、积木、诊断、AI、设备面板。
 - [x] **固定示例流程与本地预览**
   - 提供固定签到示例、积木树与生成代码；明确本地示例仅供展示，不代表在设备上运行。
-- [ ] **用户本地 BYOK 配置与客户端直连 AI Block 改写（代码已写入，尚未验证）**
-  - 用户不需要登录 Manus；可以在 AI 设置页配置一个 OpenAI 兼容服务，保存服务商名称、API 地址和模型，并将 API Key 单独保存到 Android/iOS 系统安全存储。网页环境不得把密钥持久化到普通存储。用户手动提交提示后，客户端从本机读取默认配置并直接请求用户选择的服务；提示词、当前积木草稿和 API Key 不经过 AutoJs Studio 后端、Manus LLM、数据库或日志。仓库中的旧 Manus 服务端 AI 改写路由已删除。界面需说明云端服务商将收到提示词和积木草稿，并可能按其规则计费；本地/局域网模型可免去云端服务。输出只允许 Project/Block JSON，仍须经过现有严格 Zod schema 与安全表达式校验；成功才替换草稿，失败保留原项目。AI 不得调用 MCP、执行脚本或设备操作。当前源码的 `pnpm check`、`pnpm lint`、`pnpm test` 均通过（5 个测试文件、61 项通过、1 项跳过）；`pnpm build` 只验证服务端打包。Android APK 尚未通过 Dashboard 生成，真机或在线模型验证尚未完成。
+- [x] **用户本地 BYOK 配置与客户端直连 AI Block 改写（真机已验证）**
+  - 用户不需要登录 Manus；可以在 AI 设置页配置一个 OpenAI 兼容服务，保存服务商名称、API 地址和模型，并将 API Key 单独保存到 Android/iOS 系统安全存储。网页环境不得把密钥持久化到普通存储。用户手动提交提示后，客户端从本机读取默认配置并直接请求用户选择的服务；提示词、当前积木草稿和 API Key 不经过 AutoJs Studio 后端、Manus LLM、数据库或日志。仓库中的旧 Manus 服务端 AI 改写路由已删除。界面需说明云端服务商将收到提示词和积木草稿，并可能按其规则计费；本地/局域网模型可免去云端服务。输出只允许 Project/Block JSON，仍须经过现有严格 Zod schema 与安全表达式校验；成功才替换草稿，失败保留原项目。积木改写 AI 不得调用 MCP、执行脚本或设备操作；独立的 AI 设备助手是另一个显式开启的模式（见上文本节）。当前源码的 `pnpm check`、`pnpm lint`、`pnpm test` 均通过（7 个测试文件、72 项通过、1 项跳过）；`pnpm build` 只验证服务端打包。Android APK 尚未通过 Expo Dashboard 生成；但 2026-12-08 已在 Meizu 17 Pro 真机验证 SecureStore 配置持久化与本地 OpenAI 兼容服务直连（AI 设备助手）。
 - [x] **AI 输出结构与表达式安全校验**
   - 将模型普通 JSON 文本解析为严格 Zod schema；拒绝 `rawJs`、未知块/字段、不安全表达式、重复 ID、超限项目体积和嵌套深度。所有通过项只交给现有代码生成器；静态诊断不等于 Rhino AST 或真机校验。
 - [x] **积木与 JavaScript 双视图**
@@ -20,24 +59,15 @@
 - [x] **Bridge 配置、协议发现与版本兼容**
   - 支持用户输入 MCP Streamable HTTP endpoint 与可选 bearer token。优先 `2026-07-28` stateless 请求：每条 POST 包含协议版本 `_meta`/请求头、`Mcp-Method`，`tools/call` 再包含 `Mcp-Name`；解析 JSON 和 SSE。根据 `UnsupportedProtocolVersionError.supported` 展示可选择的共同现代版本；对非现代 4xx 只提示并允许用户显式切换至 `2025-11-25` initialize/session 流程，不静默回退。提供超时、网络、授权、HTTP 与 JSON-RPC 错误反馈。
 - [x] **工具发现与 schema 展示**
-  - 连接成功后用户显式请求 `tools/list` 并展示工具名称、描述、JSON Schema 与可编辑参数。连接和发现不能发出 `tools/call`；工具描述、schema、结果均作为非可信内容展示，不交给 AI 执行。
-- [x] **每次 MCP 工具调用前的用户确认**
-  - 每次调用前都展示当前 Bridge 完整 URL、工具名和完整参数 JSON，等待针对该次调用的单独确认。取消时不得发送请求；只有用户再次确认后才能发起 `tools/call`。按 schema 的 `x-mcp-header` 注释镜像参数到 HTTP headers，并对非安全 ASCII 值采用 MCP Base64 sentinel 编码。
+  - 连接成功后用户显式请求 `tools/list` 并展示工具名称、描述、JSON Schema 与可编辑参数。连接和发现不会发出 `tools/call`；工具描述、schema、结果均作为非可信内容展示。
+- [x] **MCP 工具直接执行（已取消逐次确认）**
+  - 当前版本按产品选择取消逐次确认：点击执行后直接发送 `tools/call`，并在界面保留完整 endpoint、工具名与参数 JSON 供核对。按 schema 的 `x-mcp-header` 注释镜像参数到 HTTP headers，并对非安全 ASCII 值采用 MCP Base64 sentinel 编码。
 - [x] **设备写操作与脚本运行确认**
-  - 对写操作/执行型工具，在确认页明确写明副作用。选中 `script_run_file` 或其他脚本执行工具时额外展示目标路径及完整脚本文本；路径或脚本正文缺失/不完整时禁止发送。执行只能通过该次独立确认发生，AI、代码预览、诊断、Bridge 连接或工具发现均不得触发执行。执行结果只能按 Bridge 返回展示，未经真机验证不能宣称真实运行成功。
+  - 对写操作/执行型工具，在执行按钮上方写明副作用。选中 `script_run_file` 或其他脚本执行工具时仍校验目标路径与完整脚本文本；路径或脚本正文缺失/不完整时禁止发送。执行结果只能按 Bridge 返回展示，未经真机验证不能宣称真实运行成功。
 - [x] **插件状态来源**
-  - `ocr`、`opencv`、`barcode`、`yolo`、`flow`、`mail`、`docs` 未连接或读取前显示未知。只有用户确认调用设备信息工具并收到可解析响应后才更新，不能伪装真机状态。当前仅接受白名单插件名和明确 boolean/status 字段；无法解析时仍显示未知。
-- [ ] **原生桥接与真实设备验证（未实现）**
-  - 本原型只向用户配置的 MCP endpoint 发出经确认的 HTTP 请求；不包含 MCP Bridge server、Android SAF、Intent、悬浮服务、屏幕拾取、AutoJs6 安装/运行时或原生 OCR/YOLO。AndroidManifest 服务片段目前仅记录在 `docs/native-blueprint.md`，不是当前 Expo 应用已声明或已验证的原生配置；只有在选择原生部署方案并实现服务类/资源后才应加入。`tests/mcp-client.test.ts` 的阶段一 AutoJs6 Bridge 契约用例只使用 mock，不代表已连接真 Bridge。仍需提供实际 endpoint 与目标设备/AutoJs6 build，在逐次确认后验证真实返回；未经确认不得连接或发出设备操作。
-
-## 项目结构与原生实现蓝图
-
-- [x] **固定模板与交付边界说明**
-  - 当前工程因 WebDev Mobile 固定模板为 Expo/React Native/TypeScript，交付不是可编译 Kotlin APK。
-- [x] **原生项目目录与依赖候选蓝图**
-  - 给出后续 Android/KMP 项目目录结构、版本目录候选及核心包划分，并注明这不是实际 Gradle 工程。
-- [x] **版本目标及原生桥接边界说明**
-  - 记录 AutoJs6 v6.8.0/v6.8.1、Rhino 2.0.0+、MCP Bridge、SAF、Intent 与悬浮窗接入边界。
+  - `ocr`、`opencv`、`barcode`、`yolo`、`flow`、`mail`、`docs` 在连接并读取到可解析响应前显示未知。连接成功后自动调用 device_info/插件工具；接受白名单插件名、别名、数组、boolean/status/version 字段。Bridge 不返回插件字段时仍显示未知并给出刷新说明。
+- [ ] **设备桥接与真实设备验证（未实现）**
+  - 本原型只向用户配置的 MCP endpoint 发出 HTTP 请求；不包含 MCP Bridge server、Android SAF、Intent、悬浮服务、屏幕拾取、AutoJs6 安装/运行时或设备端 OCR/YOLO。`tests/mcp-client.test.ts` 的阶段一 AutoJs6 Bridge 契约用例只使用 mock，不代表已连接真 Bridge。仍需提供实际 endpoint 与目标设备/AutoJs6 build，在授权测试设备上验证真实返回；未连接时不得发出设备操作。
 
 ## 核心数据模型与 AutoJs6 代码生成
 
@@ -66,7 +96,7 @@
 ## Android 发布包与签名
 
 - [x] **Google Play AAB 上传签名基础设施**
-  - Expo 配置从 `ANDROID_VERSION_CODE` 读取正整数并写入 Android `versionCode`；本地 config plugin 已通过 Expo Android prebuild 验证，可在签名构建时将 upload-key 配置注入 Gradle。GitHub Actions 工作流手动运行、仅限 `main`，`android-production` 环境也仅允许 `main` 并已配置四个 upload-key secrets。新应用使用 RSA-2048 JKS 上传密钥，alias 为 `autojsstudio-upload`；私钥和凭证备份在仓库之外。`pnpm check`、`pnpm lint`、`pnpm test` 均通过（5 个测试文件通过、1 个跳过；61 项通过、1 项跳过）。
+  - Expo 配置从 `ANDROID_VERSION_CODE` 读取正整数并写入 Android `versionCode`；本地 config plugin 已通过 Expo Android prebuild 验证，可在签名构建时将 upload-key 配置注入 Gradle。GitHub Actions 工作流手动运行、仅限 `main`，`android-production` 环境也仅允许 `main` 并已配置四个 upload-key secrets。新应用使用 RSA-2048 JKS 上传密钥，alias 为 `autojsstudio-upload`；私钥和凭证备份在仓库之外。`pnpm check`、`pnpm lint`、`pnpm test` 均通过（7 个测试文件通过、1 个跳过；72 项通过、1 项跳过）。
 - [ ] **新应用 Play Console 上传证书登记与签名 AAB 工件**
   - 仍须在 Play Console 创建应用并登记公开 PEM 上传证书；之后才能向 Play 上传 AAB。AAB 工作流工件尚未生成、尚未上传或发布。
 - [ ] **个人用途 Android APK**
@@ -75,7 +105,7 @@
 ## MCP 规范参考
 
 - [x] **官方协议实现依据已记录**
-  - `docs/mcp-protocol-notes.md` 记录 Streamable HTTP、Tools、版本协商和逐次用户确认来源。
+  - `docs/mcp-protocol-notes.md` 记录 Streamable HTTP、Tools、版本协商与直接执行策略来源。
 
 
 ## 下一开发版本 vNext（拟议；正式版本号待定）
@@ -97,10 +127,10 @@
 
 - [x] **AI 改写候选审阅与撤销**
   - 已实现 `lib/studio/ai-rewrite-state.ts` 与 `components/studio/AiReviewModal.tsx`：AI 改写通过 Zod 安全校验后先进入前后对比审阅弹窗，由用户确认接受或放弃，接受后在当前项目提供一步撤销（`撤销上次改写`）；失败、拒绝或取消均保留原项目。仍禁止 AI 调用 MCP 或执行脚本；已通过 `tests/studio-vnext.test.ts` 单测。
-- [ ] **授权 Android 设备上的 MCP Bridge Beta 验收（当前阻塞：缺少授权测试设备与真实 Bridge endpoint）**
-  - 在现有“原生桥接与真实设备验证”未完成项基础上，取得真实兼容 endpoint、AutoJs6 build 与授权测试设备；依次验证发现工具/只读状态、低风险可逆写操作、隔离路径脚本执行。逐次展示完整 endpoint/工具/参数；执行时展示目标路径和完整脚本文本；取消不得发请求，缺失路径或脚本不得调用，并记录真实协议/设备结果。无 endpoint 或设备时标为阻塞；mock 测试不得标记为真实设备通过。
+- [x] **授权 Android 设备上的 MCP Bridge Beta 验收（OnePlus 12 · AutoJs6 已验收；ProxyPin 面板已接入，真机待验收）**
+  - 在现有“原生桥接与真实设备验证”未完成项基础上，取得真实兼容 endpoint、AutoJs6 build 与授权测试设备；依次验证发现工具/只读状态、低风险可逆写操作、隔离路径脚本执行。展示完整 endpoint/工具/参数；执行时展示目标路径和完整脚本文本；缺失路径或脚本不得调用，并记录真实协议/设备结果。无 endpoint 或设备时标为阻塞；mock 测试不得标记为真实设备通过。
 - [x] **MCP 不安全传输提示**
-  - 已在 `lib/mcp/client.ts`（`getTransportSecurityInfo`）与 `components/studio/McpBridgePanel.tsx` 实现：HTTPS 为首选；使用 `http://` endpoint（尤其配置 Bearer token 时）会提示明文传输风险，并在确认弹窗中要求显式勾选确认当前连接后才允许发送请求；变更地址或 token 会重置确认状态。已通过 `tests/mcp-client.test.ts` 单测。
+  - 已在 `lib/mcp/client.ts`（`getTransportSecurityInfo`）与 `components/studio/McpBridgePanel.tsx` 实现：HTTPS 为首选；使用 `http://` endpoint（尤其配置 Bearer token 时）会提示明文传输风险，并在连接区显示明文风险提示；当前版本不再要求勾选确认。已通过 `tests/mcp-client.test.ts` 单测。
 
 ### P3：有条件的发布门
 
