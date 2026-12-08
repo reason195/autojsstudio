@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Modal,
-  ScrollView,
   StatusBar,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { KeyboardAwareScrollView, useKeyboardHeight } from "@/components/ui/keyboard-aware";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
 import { generateCode } from "@/lib/autojs/codegen";
@@ -139,6 +138,7 @@ function BlockRow({
 }
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const keyboardHeight = useKeyboardHeight();
   const [panel, setPanel] = useState<Panel>("write");
   const [prompt, setPrompt] = useState(
     "进入频道签到，识别倒计时并浏览 15 秒，然后关闭弹窗",
@@ -303,7 +303,7 @@ export default function HomeScreen() {
           <Text style={{ color: C.muted }}>×</Text>
         </TouchableOpacity>
       ) : null}
-      <ScrollView
+      <KeyboardAwareScrollView
         style={{ flex: 1 }}
         contentContainerStyle={s.content}
         keyboardShouldPersistTaps="handled"
@@ -607,7 +607,8 @@ export default function HomeScreen() {
           <Text style={s.footerText}>AUTOJS6 MOBILE STUDIO</Text>
           <Text style={s.footerText}>MCP BRIDGE 已接入 · 执行结果以设备返回为准</Text>
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
+      {keyboardHeight > 0 ? null : (
       <View
         style={[
           s.dock,
@@ -634,6 +635,7 @@ export default function HomeScreen() {
           </TouchableOpacity>
         ))}
       </View>
+      )}
       <Modal
         visible={aiSettingsVisible}
         animationType="slide"

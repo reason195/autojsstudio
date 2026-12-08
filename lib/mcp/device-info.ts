@@ -106,17 +106,19 @@ export function parseDevicePluginStatuses(value: unknown): ParsedPluginStatuses 
       }
     }
 
-    const entryName = node.name ?? node.id ?? node.plugin ?? node.pluginName;
-    if (typeof entryName === "string") {
-      const plugin = pluginForKey(entryName);
-      if (plugin) {
-        const state = normalizeState(node);
-        // A plugin entry with no explicit status but a version is still installed.
-        statuses[plugin] = state ?? (typeof node.version === "string" ? "available" : statuses[plugin]);
-      }
+    // Bridges such as autojs6-bridge report families: { id: "ocr", name: "ML Kit OCR, ...", status }.
+    // Prefer the short id; fall back to the display name.
+    const entryPlugin = [node.id, node.plugin, node.pluginName, node.name]
+      .filter((item): item is string => typeof item === "string")
+      .map(pluginForKey)
+      .find((item): item is PluginName => Boolean(item));
+    if (entryPlugin) {
+      const state = normalizeState(node);
+      // A plugin entry with no explicit status but a version is still installed.
+      statuses[entryPlugin] = state ?? (typeof node.version === "string" ? "available" : statuses[entryPlugin]);
     }
 
-    for (const key of ["plugins", "plugin", "pluginStatus", "pluginStatuses", "pluginInventory", "inventory", "extensions", "addons", "structuredContent", "content", "text", "data", "result", "device", "info"]) {
+    for (const key of ["plugins", "families", "plugin", "pluginStatus", "pluginStatuses", "pluginInventory", "inventory", "extensions", "addons", "structuredContent", "content", "text", "data", "result", "device", "info"]) {
       if (Object.prototype.hasOwnProperty.call(node, key)) visit(node[key], depth + 1);
     }
   };

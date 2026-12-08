@@ -67,3 +67,11 @@ Thumbs.db
 
 # Webdev artifacts (checkpoint zips, migrations, etc.)
 .webdev/
+
+# Local device QA artifacts
+.qa-shots/
+build-probe.log
+build-probe.done
+launch.png
+launch-meizu.png
+logcat-launch.txt

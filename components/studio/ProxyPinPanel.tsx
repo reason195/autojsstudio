@@ -4,11 +4,11 @@ import {
   Modal,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { Select } from "@/components/ui/select";
 import type { McpSession } from "@/lib/mcp/session";
 import {
   extractFlows,
@@ -204,16 +204,16 @@ export function ProxyPinPanel({ session, onNotice }: Props) {
         </View>
 
         {histories.length ? (
-          <View style={s.chipRow}>
-            <TouchableOpacity onPress={() => setHistoryId(undefined)} style={[s.chip, !historyId && s.chipActive]}>
-              <Text style={[s.chipText, !historyId && s.chipTextActive]}>实时</Text>
-            </TouchableOpacity>
-            {histories.map((item) => (
-              <TouchableOpacity key={item.id} onPress={() => setHistoryId(item.id)} style={[s.chip, historyId === item.id && s.chipActive]}>
-                <Text style={[s.chipText, historyId === item.id && s.chipTextActive]} numberOfLines={1}>{item.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Select
+            label="流量来源"
+            title="选择实时或历史会话"
+            value={historyId ?? "__live__"}
+            options={[
+              { value: "__live__", label: "实时" },
+              ...histories.map((item) => ({ value: String(item.id), label: item.label })),
+            ]}
+            onChange={(id) => setHistoryId(id === "__live__" ? undefined : id)}
+          />
         ) : null}
 
         <View style={s.searchRow}>
@@ -307,11 +307,6 @@ const s = StyleSheet.create({
   primaryText: { color: C.bg, fontSize: 10, fontWeight: "800" },
   dangerButton: { borderWidth: 1, borderColor: C.red + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 34, justifyContent: "center" },
   dangerText: { color: C.red, fontSize: 10, fontWeight: "700" },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  chip: { borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 },
-  chipActive: { borderColor: C.lime + "99", backgroundColor: C.lime + "14" },
-  chipText: { color: C.muted, fontSize: 9, maxWidth: 160 },
-  chipTextActive: { color: C.lime, fontWeight: "700" },
   searchRow: { flexDirection: "row", gap: 7, alignItems: "center" },
   input: { backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: C.text, fontSize: 11, minHeight: 38 },
   searchButton: { borderWidth: 1, borderColor: C.lime + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 38, justifyContent: "center" },

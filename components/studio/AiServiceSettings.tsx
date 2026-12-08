@@ -2,14 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
-  ScrollView,
   StyleSheet,
   Switch,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { KeyboardAwareScrollView } from "@/components/ui/keyboard-aware";
+import { Select } from "@/components/ui/select";
 import {
   deleteAiService,
   getAiServiceIndex,
@@ -40,7 +40,6 @@ export default function AiServiceSettings({ onBack, onSaved }: Props) {
   const [baseUrl, setBaseUrl] = useState("https://api.openai.com/v1");
   const [model, setModel] = useState("");
   const [models, setModels] = useState<string[]>([]);
-  const [modelsOpen, setModelsOpen] = useState(false);
   const [loadingModels, setLoadingModels] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
@@ -68,13 +67,13 @@ export default function AiServiceSettings({ onBack, onSaved }: Props) {
   const newProfile = () => {
     setSelected(null); setName("我的 AI 服务"); setProvider("openai-compatible");
     setBaseUrl("https://api.openai.com/v1"); setModel(""); setApiKey("");
-    setShowKey(false); setClearKey(false); setModels([]); setModelsOpen(false); say("");
+    setShowKey(false); setClearKey(false); setModels([]); say("");
   };
 
   const editProfile = (profile: AiServiceProfile) => {
     setSelected(profile); setName(profile.name); setProvider(profile.provider);
     setBaseUrl(profile.baseUrl); setModel(profile.model); setApiKey("");
-    setShowKey(false); setClearKey(false); setModels([]); setModelsOpen(false);
+    setShowKey(false); setClearKey(false); setModels([]);
     say("已保存的 Key 不会回显；留空表示保留原 Key。", false);
   };
 
@@ -120,14 +119,12 @@ export default function AiServiceSettings({ onBack, onSaved }: Props) {
       const key = apiKey.trim() || (selected ? (await readAiServiceApiKey(selected.id)) ?? "" : "");
       const result = await fetchAvailableModels({ baseUrl: base, provider, apiKey: key });
       setModels(result.models);
-      setModelsOpen(true);
       say(
         result.notice ?? `已读取 ${result.models.length} 个模型，点击即可选用。`,
         result.source === "fallback",
       );
     } catch (error) {
       setModels(FALLBACK_MODELS);
-      setModelsOpen(true);
       say(error instanceof Error ? error.message : "无法读取模型列表。", true);
     } finally { setLoadingModels(false); }
   };
@@ -153,7 +150,7 @@ export default function AiServiceSettings({ onBack, onSaved }: Props) {
         <View style={{ flex: 1 }}><Text style={s.kicker}>DEVICE-ONLY SETTINGS</Text><Text style={s.title}>AI 服务</Text></View>
         <View style={s.badge}><Text style={s.badgeText}>本机配置</Text></View>
       </View>
-      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+      <KeyboardAwareScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         <View style={s.privacy}>
           <Text style={s.privacyTitle}>API Key 只保存在本机安全存储</Text>
           <Text style={s.body}>提示词与当前草稿由设备直连你填写的服务；云端服务可能计费，本地模型不会离开局域网。</Text>
@@ -183,25 +180,20 @@ export default function AiServiceSettings({ onBack, onSaved }: Props) {
           <Text style={s.label}>API 地址</Text><TextInput value={baseUrl} onChangeText={setBaseUrl} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder={localProvider ? "http://192.168.1.20:11434/v1" : "https://api.example.com/v1"} placeholderTextColor="#65766E" style={s.input} />
           <Text style={s.hint}>OpenAI 兼容基础地址，通常以 /v1 结尾。</Text>
 
-          <View style={s.rowBetween}>
-            <Text style={s.label}>模型名称</Text>
-            <TouchableOpacity onPress={() => void loadModels()} disabled={loadingModels} style={s.modelButton}>
-              {loadingModels ? <ActivityIndicator color={C.lime} size="small" /> : <Text style={s.modelButtonText}>{modelsOpen ? "刷新列表" : "从服务选择模型"}</Text>}
-            </TouchableOpacity>
+          <View style={{ marginTop: 12 }}>
+            <Select
+              label="模型名称"
+              title="选择模型"
+              value={model.trim() || undefined}
+              options={Array.from(new Set([model.trim(), ...models].filter(Boolean))).map((item) => ({ value: item, label: item, mono: true }))}
+              allowCustom
+              mono
+              loading={loadingModels}
+              placeholder="点此选择或输入模型名，例如 zcode/GLM-5.4"
+              onOpen={() => void loadModels()}
+              onChange={setModel}
+            />
           </View>
-          <TextInput value={model} onChangeText={setModel} autoCapitalize="none" autoCorrect={false} placeholder="例如：gpt-4o / zcode/GLM-5.4" placeholderTextColor="#65766E" style={s.input} />
-          {modelsOpen ? (
-            <View style={s.modelBox}>
-              <Text style={s.hint}>点击选用；也可直接在上方输入自定义模型名。</Text>
-              <View style={s.modelChips}>
-                {models.map((item) => (
-                  <TouchableOpacity key={item} onPress={() => setModel(item)} style={[s.modelChip, model === item && s.modelChipActive]}>
-                    <Text style={[s.modelChipText, model === item && s.modelChipTextActive]} numberOfLines={1}>{item}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          ) : null}
 
           <Text style={s.label}>API Key {localProvider ? "（可选）" : ""}</Text><View style={s.keyRow}>
             <TextInput value={apiKey} onChangeText={(value) => { setApiKey(value); if (value) setClearKey(false); }} secureTextEntry={!showKey} autoCapitalize="none" autoCorrect={false} autoComplete="off" textContentType="none" placeholder={selected ? "已保存；留空表示不变" : "粘贴你的 API Key"} placeholderTextColor="#65766E" style={[s.input, { flex: 1 }]} />
@@ -214,7 +206,7 @@ export default function AiServiceSettings({ onBack, onSaved }: Props) {
           </View>
           {notice ? <View style={[s.notice, isError && s.noticeError]}><Text style={[s.noticeText, isError && { color: C.red }]}>{notice}</Text></View> : null}
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }
@@ -256,11 +248,6 @@ const s = StyleSheet.create({
   modelButton: { borderWidth: 1, borderColor: C.lime + "66", borderRadius: 8, paddingHorizontal: 9, paddingVertical: 5 },
   modelButtonText: { color: C.lime, fontSize: 9, fontWeight: "700" },
   modelBox: { marginTop: 8, backgroundColor: C.panel2, borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 9, gap: 7 },
-  modelChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  modelChip: { borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, maxWidth: "100%" },
-  modelChipActive: { borderColor: C.lime + "99", backgroundColor: C.lime + "16" },
-  modelChipText: { color: C.muted, fontSize: 9, fontFamily: "monospace" },
-  modelChipTextActive: { color: C.lime, fontWeight: "700" },
   buttons: { flexDirection: "row", gap: 9, marginTop: 14 },
   secondary: { flex: 1, minHeight: 42, alignItems: "center", justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: C.lime + "88" },
   secondaryText: { color: C.lime, fontSize: 11, fontWeight: "800" },

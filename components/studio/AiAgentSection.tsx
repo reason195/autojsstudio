@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
-  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Switch,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { Select } from "@/components/ui/select";
 import {
   AgentAbortError,
   runMcpAgent,
@@ -19,6 +18,10 @@ import { AiServiceNotConfiguredError } from "@/lib/autojs/direct-rewrite";
 import {
   getAiServiceCredentials,
   getAiServiceIndex,
+  setDefaultAiService,
+  subscribeAiServiceIndex,
+  updateAiServiceModel,
+  type AiServiceIndex,
   type AiServiceProfile,
 } from "@/lib/autojs/ai-service-store";
 import { FALLBACK_MODELS, fetchAvailableModels } from "@/lib/autojs/ai-models";
@@ -93,61 +96,98 @@ export function AiAgentSection({
   const [autoExecute, setAutoExecute] = useState(true);
   const [profiles, setProfiles] = useState<AiServiceProfile[]>([]);
   const [profileId, setProfileId] = useState("");
-  const [model, setModel] = useState("");
   const [models, setModels] = useState<string[]>([]);
-  const [modelsOpen, setModelsOpen] = useState(false);
+  const [modelsFor, setModelsFor] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelNotice, setModelNotice] = useState("");
   const [profileLabel, setProfileLabel] = useState("");
   const [error, setError] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+  const lastDefaultRef = useRef<string | null | undefined>(undefined);
   const transcriptRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   const profile = profiles.find((item) => item.id === profileId) ?? profiles[0];
 
+  const applyIndex = useCallback((index: AiServiceIndex) => {
+    const defaultChanged = index.defaultProfileId !== lastDefaultRef.current;
+    lastDefaultRef.current = index.defaultProfileId;
+    setProfiles(index.profiles);
+    setProfileId((previous) =>
+      !defaultChanged && index.profiles.some((item) => item.id === previous)
+        ? previous
+        : index.defaultProfileId ?? index.profiles[0]?.id ?? "",
+    );
+  }, []);
+
+  // Load once, then stay in sync with AI settings (save / default / delete / model change).
   useEffect(() => {
     let mounted = true;
     getAiServiceIndex()
       .then((index) => {
-        if (!mounted) return;
-        setProfiles(index.profiles);
-        const nextId = index.defaultProfileId ?? index.profiles[0]?.id ?? "";
-        setProfileId(nextId);
+        if (mounted) applyIndex(index);
       })
       .catch(() => {
         // Settings remain available through the AI settings screen.
       });
-    return () => { mounted = false; };
-  }, []);
+    const unsubscribe = subscribeAiServiceIndex((index) => {
+      if (mounted) applyIndex(index);
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [applyIndex]);
 
-  useEffect(() => {
-    if (!profile) return;
-    setModel(profile.model);
-    setModels([]);
-    setModelsOpen(false);
-  }, [profile?.id]);
+  const modelOptions = useMemo(() => {
+    const fetched = modelsFor === profile?.id ? models : [];
+    const current = profile?.model ?? "";
+    const all = current ? [current, ...fetched.filter((item) => item !== current)] : fetched;
+    return all.map((item) => ({ value: item, label: item, mono: true }));
+  }, [models, modelsFor, profile?.id, profile?.model]);
 
-  const loadModels = async () => {
+  const loadModels = async (force = false) => {
     if (!profile) return;
+    if (!force && modelsFor === profile.id && models.length) return;
+    const target = profile;
     setLoadingModels(true);
     setModelNotice("");
     try {
-      const credentials = await getAiServiceCredentials(profile.id).catch(() => null);
+      const credentials = await getAiServiceCredentials(target.id).catch(() => null);
       const result = await fetchAvailableModels({
-        baseUrl: profile.baseUrl,
-        provider: profile.provider,
+        baseUrl: target.baseUrl,
+        provider: target.provider,
         apiKey: credentials?.apiKey,
       });
       setModels(result.models);
-      setModelsOpen(true);
-      setModelNotice(result.notice ?? `已读取 ${result.models.length} 个模型。`);
+      setModelsFor(target.id);
+      setModelNotice(result.notice ?? `已读取 ${result.models.length} 个模型；也可直接输入模型名。`);
     } catch (caught) {
       setModels(FALLBACK_MODELS);
-      setModelsOpen(true);
-      setModelNotice(caught instanceof Error ? caught.message : "无法读取模型列表。");
+      setModelsFor(target.id);
+      setModelNotice(`${caught instanceof Error ? caught.message : "无法读取模型列表。"} 已列出常用模型，也可直接输入。`);
     } finally {
       setLoadingModels(false);
     }
+  };
+
+  const chooseModel = async (next: string) => {
+    if (!profile) return;
+    const value = next.trim();
+    if (!value || value === profile.model) return;
+    const targetId = profile.id;
+    setProfiles((previous) => previous.map((item) => (item.id === targetId ? { ...item, model: value } : item)));
+    try {
+      await updateAiServiceModel(targetId, value);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "模型保存失败。");
+    }
+  };
+
+  const chooseProfile = (id: string) => {
+    setProfileId(id);
+    void setDefaultAiService(id).catch(() => {
+      // Selection still applies to this screen.
+    });
   };
 
   const appendEvent = (event: UiEvent) => {
@@ -204,7 +244,7 @@ export function AiAgentSection({
       return;
     }
 
-    const activeModel = model.trim() || credentials.profile.model;
+    const activeModel = credentials.profile.model;
     const controller = new AbortController();
     abortRef.current = controller;
     setRunning(true);
@@ -270,50 +310,38 @@ export function AiAgentSection({
       )}
 
       <View style={s.card}>
-        <View style={s.rowBetween}>
-          <Text style={s.eyebrow}>MODEL</Text>
-          <TouchableOpacity onPress={() => void loadModels()} disabled={loadingModels || !profile}>
-            {loadingModels ? <ActivityIndicator color={C.lime} size="small" /> : <Text style={s.link}>{modelsOpen ? "刷新模型" : "选择模型"}</Text>}
-          </TouchableOpacity>
-        </View>
+        <Text style={s.eyebrow}>MODEL</Text>
         {profiles.length ? (
-          <View style={s.chipRow}>
-            {profiles.map((item) => (
-              <TouchableOpacity key={item.id} onPress={() => setProfileId(item.id)} style={[s.chip, profile?.id === item.id && s.chipActive]}>
-                <Text style={[s.chipText, profile?.id === item.id && s.chipTextActive]} numberOfLines={1}>{item.name}</Text>
-              </TouchableOpacity>
-            ))}
+          <View style={{ gap: 10 }}>
+            <Select
+              label="AI 服务"
+              title="选择 AI 服务"
+              value={profile?.id}
+              options={profiles.map((item) => ({ value: item.id, label: item.name, description: item.baseUrl }))}
+              disabled={running}
+              onChange={chooseProfile}
+            />
+            <Select
+              label="模型"
+              title={`选择模型 · ${profile?.name ?? ""}`}
+              value={profile?.model || undefined}
+              options={modelOptions}
+              allowCustom
+              mono
+              loading={loadingModels}
+              notice={modelNotice}
+              disabled={running || !profile}
+              placeholder="点此选择或输入模型名"
+              onOpen={() => void loadModels()}
+              onChange={(value) => void chooseModel(value)}
+            />
+            <Text style={s.smallMuted}>选择后立即保存到该服务，AI 设置页同步更新。</Text>
           </View>
         ) : (
           <TouchableOpacity onPress={onOpenAiSettings} style={s.secondary}>
             <Text style={s.secondaryText}>添加 AI 服务</Text>
           </TouchableOpacity>
         )}
-        <View style={s.modelRow}>
-          <TextInput
-            value={model}
-            onChangeText={setModel}
-            editable={!running}
-            autoCapitalize="none"
-            autoCorrect={false}
-            placeholder="模型名，例如 zcode/GLM-5.4"
-            placeholderTextColor="#65766E"
-            style={[s.input, { flex: 1, minHeight: 40 }]}
-          />
-        </View>
-        {modelsOpen ? (
-          <View style={s.modelBox}>
-            {modelNotice ? <Text style={s.smallMuted}>{modelNotice}</Text> : null}
-            <View style={s.chipRow}>
-              {models.map((item) => (
-                <TouchableOpacity key={item} onPress={() => setModel(item)} style={[s.chip, model === item && s.chipActive]}>
-                  <Text style={[s.chipText, model === item && s.chipTextActive]} numberOfLines={1}>{item}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        ) : null}
-        {modelNotice && !modelsOpen ? <Text style={s.smallMuted}>{modelNotice}</Text> : null}
       </View>
 
       <View style={s.autoCard}>
@@ -450,11 +478,6 @@ const s = StyleSheet.create({
   autoTitle: { color: C.text, fontSize: 12, fontWeight: "800" },
   autoText: { color: C.muted, fontSize: 10, lineHeight: 16, marginTop: 4 },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  chipRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
-  chip: { borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 9, paddingVertical: 7, maxWidth: "100%" },
-  chipActive: { borderColor: C.lime + "99", backgroundColor: C.lime + "14" },
-  chipText: { color: C.muted, fontSize: 10, flexShrink: 1 },
-  chipTextActive: { color: C.lime, fontWeight: "700" },
   modelRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   modelBox: { backgroundColor: C.bg, borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 9, gap: 7 },
   transcript: { maxHeight: 360 },

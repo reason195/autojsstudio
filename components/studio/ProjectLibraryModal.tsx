@@ -3,11 +3,11 @@ import {
   Modal,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { useKeyboardHeight } from "@/components/ui/keyboard-aware";
 import { countProjectBlocks } from "@/lib/studio/block-editor";
 import type { ProjectLibraryState } from "@/lib/studio/project-store";
 
@@ -58,6 +58,7 @@ export function ProjectLibraryModal({
   const [renameText, setRenameText] = useState("");
   const [localError, setLocalError] = useState("");
 
+  const keyboardHeight = useKeyboardHeight();
   if (!visible) return null;
 
   const handleCreate = (kind: "blank" | "sample") => {
@@ -84,7 +85,7 @@ export function ProjectLibraryModal({
 
   return (
     <Modal transparent animationType="slide" visible onRequestClose={onClose}>
-      <View style={s.backdrop}>
+      <View style={[s.backdrop, { paddingBottom: keyboardHeight }]}>
         <View style={s.sheet}>
           <View style={s.header}>
             <View style={{ flex: 1 }}>

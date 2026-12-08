@@ -3,11 +3,12 @@ import {
   Modal,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { useKeyboardHeight } from "@/components/ui/keyboard-aware";
+import { Select } from "@/components/ui/select";
 import type { Block, Project } from "@/lib/autojs/models";
 import {
   CONTROL_FLOW_EDITABLE_BLOCK_TYPES,
@@ -66,6 +67,7 @@ function BlockParamsModal({
     return initial;
   });
 
+  const keyboardHeight = useKeyboardHeight();
   if (!block) return null;
   const meta = getBlockMetadata(block.type);
 
@@ -87,7 +89,7 @@ function BlockParamsModal({
 
   return (
     <Modal transparent animationType="fade" visible onRequestClose={onClose}>
-      <View style={s.modalBackdrop}>
+      <View style={[s.modalBackdrop, { paddingBottom: keyboardHeight }]}>
         <View style={s.modalCard}>
           <View style={s.modalHeader}>
             <View style={{ flex: 1 }}>
@@ -325,48 +327,19 @@ export function BlockEditorSection({
         )}
       </View>
 
-      <View style={s.sectionHead}>
-        <View>
-          <Text style={s.eyebrow}>ADD LINEAR BLOCK</Text>
-          <Text style={s.sectionTitle}>添加基础积木</Text>
-        </View>
-      </View>
-      <View style={s.catalog}>
-        {LINEAR_EDITABLE_BLOCK_TYPES.map((type) => {
-          const meta = getBlockMetadata(type);
-          return (
-            <TouchableOpacity
-              key={type}
-              onPress={() => addBlock(type)}
-              style={s.catalogItem}
-            >
-              <Text style={s.catalogPlus}>＋</Text>
-              <Text style={s.catalogText}>{meta.title}</Text>
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-
-      <View style={s.sectionHead}>
-        <View>
-          <Text style={s.eyebrow}>NESTED CONTROL FLOW</Text>
-          <Text style={s.sectionTitle}>添加嵌套控制流</Text>
-        </View>
-      </View>
-      <View style={s.catalog}>
-        {CONTROL_FLOW_EDITABLE_BLOCK_TYPES.map((type) => {
-          const meta = getBlockMetadata(type);
-          return (
-            <TouchableOpacity
-              key={type}
-              onPress={() => addBlock(type)}
-              style={s.catalogItem}
-            >
-              <Text style={[s.catalogPlus, { color: C.cyan }]}>＋</Text>
-              <Text style={s.catalogText}>{meta.title}</Text>
-            </TouchableOpacity>
-          );
-        })}
+      <View style={s.card}>
+        <Text style={s.eyebrow}>ADD BLOCK</Text>
+        <Select
+          title="添加积木到当前位置"
+          value={undefined}
+          options={[...LINEAR_EDITABLE_BLOCK_TYPES, ...CONTROL_FLOW_EDITABLE_BLOCK_TYPES].map((type) => {
+            const meta = getBlockMetadata(type);
+            return { value: type, label: meta.title, description: meta.subtitle };
+          })}
+          searchable
+          placeholder={`＋ 添加积木（共 ${LINEAR_EDITABLE_BLOCK_TYPES.length + CONTROL_FLOW_EDITABLE_BLOCK_TYPES.length} 种，可搜索）`}
+          onChange={(type) => addBlock(type)}
+        />
       </View>
 
       <View style={s.card}>
@@ -526,20 +499,6 @@ const s = StyleSheet.create({
   },
   miniBtnDisabled: { opacity: 0.35 },
   miniBtnText: { color: C.muted, fontSize: 10, fontWeight: "700" },
-  catalog: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  catalogItem: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 9,
-    backgroundColor: C.panel,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-  },
-  catalogPlus: { color: C.lime, fontWeight: "800" },
-  catalogText: { color: C.text, fontSize: 10 },
   rowBetween: {
     flexDirection: "row",
     alignItems: "center",

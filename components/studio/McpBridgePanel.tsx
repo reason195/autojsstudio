@@ -3,11 +3,11 @@ import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/app-text";
+import { Select } from "@/components/ui/select";
 import {
   CURRENT_MCP_PROTOCOL,
   LEGACY_MCP_PROTOCOL,
@@ -114,7 +114,6 @@ export function McpBridgePanel({
   const [activeVersion, setActiveVersion] = useState(CURRENT_MCP_PROTOCOL);
   const [tools, setTools] = useState<McpTool[]>([]);
   const [selectedToolName, setSelectedToolName] = useState("");
-  const [toolFilter, setToolFilter] = useState("");
   const [argsText, setArgsText] = useState("{}");
   const [busy, setBusy] = useState(false);
   const [autoConnecting, setAutoConnecting] = useState(false);
@@ -126,15 +125,15 @@ export function McpBridgePanel({
   const lastRefreshRef = useRef(refreshSignal ?? 0);
 
   const selectedTool = useMemo(() => tools.find((tool) => tool.name === selectedToolName), [tools, selectedToolName]);
-  const filteredTools = useMemo(() => {
-    const query = toolFilter.trim().toLowerCase();
-    if (!query) return tools;
-    return tools.filter(
-      (tool) =>
-        tool.name.toLowerCase().includes(query) ||
-        (tool.description ?? "").toLowerCase().includes(query),
-    );
-  }, [tools, toolFilter]);
+  const toolOptions = useMemo(
+    () => tools.map((tool) => ({ value: tool.name, label: tool.name, description: tool.description || "未提供描述", mono: true })),
+    [tools],
+  );
+  const presetOptions = useMemo(
+    () => (testProviders?.mcp ?? []).map((provider) => ({ value: provider.id, label: provider.name, description: provider.endpoint })),
+    [],
+  );
+  const activePresetId = testProviders?.mcp.find((provider) => provider.endpoint === endpoint)?.id;
   const transportPreview = useMemo(() => {
     if (!endpoint.trim()) return null;
     try {
@@ -376,31 +375,17 @@ export function McpBridgePanel({
 
       <View style={styles.card}>
         {testProviders?.mcp.length ? (
-          <View style={styles.presetBox}>
-            <Text style={styles.label}>Bridge 预设</Text>
-            <View style={styles.choiceRow}>
-              {testProviders.mcp.map((provider) => (
-                <TouchableOpacity
-                  key={provider.id}
-                  onPress={() => applyTestProvider(provider)}
-                  style={[
-                    styles.choice,
-                    endpoint === provider.endpoint && styles.choiceActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.choiceText,
-                      endpoint === provider.endpoint && styles.choiceTextActive,
-                    ]}
-                    numberOfLines={1}
-                  >
-                    {provider.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
+          <Select
+            label="Bridge 预设"
+            title="选择 Bridge 预设"
+            value={activePresetId}
+            options={presetOptions}
+            placeholder="自定义地址（未匹配预设）"
+            onChange={(id) => {
+              const provider = testProviders.mcp.find((item) => item.id === id);
+              if (provider) applyTestProvider(provider);
+            }}
+          />
         ) : null}
         <Text style={styles.label}>Streamable HTTP 地址</Text>
         <TextInput
@@ -472,23 +457,23 @@ export function McpBridgePanel({
         <View style={styles.card}>
           <View style={styles.rowBetween}>
             <Text style={styles.eyebrow}>DISCOVERED TOOLS</Text>
-            <Text style={styles.smallMuted}>{filteredTools.length}/{tools.length} 项</Text>
+            <Text style={styles.smallMuted}>{tools.length} 项</Text>
           </View>
-          <TextInput
-            value={toolFilter}
-            onChangeText={setToolFilter}
-            placeholder="搜索工具名或描述"
-            placeholderTextColor="#65766E"
-            autoCapitalize="none"
-            autoCorrect={false}
-            style={styles.input}
+          <Select
+            title="选择要调用的工具"
+            value={selectedToolName || undefined}
+            options={toolOptions}
+            searchable
+            mono
+            placeholder={`选择工具（共 ${tools.length} 个，可搜索）`}
+            onChange={(name) => {
+              const tool = tools.find((item) => item.name === name);
+              if (!tool) return;
+              setSelectedToolName(tool.name);
+              setArgsText(format(defaultArguments(tool)));
+              setLastResult(null);
+            }}
           />
-          {filteredTools.map((tool) => (
-            <TouchableOpacity key={tool.name} onPress={() => { setSelectedToolName(tool.name); setArgsText(format(defaultArguments(tool))); setLastResult(null); }} style={[styles.toolRow, selectedToolName === tool.name && styles.toolRowActive]}>
-              <Text style={styles.toolName}>{tool.name}</Text>
-              <Text style={styles.toolDescription} numberOfLines={2}>{tool.description || "未提供描述"}</Text>
-            </TouchableOpacity>
-          ))}
         </View>
       ) : null}
 
@@ -517,7 +502,6 @@ export function McpBridgePanel({
 
 const styles = StyleSheet.create({
   card: { backgroundColor: C.panel, borderColor: C.line, borderWidth: 1, borderRadius: 15, padding: 14, gap: 9 },
-  presetBox: { backgroundColor: C.panel2, borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 10, gap: 8 },
   sectionHead: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginBottom: 4, gap: 8 },
   eyebrow: { color: C.cyan, fontSize: 9, fontWeight: "800", letterSpacing: 1.4, marginBottom: 5 },
   sectionTitle: { color: C.text, fontSize: 17, fontWeight: "700" },
@@ -537,10 +521,6 @@ const styles = StyleSheet.create({
   secondaryButton: { borderWidth: 1, borderColor: C.lime + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
   secondaryText: { color: C.lime, fontSize: 10, fontWeight: "700" },
   status: { backgroundColor: C.panel2, borderWidth: 1, borderColor: C.line, borderRadius: 9, padding: 10, fontSize: 10, lineHeight: 16 },
-  toolRow: { borderTopWidth: 1, borderColor: C.line, paddingVertical: 10, gap: 4 },
-  toolRowActive: { backgroundColor: C.panel2, paddingHorizontal: 8, borderRadius: 8, borderTopWidth: 0 },
-  toolName: { color: C.lime, fontSize: 12, fontWeight: "700", fontFamily: "monospace" },
-  toolDescription: { color: C.muted, fontSize: 10, lineHeight: 15 },
   jsonInput: { minHeight: 110, maxHeight: 220, backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, borderRadius: 8, padding: 10, color: C.text, fontFamily: "monospace", fontSize: 10, lineHeight: 15, textAlignVertical: "top" },
   json: { color: "#C7D2CA", fontFamily: "monospace", fontSize: 9, lineHeight: 14, flexWrap: "wrap" },
   rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },

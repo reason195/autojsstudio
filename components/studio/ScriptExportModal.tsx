@@ -4,10 +4,10 @@ import {
   ScrollView,
   Share,
   StyleSheet,
-  Text,
   TouchableOpacity,
   View,
 } from "react-native";
+import { Text } from "@/components/ui/app-text";
 import type { Project } from "@/lib/autojs/models";
 import { buildExportScriptPayload } from "@/lib/studio/export-script";
 

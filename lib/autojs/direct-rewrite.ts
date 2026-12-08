@@ -75,7 +75,7 @@ export async function rewriteProjectWithUserConfig(input: {
       runtime: "Rhino 2.0.0-SNAPSHOT",
       blockTypes: [
         "waitForAccessibility", "sleep", "keepAwake", "back", "home", "intent",
-        "clickSelector", "swipe", "ocr", "findColor", "findMultiColors", "barcodeDetectAll",
+        "clickSelector", "swipe", "launchApp", "waitForElement", "inputText", "clickPoint", "toast", "log", "ocr", "findColor", "findMultiColors", "barcodeDetectAll",
         "yoloDetect", "if", "forOf", "whileGuard", "tryCatch", "flow", "mailSend",
       ],
     },

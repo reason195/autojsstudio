@@ -9,6 +9,12 @@ const blockTypes = [
   "intent",
   "clickSelector",
   "swipe",
+  "launchApp",
+  "waitForElement",
+  "inputText",
+  "clickPoint",
+  "toast",
+  "log",
   "ocr",
   "findColor",
   "findMultiColors",
@@ -83,6 +89,12 @@ const allowedParams: Record<AiBlockType, readonly string[]> = {
   intent: ["url"],
   clickSelector: ["id", "desc", "text", "timeout"],
   swipe: ["x1", "y1", "x2", "y2", "duration"],
+  launchApp: ["packageName", "appName"],
+  waitForElement: ["id", "desc", "text", "timeout"],
+  inputText: ["text", "id", "timeout"],
+  clickPoint: ["x", "y"],
+  toast: ["message"],
+  log: ["message"],
   ocr: ["engine"],
   findColor: ["color", "x", "y", "width", "height"],
   findMultiColors: ["color", "dx", "dy", "extraColor"],
@@ -142,6 +154,11 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
 
       if (block.type === "ocr" && params.engine !== undefined && !["mlkit", "paddle", "rapid"].includes(String(params.engine))) {
         ctx.addIssue({ code: "custom", path: ["params", "engine"], message: "Unsupported OCR engine" });
+      }
+
+      if (block.type === "launchApp" && params.packageName !== undefined &&
+          (typeof params.packageName !== "string" || !/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(params.packageName))) {
+        ctx.addIssue({ code: "custom", path: ["params", "packageName"], message: "packageName must be an Android package name" });
       }
 
       if (block.type === "intent" && params.url !== undefined &&

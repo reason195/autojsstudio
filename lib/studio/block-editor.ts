@@ -11,13 +11,20 @@ export type BlockListPathStep = {
 export type BlockListPath = BlockListPathStep[];
 
 export const LINEAR_EDITABLE_BLOCK_TYPES = [
+  "launchApp",
   "waitForAccessibility",
+  "waitForElement",
+  "clickSelector",
+  "clickPoint",
+  "inputText",
+  "swipe",
   "sleep",
   "back",
   "home",
   "intent",
-  "clickSelector",
-  "swipe",
+  "keepAwake",
+  "toast",
+  "log",
 ] as const;
 
 export const CONTROL_FLOW_EDITABLE_BLOCK_TYPES = [
@@ -136,6 +143,79 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
       { key: "duration", label: "时长 (ms)", kind: "number", placeholder: "450" },
     ],
   },
+  launchApp: {
+    type: "launchApp",
+    title: "启动 App",
+    subtitle: "包名优先 · 或应用名称",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "packageName", label: "包名 (优先)", kind: "string", placeholder: "com.tencent.mm" },
+      { key: "appName", label: "应用名称 (无包名时使用)", kind: "string", placeholder: "微信" },
+    ],
+  },
+  waitForElement: {
+    type: "waitForElement",
+    title: "等待控件出现",
+    subtitle: "超时则中止流程",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "text", label: "控件文本 (text)", kind: "string", placeholder: "签到" },
+      { key: "id", label: "控件 ID (可选，优先)", kind: "string", placeholder: "com.app:id/btn" },
+      { key: "desc", label: "无障碍描述 (desc，可选)", kind: "string", placeholder: "关闭" },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "5000" },
+    ],
+  },
+  inputText: {
+    type: "inputText",
+    title: "输入文字",
+    subtitle: "填入输入框",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "text", label: "要输入的文字", kind: "string", placeholder: "hello" },
+      { key: "id", label: "输入框 ID (可选，留空则填当前输入框)", kind: "string", placeholder: "com.app:id/input" },
+      { key: "timeout", label: "查找超时 (ms)", kind: "number", placeholder: "3000" },
+    ],
+  },
+  clickPoint: {
+    type: "clickPoint",
+    title: "点击坐标",
+    subtitle: "按屏幕坐标点击",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "x", label: "X", kind: "number", placeholder: "540" },
+      { key: "y", label: "Y", kind: "number", placeholder: "1200" },
+    ],
+  },
+  toast: {
+    type: "toast",
+    title: "弹出提示",
+    subtitle: "Toast 消息",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "message", label: "提示内容", kind: "string", placeholder: "运行到这里" },
+    ],
+  },
+  log: {
+    type: "log",
+    title: "输出日志",
+    subtitle: "console.log",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "message", label: "日志内容", kind: "string", placeholder: "step" },
+    ],
+  },
   if: {
     type: "if",
     title: "条件分支 (if / else)",
@@ -186,11 +266,13 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   keepAwake: {
     type: "keepAwake",
     title: "保持屏幕常亮",
-    subtitle: "只读保留块 · 需真机确认",
-    category: "readonly",
-    editable: false,
+    subtitle: "防止息屏中断",
+    category: "linear",
+    editable: true,
     slots: [],
-    fields: [],
+    fields: [
+      { key: "ms", label: "常亮时长 (ms)", kind: "number", placeholder: "300000" },
+    ],
   },
   ocr: {
     type: "ocr",
@@ -335,6 +417,20 @@ export function defaultParamsForBlock(type: EditableBlockType): Block["params"] 
     case "back":
     case "home":
       return undefined;
+    case "launchApp":
+      return { packageName: "com.android.settings" };
+    case "waitForElement":
+      return { text: "签到", timeout: 5000 };
+    case "inputText":
+      return { text: "hello", timeout: 3000 };
+    case "clickPoint":
+      return { x: 540, y: 1200 };
+    case "keepAwake":
+      return { ms: 300000 };
+    case "toast":
+      return { message: "运行到这里" };
+    case "log":
+      return { message: "step" };
     case "sleep":
       return { ms: 1000 };
     case "intent":
@@ -538,6 +634,40 @@ function sanitizeEditableParams(
     case "back":
     case "home":
       return undefined;
+    case "launchApp": {
+      const next: Record<string, string> = {};
+      const packageName = toOptString(raw.packageName);
+      const appName = toOptString(raw.appName);
+      if (packageName) next.packageName = packageName;
+      if (appName) next.appName = appName;
+      return next;
+    }
+    case "waitForElement": {
+      const next: Record<string, string | number> = { timeout: toNonNegInt(raw.timeout, 5000) };
+      const id = toOptString(raw.id);
+      const desc = toOptString(raw.desc);
+      const text = toOptString(raw.text);
+      if (id) next.id = id;
+      if (desc) next.desc = desc;
+      if (text) next.text = text;
+      return next;
+    }
+    case "inputText": {
+      const next: Record<string, string | number> = {
+        text: typeof raw.text === "string" ? raw.text : "",
+        timeout: toNonNegInt(raw.timeout, 3000),
+      };
+      const id = toOptString(raw.id);
+      if (id) next.id = id;
+      return next;
+    }
+    case "clickPoint":
+      return { x: toInt(raw.x, 540), y: toInt(raw.y, 1200) };
+    case "keepAwake":
+      return { ms: Math.max(1000, toNonNegInt(raw.ms, 300000)) };
+    case "toast":
+    case "log":
+      return { message: typeof raw.message === "string" ? raw.message : "" };
     case "sleep":
       return { ms: toNonNegInt(raw.ms, 1000) };
     case "intent":
@@ -655,6 +785,29 @@ export function describeBlock(block: Block): {
     }
     case "swipe":
       detail = `(${Number(p.x1 ?? 500)}, ${Number(p.y1 ?? 1500)}) → (${Number(p.x2 ?? 500)}, ${Number(p.y2 ?? 600)}) · ${Number(p.duration ?? 450)} ms`;
+      break;
+    case "launchApp":
+      detail = p.packageName ? `启动 ${String(p.packageName)}` : p.appName ? `启动「${String(p.appName)}」` : "未设置应用";
+      break;
+    case "waitForElement": {
+      const target = p.id ? `id("${p.id}")` : p.desc ? `desc("${p.desc}")` : `text("${p.text || "签到"}")`;
+      detail = `等待 ${target} · 超时 ${Number(p.timeout ?? 5000)} ms`;
+      break;
+    }
+    case "inputText":
+      detail = `输入「${String(p.text ?? "")}」${p.id ? ` → id("${p.id}")` : " → 当前输入框"}`;
+      break;
+    case "clickPoint":
+      detail = `点击 (${Number(p.x ?? 540)}, ${Number(p.y ?? 1200)})`;
+      break;
+    case "keepAwake":
+      detail = `常亮 ${Math.round(Number(p.ms ?? 300000) / 1000)} 秒`;
+      break;
+    case "toast":
+      detail = `提示「${String(p.message ?? "")}」`;
+      break;
+    case "log":
+      detail = `日志「${String(p.message ?? "")}」`;
       break;
     case "if":
       detail = `if (${String(p.condition ?? "true")}) · body ${block.body?.length ?? 0} / else ${block.else?.length ?? 0}`;

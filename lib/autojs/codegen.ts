@@ -9,6 +9,8 @@ const expr = (p: Block["params"], key: string, fallback: string) =>
   String(p?.[key] ?? fallback);
 const num = (p: Block["params"], key: string, fallback: number) =>
   Number(p?.[key] ?? fallback);
+const selectorOf = (p: Block["params"], fallbackText: string) =>
+  p?.id ? `id(${q(p.id)})` : p?.desc ? `desc(${q(p.desc)})` : `text(${q(p?.text || fallbackText)})`;
 
 function render(block: Block, depth = 1): string {
   const p = block.params ?? {};
@@ -37,6 +39,29 @@ function render(block: Block, depth = 1): string {
           : `text(${q(p.text || "签到")})`;
       return `${pad}const node_${id} = ${selector}.findOne(${Math.max(0, num(p, "timeout", 3000))});\n${pad}if (node_${id}) {\n${pad}  if (node_${id}.clickable()) {\n${pad}    node_${id}.click();\n${pad}  } else {\n${pad}    const rect_${id} = node_${id}.bounds();\n${pad}    const cx_${id} = rect_${id}.centerX();\n${pad}    const cy_${id} = rect_${id}.centerY();\n${pad}    if (cx_${id} > 24 && cy_${id} > 72 && cy_${id} < device.height - 48) click(cx_${id}, cy_${id});\n${pad}  }\n${pad}}`;
     }
+    case "launchApp": {
+      if (p.packageName) {
+        return `${pad}if (!app.launch(${q(p.packageName)})) throw new Error(${q(`无法启动应用：${p.packageName}`)});`;
+      }
+      const appName = String(p.appName || "设置");
+      return `${pad}if (!app.launchApp(${q(appName)})) throw new Error(${q(`无法启动应用：${appName}`)});`;
+    }
+    case "waitForElement": {
+      const selector = selectorOf(p, "签到");
+      return `${pad}const wait_${id} = ${selector}.findOne(${Math.max(0, num(p, "timeout", 5000))});\n${pad}if (!wait_${id}) throw new Error(${q(`等待控件超时：${selector}`)});`;
+    }
+    case "inputText": {
+      if (p.id) {
+        return `${pad}const input_${id} = id(${q(p.id)}).findOne(${Math.max(0, num(p, "timeout", 3000))});\n${pad}if (!input_${id}) throw new Error(${q(`未找到输入框：${p.id}`)});\n${pad}input_${id}.setText(${q(p.text)});`;
+      }
+      return `${pad}setText(${q(p.text)});`;
+    }
+    case "clickPoint":
+      return `${pad}click(${num(p, "x", 540)}, ${num(p, "y", 1200)});`;
+    case "toast":
+      return `${pad}toast(${q(p.message)});`;
+    case "log":
+      return `${pad}console.log(${q(p.message)});`;
     case "swipe":
       return `${pad}swipe(${num(p, "x1", 500)}, ${num(p, "y1", 1500)}, ${num(p, "x2", 500)}, ${num(p, "y2", 600)}, ${num(p, "duration", 450)});`;
     case "ocr": {

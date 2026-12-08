@@ -92,6 +92,17 @@
 
 - [x] **GitHub Actions CI（首次云端运行通过）**
   - `.github/workflows/ci.yml` 在推送 `main`、面向 `main` 的 Pull Request 和手动触发时使用 Node.js 22、pnpm 9.12.0 与冻结锁文件安装依赖，运行类型检查、lint、Vitest、Express/tRPC 服务端构建和 Expo Web 静态导出；首次 GitHub Actions 运行 `47904073829` 全部通过。流程只读仓库内容，不使用 secrets，也不生成 Android/iOS 原生安装包。
+- [x] **2026-12-08 Linux 沙箱复验（依赖/编译/测试/导出，非 APK 安装）**
+  - 在独立副本中以 Node.js 22.23.5、pnpm 9.12.0 和 `--frozen-lockfile` 完成依赖安装；`pnpm check`、`pnpm lint`、`pnpm build` 均退出码 0，`pnpm test` 为 9 个文件、85 项通过、1 项跳过。`expo export --platform web` 生成 5 条静态路由并可由静态服务器返回 200；`expo export --platform android` 生成 Hermes 字节码 bundle（约 5.6 MB）；`node dist/index.js` 启动后 `/api/health` 返回 200。该记录不包含 Android APK 构建或设备安装，也未做真机运行验证；APK 仍须由 Expo Dashboard 或具备 Android SDK 的环境构建后安装。
+- [x] **2026-12-08 本机 Gradle 构建 APK 并双机装机（冷启动 + 5 个 Tab 巡检）**
+  - 本机 `expo prebuild` + `gradlew :app:assembleRelease` 生成 `app-release.apk`（约 52 MB，`autojs6.mobile.studio.expo` 1.0.0 / versionCode 1，arm64-v8a + armeabi-v7a，Hermes，新架构，debug 签名，仅供测试）。已装到 OnePlus 12（CPH2581，Android 16 / API 36）和魅族 17 Pro（Android 13 / API 33）：两台均冷启动进入 `.MainActivity`，crash 缓冲区无本应用记录，无 FATAL / JS 红屏；魅族 `Displayed +629ms`。生成、积木、诊断、AI、设备 5 个 Tab 均可切换并截图（`.qa-shots/`，未提交）。魅族上 shell 的 `pidof`/`ps` 看不到应用进程，以 `dumpsys activity processes` 为准。
+  - 未验证：设置页、无障碍服务实际授权与执行、Bridge 工具真实调用、AI 自动工具循环、脚本在设备上运行；`package.json` 中 `android`/`ios` 脚本改为 `expo run:*` 尚未提交。
+- [x] **魅族 17 Pro 文字尾部被截断（界面适配，非崩溃）** — 2026-12-08 已修复并真机复测
+  - 根因（对照实验确认）：Android 上不指定 `fontFamily` 时，RN 测量用的默认字体与 Flyme 实际绘制的系统字体不一致，测得宽度偏窄导致尾部被裁。`textBreakStrategy="simple"`、`includeFontPadding: false` 无效；`fontWeight="400"` 只改变截断位置；显式 `fontFamily: "sans-serif"` 全部恢复完整。系统字重调节（242）不是根因。
+  - 修复：新增 `components/ui/app-text.tsx`，导出 `Text` / `TextInput`，Android 默认带 `fontFamily: "sans-serif"`（样式里显式写的 `monospace` 等仍优先）；9 个文件改为从该模块导入。新代码请勿直接从 `react-native` 导入 `Text` / `TextInput`。
+  - 验证：`pnpm check` 通过；重新构建 release APK，魅族 17 Pro 与 OnePlus 12 冷启动正常、无本应用崩溃，5 个 Tab 截图复核（`.qa-shots/fix-*.png`）：魅族原截断处全部完整，OnePlus 排版无回归。
+  - 以下为修复前的原始记录：
+  - 同一界面在 OnePlus 12 正常，在魅族上多处尾部被裁或显示省略号：首页“项…”“Bridge 在…”“ID /”、版本号缺失、“本机草稿 · 管”；诊断页“1 项提”；AI 页“MCP · 50 工”“云端 reason1…”；设备页“Proxy…”“AutoJ…”；积木页“（共 5”。未设 `numberOfLines` 的文字也被裁，推测是 RN 测量宽度小于实际绘制宽度；魅族开启了系统可变字重（`persist.sys.variation_font_weight=242`，`font_weight_adjustment=242`），font_scale 为默认。根因未经实验确认，修复后需在两台设备复测。
 
 ## Android 发布包与签名
 
