@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Install APK, open AI tab, focus the lowest visible text input, screenshot with keyboard open.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' LC_ALL=C
+cd "$(dirname "$0")/../.." || exit 1
 A=/c/platform-tools/adb.exe; [ -x "$A" ] || A=adb
 APK=android/app/build/outputs/apk/release/app-release.apk
 PKG=autojs6.mobile.studio.expo
 O=.qa-shots; mkdir -p "$O"
-DEVICES=${1:-"Z91QGFWN223ER:meizu:2171 4268c692:oneplus:2207"}
+DEVICES=${1:-${QA_DEVICES:?usage: scripts/qa/qa-kb.sh [SERIAL:name:tapY ...] or set QA_DEVICES}}
 for P in $DEVICES; do
   IFS=: read D N TY <<<"$P"
   echo "===== $D ($N) ====="

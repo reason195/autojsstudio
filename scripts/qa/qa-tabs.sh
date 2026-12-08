@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Install release APK on devices, cold start, screenshot each studio tab.
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' LC_ALL=C
+cd "$(dirname "$0")/../.." || exit 1
 A=/c/platform-tools/adb.exe; [ -x "$A" ] || A=adb
 APK=android/app/build/outputs/apk/release/app-release.apk
 PKG=autojs6.mobile.studio.expo
 O=.qa-shots; mkdir -p "$O"
 TAG=${1:-fix}
-DEVICES=${2:-"Z91QGFWN223ER:meizu 4268c692:oneplus"}
+DEVICES=${2:-${QA_DEVICES:?usage: scripts/qa/qa-tabs.sh [tag] [SERIAL:name ...] or set QA_DEVICES}}
 for P in $DEVICES; do
   D=${P%%:*}; N=${P##*:}
   echo "===== $D ($N) ====="

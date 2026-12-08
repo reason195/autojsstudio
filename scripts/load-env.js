@@ -33,13 +33,3 @@ if (fs.existsSync(envPath)) {
   });
 }
 
-// Allow platforms to inject the public API base URL under a system variable.
-const mappings = [
-  ["API_BASE_URL", "EXPO_PUBLIC_API_BASE_URL"],
-];
-
-for (const [systemVar, expoVar] of mappings) {
-  if (process.env[systemVar] && !process.env[expoVar]) {
-    process.env[expoVar] = process.env[systemVar];
-  }
-}

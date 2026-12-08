@@ -52,9 +52,6 @@ jobs:
       - name: Run tests
         run: pnpm test
 
-      - name: Build API server
-        run: pnpm build
-
       - name: Export Expo web bundle
         run: pnpm exec expo export --platform web --output-dir expo-web-build
 

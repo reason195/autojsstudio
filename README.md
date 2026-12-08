@@ -21,7 +21,7 @@
 - 原生 Android/iOS 端的 BYOK AI 服务配置。API Key 使用 Expo SecureStore 保存；AI 改写请求由客户端直连用户配置的 OpenAI 兼容服务，返回内容须通过受限 JSON/Block schema 校验。用户选择的云端模型服务会收到提示词和当前积木草稿，并可能按其服务条款计费。网页端不将 API Key 降级写入普通持久化存储，因此网页环境不能持久保存该密钥配置。
 - **AI 设备助手（自动执行 MCP 工具）**：连接 MCP Bridge 后，AI 读取 `tools/list` 的工具定义，按 OpenAI `tool_calls` 自动执行工具并把结果回传给模型继续推理。默认自动执行，不逐次弹窗确认，可调用 `ui_click`、`ui_set_text`、`script_run`、`files_delete` 等工具；界面提供红色高风险提示、执行开关、停止按钮和完整调用日志。首次 `tools/call` 可能需要在目标手机上确认 MCP 配对，仅 Bearer token 不能绕过。
 - MCP Streamable HTTP **客户端**：用户填写 Bridge endpoint，可发现工具、编辑参数，并在每一次 `tools/call` 前查看请求详情并单独确认。运行/写入类工具会突出显示脚本正文和目标路径；缺少这些信息时禁止调用。手动设备面板同样直接执行；AI 设备助手可通过开关关闭自动执行。
-- Express/tRPC API 服务，保留通用系统/认证等路由；AI 改写不经过项目后端。
+- 纯客户端应用，不包含项目后端；AI 改写和 MCP 调用都由客户端直连用户配置的服务。
 
 ### 尚未实现或未验证
 
@@ -38,6 +38,7 @@ Rhino 测试计划见 [`docs/rhino-compatibility-test-plan.md`](docs/rhino-compa
 - 移除 Manus 模板运行时、OAuth 回调页与“不需要 Manus 账号”等无用文案；AI 配置只描述本机密钥与请求去向。
 - 打开 App 后自动连接默认 MCP Bridge，自动 `tools/list` 与 `device_info`；工具发现、工具调用、脚本执行、AI 改写应用、项目/配置删除均不再逐次确认。
 - 设备页新增插件状态刷新；连接后自动读取设备信息。插件仍显示“未知”通常表示 Bridge 没有返回该插件字段，而不是连接失败。
+- 移除未使用的 Express/tRPC/Drizzle 模板后端、OAuth 客户端、主题调试页、Expo 模板组件及相关依赖，应用改为纯客户端；QA/构建脚本移至 `scripts/qa/`。
 - 新增模型选择：AI 设置可从 `/models` 拉取模型列表，AI 设备助手可切换已保存服务与模型。
 - 新增 ProxyPin 抓包面板：代理状态、实时流量、搜索、历史会话、详情、重放、导出 cURL、生成代码等，按 ProxyPin 官方 MCP 工具名调用。
 - 依赖说明：Expo 不是硬性要求，但当前路由、安全存储和原生构建均建立在 Expo SDK 58 上；本轮保留 Expo，迁移方案见 [`docs/expo-removal.md`](docs/expo-removal.md)。
@@ -52,8 +53,7 @@ Rhino 测试计划见 [`docs/rhino-compatibility-test-plan.md`](docs/rhino-compa
 | --- | --- |
 | 移动端（原型） | Expo SDK 58、React Native 0.88、React 19、Expo Router、TypeScript 6 |
 | 样式与交互 | NativeWind、React Native Gesture Handler、Reanimated |
-| API 服务 | Node.js、Express、tRPC、Zod |
-| 数据与测试 | Drizzle ORM、MySQL 驱动、Vitest |
+| 校验与测试 | Zod、Vitest |
 | Android 打包 | Expo prebuild / Gradle；GitHub Actions 使用 JDK 17 和 Android SDK |
 | 包管理 | pnpm `9.12.0`（由 `package.json` 固定） |
 
@@ -66,9 +66,8 @@ lib/autojs/                       # Project/Block、代码生成、诊断、AI s
 lib/mcp/                          # MCP Streamable HTTP 客户端、设备信息、ProxyPin 适配
 lib/studio/                       # 工作台状态与示例项目
 lib/dev/                          # 本机测试 MCP/AI 配置（local JSON 不入库）
-server/                           # Express/tRPC 服务及通用路由
 scripts/                          # 环境加载、Android Expo config plugin 等
-.github/workflows/ci.yml          # 检查、测试、服务端/Web 构建及 CI 测试 APK
+.github/workflows/ci.yml          # 检查、测试、Web 构建及 CI 测试 APK
 .github/workflows/android-play-aab.yml # 手动签名 Play AAB 构建
 docs/                             # Android 发布说明、MCP 协议与测试计划
 tests/                            # 单元测试与 mock 协议测试
@@ -97,17 +96,11 @@ pnpm install --frozen-lockfile
 
 ### 启动开发服务
 
-在独立终端分别启动 API 服务和 Expo Web/Metro 预览：
+启动 Expo Web/Metro 预览（默认端口 8081）：
 
 ```bash
-# 终端 1：Express/tRPC API，默认监听 3000
-pnpm dev:server
-
-# 终端 2：Expo Web 预览，默认使用 8081
-pnpm dev:metro
+pnpm dev
 ```
-
-也提供 `pnpm dev` 便捷脚本，会并行启动以上两个进程；如使用托管移动端工作区，请按工作区的进程/预览配置分别管理 API 与 Metro 服务，不要再启动重复的合并进程。
 
 若要通过 Android 模拟器启动 Expo 开发流程，可执行：
 
@@ -119,7 +112,7 @@ pnpm android
 
 ### 环境变量与密钥
 
-Expo 配置会先读取系统环境变量，再读取项目根目录 `.env` 中尚未设置的变量；`scripts/load-env.js` 还会把平台注入的变量映射到对应的 Expo 公共配置字段。仓库不提供含真实凭证的 `.env` 文件。若需在本地连接 API，请按实际部署设置 `EXPO_PUBLIC_API_BASE_URL`；它会进入客户端运行时配置，应只放公开的服务 URL，**不得**放密码、API Key 或其他秘密。
+Expo 配置会先读取系统环境变量，再读取项目根目录 `.env` 中尚未设置的变量；仓库不提供含真实凭证的 `.env` 文件。
 
 以下规则适用于本地开发、CI 和部署：
 
@@ -127,7 +120,6 @@ Expo 配置会先读取系统环境变量，再读取项目根目录 `.env` 中�
 - 所有 `EXPO_PUBLIC_*` 值都应视为可能被打包进客户端的公开信息。服务端凭证只能放在受保护的服务端环境变量或 CI/GitHub Environment secrets 中。
 - BYOK API Key 是用户在移动应用中设置并保存在设备安全存储里的凭证，不应复制到项目环境变量或提交到仓库。发送给所选 AI 服务时，服务商会处理请求内容。
 - MCP bearer token 由 Bridge 面板用于用户当前会话的请求，不应写入示例配置或仓库；只连接自己信任的 Bridge endpoint，并逐项审核工具调用。
-- `pnpm db:push` 会生成并执行数据库迁移。仅在已经配置正确数据库、审阅变更并确认目标环境后运行，不要对生产/共享数据库盲目执行。
 
 ### 本机测试 MCP/AI 配置（不入库）
 
@@ -173,7 +165,6 @@ Expo 配置会先读取系统环境变量，再读取项目根目录 `.env` 中�
 pnpm check      # TypeScript 类型检查（不写入构建产物）
 pnpm lint       # Expo ESLint
 pnpm test       # Vitest 单元测试
-pnpm build      # 将 Express/tRPC 服务打包到 dist/；不是 APK 构建
 ```
 
 CI 中还会执行 Expo Web 静态导出：
@@ -182,13 +173,7 @@ CI 中还会执行 Expo Web 静态导出：
 pnpm exec expo export --platform web --output-dir expo-web-build
 ```
 
-截至本 README 编写时，最近一次本地验证中 `pnpm check`、`pnpm lint`、`pnpm test` 均通过；测试为 7 个文件通过、1 个跳过，72 项通过、1 项跳过。Expo Android prebuild 也曾验证 `versionCode` 和签名插件输出。验证结果不替代真机、Rhino 或 Play Console 发布验证。
-
-### API 服务构建与运行
-
-`pnpm build` 只打包 `server/_core/index.ts`，输出 `dist/index.js`；`pnpm start` 以生产模式运行该 API 服务。服务默认监听 `PORT=3000`，可由环境变量覆盖，并提供 `/api/health` 健康检查和 `/api/trpc` tRPC 路由。它不是移动应用安装包，也不会自动部署到云主机。
-
-在 Expo 托管工作区中，使用该项目对应的托管部署/预览配置。若自行托管 API，还必须为后端实际使用的 OAuth、数据库及其他服务配置等价的服务端环境变量，并在可信 HTTPS 入口后部署；这些外部依赖并不会由 `pnpm build` 自动创建。Expo Web 静态导出也不会自动发布到静态托管平台。
+截至本 README 编写时，最近一次本地验证（2026-12-09）中 `pnpm check`、`pnpm lint`（0 error、2 warning）、`pnpm test`（9 个测试文件、62 项通过、0 项跳过）均通过。Expo Android prebuild 也曾验证 `versionCode` 和签名插件输出。验证结果不替代真机、Rhino 或 Play Console 发布验证。
 
 ## GitHub Actions CI
 
@@ -196,7 +181,7 @@ pnpm exec expo export --platform web --output-dir expo-web-build
 
 - 在向 `main` 推送、面向 `main` 的 Pull Request 和手动触发时运行。
 - 使用 Node.js 22、pnpm 9.12.0 和冻结锁文件安装依赖。
-- 顺序执行类型检查、lint、Vitest、API 服务构建及 Expo Web 静态导出。
+- 顺序执行类型检查、lint、Vitest 及 Expo Web 静态导出。
 - 验证通过后构建一个 Android release-variant **测试 APK**，作为 GitHub Actions artifact 保存 7 天。
 - 该 APK artifact 用于 CI 验证，不能视作 Google Play 发布包或已完成正式发布签名的个人分发 APK。CI 工作流不会自动上传 Play Console。
 
@@ -250,11 +235,10 @@ GitHub 仓库已准备名为 `android-production` 的 Environment，仅允许 `m
 
 | 命令 | 用途 | 不代表什么 |
 | --- | --- | --- |
-| `pnpm dev` | 并行启动本地 API 与 Expo Web/Metro | 不会生成 APK/AAB |
+| `pnpm dev` | 启动 Expo Web/Metro 预览 | 不会生成 APK/AAB |
 | `pnpm check` | TypeScript 类型检查 | 不会运行 Rhino 脚本 |
 | `pnpm lint` | 代码风格与静态规则 | 不等同于测试或设备验证 |
 | `pnpm test` | Vitest 单元/mock 测试 | 不证明真实 Bridge/设备功能可用 |
-| `pnpm build` | 打包 Express/tRPC 服务到 `dist/` | 不是 Android 构建 |
 | `pnpm android` | 启动 Expo Android 开发流程 | 不是 Play 签名发布包 |
 | GitHub `Android Play AAB` | 手动构建签名 AAB artifact | 不会自动上传或发布至 Google Play |
 

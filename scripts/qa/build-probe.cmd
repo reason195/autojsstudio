@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "ROOT=%~dp0"
+set "ROOT=%~dp0..\..\"
 set "GW=%ROOT%android\gradlew.bat"
 del /q "%ROOT%build-probe.log" "%ROOT%build-probe.done" 2>nul
 cd /d "%ROOT%android" || (>"%ROOT%build-probe.done" echo CD_FAILED& exit /b 1)

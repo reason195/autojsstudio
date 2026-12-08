@@ -13,7 +13,7 @@ import {
  * from the font Flyme actually *draws* with, so measured widths come out too narrow
  * and the tail of the string gets clipped (e.g. "1 项提示" -> "1 项提").
  * Setting an explicit `fontFamily` makes measure and draw use the same typeface.
- * Verified with the TEXT PROBE in app/dev/theme-lab.tsx (variant C / F).
+ * Verified with the TEXT PROBE in the former app/dev/theme-lab.tsx debug route (variant C / F).
  *
  * Any `fontFamily` passed via `style` (e.g. "monospace") still wins because the
  * default is applied first.

@@ -24,17 +24,10 @@ const env = {
   androidPackage: bundleId,
 };
 
-// Expo serializes this browser-safe subset into native and web bundles.
-// Server-only secrets must never enter this object.
-const publicRuntime = {
-  apiBaseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? "",
-};
-
 const config: ExpoConfig = {
   name: env.appName,
   slug: env.appSlug,
   version: "1.0.0",
-  extra: publicRuntime,
   orientation: "portrait",
   icon: "./assets/images/icon.png",
   scheme: env.scheme,
