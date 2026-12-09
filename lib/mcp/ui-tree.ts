@@ -1,0 +1,561 @@
+import { isRecord } from "../shared/guards";
+import { buildScriptRunArguments, findRunnableScriptTool, McpClientError, type McpTool } from "./client";
+import { parseToolResultText } from "./device-info";
+import type { McpSession } from "./session";
+
+export type UiBounds = { left: number; top: number; right: number; bottom: number };
+
+export type UiNode = {
+  key: string;
+  index: number;
+  parentIndex: number;
+  depth: number;
+  indexInParent: number;
+  childCount: number;
+  className: string;
+  packageName?: string;
+  text: string;
+  desc: string;
+  id: string;
+  bounds: UiBounds;
+  center: [number, number];
+  clickable: boolean;
+  longClickable: boolean;
+  editable: boolean;
+  scrollable: boolean;
+  checkable: boolean;
+  checked: boolean;
+  enabled: boolean;
+  visible: boolean;
+  focused: boolean;
+  selected: boolean;
+  ref?: string;
+};
+
+export type UiTreeSource = "ui_dump" | "script" | "uiautomator";
+
+export type UiScreenshot = { uri: string; width: number; height: number };
+
+export type UiSnapshot = {
+  nodes: UiNode[];
+  window?: { packageName?: string; activity?: string; bounds?: UiBounds };
+  screen: { width: number; height: number };
+  screenshot?: UiScreenshot;
+  source: UiTreeSource;
+  truncated: boolean;
+  capturedAt: number;
+  signature: string;
+};
+
+export type UiTreeErrorCode = "NO_TOOL" | "ACCESSIBILITY_OFF" | "PARSE" | "TIMEOUT" | "RATE_LIMIT" | "UNKNOWN";
+
+export class UiTreeError extends Error {
+  code: UiTreeErrorCode;
+  constructor(message: string, code: UiTreeErrorCode = "UNKNOWN") {
+    super(message);
+    this.name = "UiTreeError";
+    this.code = code;
+  }
+}
+
+export type ReadUiTreeOptions = {
+  maxDepth?: number;
+  maxNodes?: number;
+  visibleOnly?: boolean;
+  withScreenshot?: boolean;
+  allowUiautomator?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+};
+
+const DUMP_RE = /^ui_dump$/i;
+const FIND_RE = /^ui_find$/i;
+const CAPTURE_RE = /^(?:screen_capture|screenshot|capture_screen)$/i;
+export const UITREE_BEGIN = "__UITREE__";
+export const UITREE_END = "__END__";
+
+const findTool = (tools: McpTool[], re: RegExp) => tools.find((t) => re.test(t.name));
+
+export function canReadUiTree(tools: McpTool[]): { dump: boolean; script: boolean; screenshot: boolean } {
+  return {
+    dump: Boolean(findTool(tools, DUMP_RE)),
+    script: Boolean(findRunnableScriptTool(tools)),
+    screenshot: Boolean(findTool(tools, CAPTURE_RE)),
+  };
+}
+
+// ---------- pure helpers ----------
+
+const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+const int = (v: unknown, d = 0): number => {
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.round(n) : d;
+};
+const bool = (v: unknown, d = false): boolean =>
+  typeof v === "boolean" ? v : v === "true" ? true : v === "false" ? false : d;
+
+function parseBounds(raw: unknown): UiBounds {
+  if (isRecord(raw)) {
+    return { left: int(raw.left), top: int(raw.top), right: int(raw.right), bottom: int(raw.bottom) };
+  }
+  if (Array.isArray(raw) && raw.length >= 4) {
+    return { left: int(raw[0]), top: int(raw[1]), right: int(raw[2]), bottom: int(raw[3]) };
+  }
+  if (typeof raw === "string") {
+    const m = raw.match(/\[?(-?\d+),\s*(-?\d+)\]?\s*\[?(-?\d+),\s*(-?\d+)\]?/);
+    if (m) return { left: +m[1], top: +m[2], right: +m[3], bottom: +m[4] };
+  }
+  return { left: 0, top: 0, right: 0, bottom: 0 };
+}
+
+export function normalizeUiNode(raw: unknown, index: number): UiNode {
+  const r = isRecord(raw) ? raw : {};
+  const bounds = parseBounds(r.bounds);
+  const c = Array.isArray(r.center) ? r.center : undefined;
+  const center: [number, number] = [
+    c ? int(c[0]) : Math.round((bounds.left + bounds.right) / 2),
+    c ? int(c[1]) : Math.round((bounds.top + bounds.bottom) / 2),
+  ];
+  const desc = str(r.desc) || str(r.contentDescription) || str(r.description) || str(r["content-desc"]);
+  const id = str(r.id) || str(r.resourceId) || str(r["resource-id"]);
+  const className = str(r.className) || str(r.class);
+  const pkg = str(r.packageName) || str(r.package);
+  const node: UiNode = {
+    key: String(index),
+    index,
+    parentIndex: int(r.parentIndex, -1),
+    depth: int(r.depth),
+    indexInParent: int(r.index ?? r.indexInParent, -1),
+    childCount: int(r.childCount),
+    className,
+    text: str(r.text),
+    desc,
+    id,
+    bounds,
+    center,
+    clickable: bool(r.clickable),
+    longClickable: bool(r.longClickable ?? r["long-clickable"]),
+    editable: bool(r.editable) || /EditText/.test(className),
+    scrollable: bool(r.scrollable),
+    checkable: bool(r.checkable),
+    checked: bool(r.checked),
+    enabled: bool(r.enabled, true),
+    visible: bool(r.visible ?? r.visibleToUser, true),
+    focused: bool(r.focused),
+    selected: bool(r.selected),
+  };
+  if (pkg) node.packageName = pkg;
+  if (typeof r.ref === "string" || typeof r.ref === "number") node.ref = String(r.ref);
+  return node;
+}
+
+/** Rebuild parentIndex from a pre-order list using depth. */
+export function linkParentsByDepth(nodes: UiNode[]): UiNode[] {
+  const out = nodes.map((n, i) => ({ ...n, index: i, key: String(i), parentIndex: -1 }));
+  const stack: number[] = [];
+  const childSeen = new Map<number, number>();
+  for (let i = 0; i < out.length; i++) {
+    while (stack.length && out[stack[stack.length - 1]].depth >= out[i].depth) stack.pop();
+    if (stack.length) {
+      const p = stack[stack.length - 1];
+      out[i].parentIndex = p;
+      const pos = childSeen.get(p) ?? 0;
+      childSeen.set(p, pos + 1);
+      if (out[i].indexInParent < 0) out[i].indexInParent = pos;
+    }
+    stack.push(i);
+  }
+  for (let i = 0; i < out.length; i++) {
+    const kids = childSeen.get(i) ?? 0;
+    if (kids > out[i].childCount) out[i].childCount = kids;
+  }
+  return out;
+}
+
+function flattenRecursive(root: unknown, depth: number, idx: number, out: unknown[], max: number): void {
+  if (!isRecord(root) || out.length >= max) return;
+  const { children, ...rest } = root;
+  out.push({ ...rest, depth: rest.depth ?? depth, index: rest.index ?? idx });
+  if (Array.isArray(children)) children.forEach((c, i) => flattenRecursive(c, depth + 1, i, out, max));
+}
+
+function tryJson(text: string): unknown {
+  const t = text.trim();
+  if (!t.startsWith("{") && !t.startsWith("[")) return undefined;
+  try {
+    return JSON.parse(t) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Extract the JSON between __UITREE__ … __END__ markers. */
+export function extractMarkedPayload(text: string): unknown {
+  const start = text.lastIndexOf(UITREE_BEGIN);
+  if (start < 0) return undefined;
+  const end = text.indexOf(UITREE_END, start + UITREE_BEGIN.length);
+  if (end < 0) return undefined;
+  return tryJson(text.slice(start + UITREE_BEGIN.length, end));
+}
+
+function unwrapPayload(result: unknown): unknown {
+  if (isRecord(result)) {
+    if (isRecord(result.structuredContent)) return result.structuredContent;
+    if (Array.isArray(result.nodes) || isRecord(result.root) || Array.isArray(result.children)) return result;
+  }
+  if (Array.isArray(result)) return { nodes: result };
+  const text = parseToolResultText(result);
+  if (text) {
+    const marked = extractMarkedPayload(text);
+    if (marked !== undefined) return marked;
+    const parsed = tryJson(text);
+    if (parsed !== undefined) return Array.isArray(parsed) ? { nodes: parsed } : parsed;
+    if (/<hierarchy[\s>]/.test(text)) return { xml: text };
+  }
+  return result;
+}
+
+function hash(s: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16);
+}
+
+export function computeSignature(nodes: UiNode[], window?: UiSnapshot["window"]): string {
+  const head = nodes.slice(0, 20).map((n) => n.className).join("|");
+  return `${window?.packageName ?? ""}/${window?.activity ?? ""}#${nodes.length}:${hash(head)}`;
+}
+
+/** Parse uiautomator XML dump into raw node records (pre-order). */
+export function parseUiautomatorXml(xml: string, maxNodes = 400): unknown[] {
+  const out: unknown[] = [];
+  let depth = -1;
+  const tagRe = /<(\/?)node\b([^>]*?)(\/?)>/g;
+  let m: RegExpExecArray | null;
+  const decode = (s: string) =>
+    s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#10;/g, "\n").replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+  while ((m = tagRe.exec(xml))) {
+    if (m[1]) {
+      depth--;
+      continue;
+    }
+    depth++;
+    if (out.length < maxNodes) {
+      const attrs: Record<string, string> = {};
+      for (const a of m[2].matchAll(/([\w-]+)="([^"]*)"/g)) attrs[a[1]] = decode(a[2]);
+      out.push({
+        depth,
+        index: attrs.index,
+        className: attrs.class,
+        packageName: attrs.package,
+        text: attrs.text,
+        desc: attrs["content-desc"],
+        id: attrs["resource-id"],
+        bounds: attrs.bounds,
+        clickable: attrs.clickable,
+        longClickable: attrs["long-clickable"],
+        scrollable: attrs.scrollable,
+        checkable: attrs.checkable,
+        checked: attrs.checked,
+        enabled: attrs.enabled,
+        focused: attrs.focused,
+        selected: attrs.selected,
+        editable: /EditText/.test(attrs.class ?? ""),
+      });
+    }
+    if (m[3]) depth--;
+  }
+  return out;
+}
+
+export type ParsedUiTree = Omit<UiSnapshot, "screenshot" | "source" | "capturedAt">;
+
+/** Accepts flat `nodes`, recursive `children`/`root`, MCP content text with embedded JSON, marked script output or uiautomator XML. */
+export function parseUiDumpResult(result: unknown, maxNodes = 2000): ParsedUiTree {
+  const payload = unwrapPayload(result);
+  if (!isRecord(payload)) throw new UiTreeError("控件树返回内容无法解析。", "PARSE");
+  if (typeof payload.error === "string" && !payload.nodes) {
+    const code: UiTreeErrorCode = /accessib|无障碍/i.test(payload.error) ? "ACCESSIBILITY_OFF" : "UNKNOWN";
+    throw new UiTreeError(payload.error, code);
+  }
+  let rawNodes: unknown[];
+  if (typeof payload.xml === "string") rawNodes = parseUiautomatorXml(payload.xml, maxNodes);
+  else if (Array.isArray(payload.nodes)) {
+    const flat = payload.nodes.some((n) => isRecord(n) && Array.isArray(n.children));
+    rawNodes = [];
+    if (flat) payload.nodes.forEach((n, i) => flattenRecursive(n, 0, i, rawNodes, maxNodes));
+    else rawNodes = payload.nodes.slice(0, maxNodes);
+  } else if (isRecord(payload.root)) {
+    rawNodes = [];
+    flattenRecursive(payload.root, 0, 0, rawNodes, maxNodes);
+  } else if (Array.isArray(payload.children) || typeof payload.className === "string") {
+    rawNodes = [];
+    flattenRecursive(payload, 0, 0, rawNodes, maxNodes);
+  } else {
+    throw new UiTreeError("控件树返回内容缺少 nodes。", "PARSE");
+  }
+  const nodes = linkParentsByDepth(rawNodes.map((n, i) => normalizeUiNode(n, i)));
+  const win = isRecord(payload.window) ? payload.window : {};
+  const window: UiSnapshot["window"] = {
+    packageName: str(win.packageName) || str(payload.packageName) || nodes[0]?.packageName || undefined,
+    activity: str(win.activity) || str(payload.activity) || undefined,
+    bounds: isRecord(win.bounds) ? parseBounds(win.bounds) : undefined,
+  };
+  const sc = isRecord(payload.screen) ? payload.screen : {};
+  let width = int(sc.width ?? payload.width ?? payload.screenWidth);
+  let height = int(sc.height ?? payload.height ?? payload.screenHeight);
+  if (!width || !height) {
+    for (const n of nodes) {
+      width = Math.max(width, n.bounds.right);
+      height = Math.max(height, n.bounds.bottom);
+    }
+  }
+  return {
+    nodes,
+    window,
+    screen: { width, height },
+    truncated: bool(payload.truncated) || rawNodes.length >= maxNodes,
+    signature: computeSignature(nodes, window),
+  };
+}
+
+/** Rhino-compatible ES5 script that walks auto.root and prints a marked JSON payload. */
+export function buildUiTreeScript(opts: ReadUiTreeOptions = {}): string {
+  const max = clamp(opts.maxNodes ?? 400, 1, 2000);
+  const maxd = clamp(opts.maxDepth ?? 32, 1, 64);
+  const visibleOnly = opts.visibleOnly !== false;
+  return [
+    `var out = [], MAX = ${max}, MAXD = ${maxd}, VISIBLE_ONLY = ${visibleOnly};`,
+    "function s(v) { return v === null || v === undefined ? '' : String(v); }",
+    "function walk(n, d, idx) {",
+    "  if (!n || out.length >= MAX || d > MAXD) return;",
+    "  var vis = n.visibleToUser();",
+    "  if (VISIBLE_ONLY && !vis && d > 0) return;",
+    "  var b = n.bounds();",
+    "  out.push({ depth: d, index: idx, childCount: n.childCount(), className: s(n.className()),",
+    "    text: s(n.text()), desc: s(n.desc()), id: s(n.id()), packageName: s(n.packageName()),",
+    "    bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },",
+    "    clickable: n.clickable(), longClickable: n.longClickable(), editable: n.editable(),",
+    "    scrollable: n.scrollable(), checkable: n.checkable(), checked: n.checked(),",
+    "    enabled: n.enabled(), visible: vis, focused: n.focused(), selected: n.selected() });",
+    "  for (var i = 0; i < n.childCount(); i++) walk(n.child(i), d + 1, i);",
+    "}",
+    "var root = auto.service ? auto.root : null;",
+    "if (!root) { console.log('" + UITREE_BEGIN + "' + JSON.stringify({ error: auto.service ? 'accessibility root unavailable' : 'accessibility service not enabled' }) + '" + UITREE_END + "'); }",
+    "else {",
+    "  walk(root, 0, 0);",
+    "  var dm = context.getResources().getDisplayMetrics();",
+    "  var payload = JSON.stringify({ screen: { width: device.width || dm.widthPixels, height: device.height || dm.heightPixels },",
+    "    window: { packageName: s(currentPackage()), activity: s(currentActivity()) }, truncated: out.length >= MAX, nodes: out });",
+    `  console.log("${UITREE_BEGIN}" + payload + "${UITREE_END}");`,
+    "}",
+  ].join("\n");
+}
+
+/** Script that runs `uiautomator dump` via shell and prints the XML between markers. Opt-in only (Flyme kills uiautomator). */
+export function buildUiautomatorScript(): string {
+  return [
+    "var p = '/sdcard/.autojsstudio_ui.xml';",
+    "var r = shell('uiautomator dump ' + p, false);",
+    "var xml = files.exists(p) ? files.read(p) : '';",
+    "var size = { width: device.width, height: device.height };",
+    "if (!xml) console.log('" + UITREE_BEGIN + "' + JSON.stringify({ error: 'uiautomator dump failed: ' + (r && r.error) }) + '" + UITREE_END + "');",
+    "else console.log('" + UITREE_BEGIN + "' + JSON.stringify({ screen: size, xml: xml }) + '" + UITREE_END + "');",
+  ].join("\n");
+}
+
+function area(b: UiBounds): number {
+  return Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
+}
+
+/** Smallest-area visible node containing the point. */
+export function findNodeAtPoint(nodes: UiNode[], x: number, y: number): UiNode | undefined {
+  let best: UiNode | undefined;
+  for (const n of nodes) {
+    const b = n.bounds;
+    if (!n.visible || area(b) <= 0) continue;
+    if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) continue;
+    if (!best || area(b) < area(best.bounds) || (area(b) === area(best.bounds) && n.depth > best.depth)) best = n;
+  }
+  return best;
+}
+
+export function getAncestors(nodes: UiNode[], node: UiNode): UiNode[] {
+  const out: UiNode[] = [];
+  const seen = new Set<number>();
+  let p = node.parentIndex;
+  while (p >= 0 && p < nodes.length && !seen.has(p)) {
+    seen.add(p);
+    out.push(nodes[p]);
+    p = nodes[p].parentIndex;
+  }
+  return out;
+}
+
+export function parseScreenshotResult(result: unknown): UiScreenshot | undefined {
+  const parts: unknown[] = isRecord(result) && Array.isArray(result.content) ? result.content : [];
+  const sc = isRecord(result) && isRecord(result.structuredContent) ? result.structuredContent : {};
+  for (const p of parts) {
+    if (isRecord(p) && p.type === "image" && typeof p.data === "string") {
+      const mime = typeof p.mimeType === "string" ? p.mimeType : "image/png";
+      const uri = p.data.startsWith("data:") ? p.data : `data:${mime};base64,${p.data}`;
+      return { uri, width: int(sc.width), height: int(sc.height) };
+    }
+  }
+  const data = str(sc.data) || str(sc.base64) || str(sc.image);
+  if (data) {
+    const uri = data.startsWith("data:") ? data : `data:${str(sc.mimeType) || "image/png"};base64,${data}`;
+    return { uri, width: int(sc.width), height: int(sc.height) };
+  }
+  return undefined;
+}
+
+function clamp(n: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, Math.round(n)));
+}
+
+// ---------- I/O ----------
+
+function withTimeout<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal?.aborted) return reject(new UiTreeError("已取消读取。", "TIMEOUT"));
+    const timer = setTimeout(() => reject(new UiTreeError("读取控件树超时。", "TIMEOUT")), ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new UiTreeError("已取消读取。", "TIMEOUT"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    );
+  });
+}
+
+function toUiError(e: unknown): UiTreeError {
+  if (e instanceof UiTreeError) return e;
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/超时|timeout/i.test(msg)) return new UiTreeError(msg, "TIMEOUT");
+  if (/rate|429|限流|too many/i.test(msg) || (e instanceof McpClientError && e.status === 429)) return new UiTreeError(msg, "RATE_LIMIT");
+  if (/accessib|无障碍/i.test(msg)) return new UiTreeError(msg, "ACCESSIBILITY_OFF");
+  return new UiTreeError(msg, "UNKNOWN");
+}
+
+function isToolError(result: unknown): string | undefined {
+  if (isRecord(result) && result.isError === true) return parseToolResultText(result) || "设备工具返回错误。";
+  return undefined;
+}
+
+async function call(session: McpSession, tool: McpTool, args: Record<string, unknown>, opts: ReadUiTreeOptions) {
+  const result = await withTimeout(
+    session.client.callTool(tool, args, session.mode, session.protocolVersion),
+    opts.timeoutMs ?? 20_000,
+    opts.signal,
+  );
+  const err = isToolError(result);
+  if (err) throw toUiError(new Error(err));
+  return result;
+}
+
+async function runScript(session: McpSession, code: string, opts: ReadUiTreeOptions): Promise<unknown> {
+  const tool = findRunnableScriptTool(session.tools);
+  if (!tool) throw new UiTreeError("设备未提供脚本执行工具。", "NO_TOOL");
+  const args = buildScriptRunArguments(tool, code, "studio-ui-tree.js");
+  return call(session, tool, args, opts);
+}
+
+export async function captureScreen(session: McpSession, opts: ReadUiTreeOptions = {}): Promise<UiScreenshot | undefined> {
+  const tool = findTool(session.tools, CAPTURE_RE);
+  if (!tool) return undefined;
+  try {
+    return parseScreenshotResult(await call(session, tool, {}, { ...opts, timeoutMs: opts.timeoutMs ?? 15_000 }));
+  } catch (e) {
+    const err = toUiError(e);
+    if (err.code === "TIMEOUT" && opts.signal?.aborted) throw err;
+    return undefined;
+  }
+}
+
+export async function readUiTree(session: McpSession, opts: ReadUiTreeOptions = {}): Promise<UiSnapshot> {
+  const maxNodes = clamp(opts.maxNodes ?? 400, 1, 400);
+  const maxDepth = clamp(opts.maxDepth ?? 32, 1, 32);
+  const visibleOnly = opts.visibleOnly !== false;
+  const caps = canReadUiTree(session.tools);
+  if (!caps.dump && !caps.script) throw new UiTreeError("设备未提供 ui_dump 或脚本执行工具，无法读取控件树。", "NO_TOOL");
+
+  const errors: UiTreeError[] = [];
+  let parsed: ParsedUiTree | undefined;
+  let source: UiTreeSource = "ui_dump";
+
+  const dumpTool = findTool(session.tools, DUMP_RE);
+  if (dumpTool) {
+    try {
+      parsed = parseUiDumpResult(await call(session, dumpTool, { format: "json", maxNodes, maxDepth, visibleOnly }, opts), maxNodes);
+    } catch (e) {
+      errors.push(toUiError(e));
+    }
+  }
+  if (!parsed && caps.script && !opts.signal?.aborted) {
+    try {
+      parsed = parseUiDumpResult(await runScript(session, buildUiTreeScript({ maxNodes, maxDepth, visibleOnly }), opts), maxNodes);
+      source = "script";
+    } catch (e) {
+      errors.push(toUiError(e));
+    }
+  }
+  if (!parsed && opts.allowUiautomator && caps.script && !opts.signal?.aborted) {
+    try {
+      parsed = parseUiDumpResult(await runScript(session, buildUiautomatorScript(), opts), maxNodes);
+      source = "uiautomator";
+    } catch (e) {
+      errors.push(toUiError(e));
+    }
+  }
+  if (!parsed) {
+    const first = errors.find((e) => e.code === "ACCESSIBILITY_OFF") ?? errors[errors.length - 1];
+    throw new UiTreeError(errors.map((e) => e.message).join("；") || "读取控件树失败。", first?.code ?? "UNKNOWN");
+  }
+  if (!parsed.nodes.length) throw new UiTreeError("控件树为空：请确认无障碍服务已开启且界面已渲染。", "ACCESSIBILITY_OFF");
+
+  const screenshot = opts.withScreenshot === false ? undefined : await captureScreen(session, opts);
+  const screen = { ...parsed.screen };
+  if (screenshot) {
+    if (!screen.width && screenshot.width) screen.width = screenshot.width;
+    if (!screen.height && screenshot.height) screen.height = screenshot.height;
+    if (!screenshot.width) screenshot.width = screen.width;
+    if (!screenshot.height) screenshot.height = screen.height;
+  }
+  return { ...parsed, screen, screenshot, source, capturedAt: Date.now() };
+}
+
+/** Device-side uniqueness check via ui_find; null when the tool is unavailable or fails. */
+export async function countSelectorMatches(
+  session: McpSession,
+  selector: Record<string, string | number>,
+  opts: ReadUiTreeOptions = {},
+): Promise<number | null> {
+  const tool = findTool(session.tools, FIND_RE);
+  if (!tool) return null;
+  try {
+    const result = await call(session, tool, { selector, limit: 20 }, { ...opts, timeoutMs: opts.timeoutMs ?? 8_000 });
+    const payload = unwrapPayload(result);
+    if (isRecord(payload)) {
+      if (typeof payload.count === "number") return payload.count;
+      if (Array.isArray(payload.nodes)) return payload.nodes.length;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}

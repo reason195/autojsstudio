@@ -15,6 +15,7 @@ import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
 import { ProjectLibraryModal } from "@/components/studio/ProjectLibraryModal";
 import { ProxyPinPanel } from "@/components/studio/ProxyPinPanel";
 import { ScriptExportModal } from "@/components/studio/ScriptExportModal";
+import { UiInspectorPanel } from "@/components/studio/UiInspectorPanel";
 import { WritePanel } from "@/components/studio/WritePanel";
 import { AppText } from "@/components/ui/app-text";
 import {
@@ -28,7 +29,7 @@ import { LAYOUT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-t
 import { useProjectLibrary } from "@/hooks/use-project-library";
 import { generateCodeWithMap } from "@/lib/autojs/codegen";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
-import { emptyPlugins, type DevicePlugins } from "@/lib/autojs/models";
+import { emptyPlugins, type Block, type BlockType, type DevicePlugins } from "@/lib/autojs/models";
 import { seedTestAiProviders } from "@/lib/dev/seed-test-ai";
 import {
   buildScriptRunArguments,
@@ -42,6 +43,7 @@ import {
 import { isProxypinSession } from "@/lib/mcp/proxypin";
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
+import { generateUniqueBlockId } from "@/lib/studio/block-editor";
 import { getScriptFilename } from "@/lib/studio/export-script";
 
 type Panel = "write" | "blocks" | "diagnose" | "agent" | "device";
@@ -256,6 +258,20 @@ export default function HomeScreen() {
     }
   }, [mcpSession, runnableScriptTool, code, scriptFilename, setNotice]);
 
+  const handleInsertInspectorBlock = useCallback(
+    (block: { type: BlockType; params: Block["params"] }) => {
+      const id = generateUniqueBlockId(project, block.type);
+      const nextBlock: Block = { id, type: block.type, ...(block.params ? { params: block.params } : {}) };
+      updateActiveProject({ ...project, root: [...project.root, nextBlock] });
+    },
+    [project, updateActiveProject],
+  );
+
+  const handleInsertInspectorCode = useCallback(
+    (snippet: string) => handleInsertInspectorBlock({ type: "rawJs", params: { code: snippet } }),
+    [handleInsertInspectorBlock],
+  );
+
   const isProxypinOnline = Boolean(
     mcpSession && isProxypinSession(mcpSession.endpoint, mcpSession.tools),
   );
@@ -469,6 +485,15 @@ export default function HomeScreen() {
               onSessionChanged={handleSessionChanged}
               onDeviceInfoUpdated={handleDeviceInfoUpdated}
               onPluginsRefreshingChange={setPluginsRefreshing}
+              onNotice={setNotice}
+            />
+
+            <UiInspectorPanel
+              key={mcpSession?.endpoint ?? "no-session"}
+              visible={panel === "device"}
+              session={mcpSession}
+              onInsertBlock={handleInsertInspectorBlock}
+              onInsertCode={handleInsertInspectorCode}
               onNotice={setNotice}
             />
 
