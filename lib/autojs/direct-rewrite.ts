@@ -1,9 +1,14 @@
 import {
+  AI_BLOCK_TYPES,
   aiProjectSchema,
   parseAiRewriteContent,
   type AiProject,
 } from "./ai-schema";
-import { getDefaultAiServiceCredentials, normalizeAiBaseUrl } from "./ai-service-store";
+import { getDefaultAiServiceCredentials } from "./ai-service-store";
+import {
+  extractTextContent,
+  postOpenAiChatCompletion,
+} from "./openai-client";
 
 const MAX_PROJECT_JSON_CHARS = 18_000;
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -26,30 +31,10 @@ export class AiServiceNotConfiguredError extends Error {
   }
 }
 
-function extractTextContent(body: unknown): string {
-  const content = (body as any)?.choices?.[0]?.message?.content;
-  if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    return content
-      .filter((part) => part && part.type === "text" && typeof part.text === "string")
-      .map((part) => part.text)
-      .join("\n")
-      .trim();
-  }
-  return "";
-}
-
-function safeStatusMessage(status: number) {
-  if (status === 401 || status === 403) return "AI 服务拒绝了 API Key 或没有调用权限，请检查本机配置。";
-  if (status === 404) return "接口未找到；请确认填写的是兼容 Chat Completions 的基础地址。";
-  if (status === 429) return "AI 服务请求过于频繁或额度不足，请检查服务商账户。";
-  if (status >= 500) return `AI 服务暂时不可用（HTTP ${status}），当前草稿未更改。`;
-  return `AI 服务请求失败（HTTP ${status}），当前草稿未更改。`;
-}
-
 export async function rewriteProjectWithUserConfig(input: {
   prompt: string;
   project: unknown;
+  signal?: AbortSignal;
 }) {
   const prompt = input.prompt.trim();
   if (!prompt) throw new Error("请先描述要改写的流程。");
@@ -64,7 +49,6 @@ export async function rewriteProjectWithUserConfig(input: {
   const credentials = await getDefaultAiServiceCredentials();
   if (!credentials) throw new AiServiceNotConfiguredError();
   const { profile, apiKey } = credentials;
-  const baseUrl = normalizeAiBaseUrl(profile.baseUrl, profile.provider);
 
   const userContent = JSON.stringify({
     request: prompt,
@@ -73,36 +57,28 @@ export async function rewriteProjectWithUserConfig(input: {
       id: "preserve",
       targetVersion: "6.8.0+",
       runtime: "Rhino 2.0.0-SNAPSHOT",
-      blockTypes: [
-        "waitForAccessibility", "sleep", "keepAwake", "back", "home", "intent",
-        "clickSelector", "swipe", "launchApp", "waitForElement", "inputText", "clickPoint", "toast", "log", "ocr", "findColor", "findMultiColors", "barcodeDetectAll",
-        "yoloDetect", "if", "forOf", "whileGuard", "tryCatch", "flow", "mailSend",
-      ],
+      blockTypes: [...AI_BLOCK_TYPES],
     },
   });
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(`${baseUrl}/chat/completions`, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-      },
-      body: JSON.stringify({
+    const result = await postOpenAiChatCompletion({
+      baseUrl: profile.baseUrl,
+      provider: profile.provider,
+      apiKey,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      signal: input.signal,
+      draftUnchanged: true,
+      body: {
         model: profile.model,
         max_tokens: 2_400,
         messages: [
           { role: "system", content: SYSTEM_PROMPT },
           { role: "user", content: userContent },
         ],
-      }),
+      },
     });
 
-    if (!response.ok) throw new Error(safeStatusMessage(response.status));
-    const result: unknown = await response.json();
     const text = extractTextContent(result);
     if (!text) throw new Error("AI 服务未返回可用文本，当前草稿未更改。");
 
@@ -120,10 +96,8 @@ export async function rewriteProjectWithUserConfig(input: {
     };
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      throw new Error("AI 请求超时，当前草稿未更改。请检查网络后重试。");
+      throw new Error("AI 请求已取消，当前草稿未更改。");
     }
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
 }

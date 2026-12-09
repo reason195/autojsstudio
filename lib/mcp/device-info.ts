@@ -1,4 +1,5 @@
 import type { PluginName, PluginState } from "../autojs/models";
+import { isRecord } from "../shared/guards";
 import type { McpTool } from "./client";
 
 export const devicePluginNames: readonly PluginName[] = [
@@ -22,10 +23,6 @@ const PLUGIN_ALIASES: Record<PluginName, string[]> = {
 };
 
 export type ParsedPluginStatuses = Partial<Record<PluginName, Exclude<PluginState, "unknown">>>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function normalizeKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, "");

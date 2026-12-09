@@ -32,3 +32,6 @@ export function Text({ style, ...rest }: AppTextProps) {
 export function TextInput({ style, ...rest }: AppTextInputProps) {
   return <RNTextInput {...rest} style={[defaults.font, style]} />;
 }
+
+export const AppText = Text;
+export const AppTextInput = TextInput;

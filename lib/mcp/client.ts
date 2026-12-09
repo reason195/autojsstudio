@@ -1,3 +1,5 @@
+import { isRecord } from "../shared/guards";
+
 export const CURRENT_MCP_PROTOCOL = "2026-07-28";
 export const LEGACY_MCP_PROTOCOL = "2025-11-25";
 const LEGACY_VERSIONS = new Set(["2025-11-25", "2025-06-18", "2025-03-26"]);
@@ -42,10 +44,6 @@ export class McpClientError extends Error {
     this.supportedVersions = options.supportedVersions;
     this.legacyCompatible = options.legacyCompatible ?? false;
   }
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function validateMcpEndpoint(input: string): string {
@@ -271,7 +269,7 @@ export class McpClient {
     this.endpoint = validateMcpEndpoint(options.endpoint);
     this.bearerToken = options.bearerToken?.trim() || undefined;
     this.timeoutMs = Math.max(1_000, Math.min(options.timeoutMs ?? 15_000, 60_000));
-    this.fetcher = options.fetcher ?? fetch;
+    this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
   }
 
   private nextId(): number {
@@ -294,7 +292,8 @@ export class McpClient {
     let response: Response;
     let text: string;
     try {
-      response = await this.fetcher(this.endpoint, {
+      const doFetch = this.fetcher;
+      response = await doFetch(this.endpoint, {
         method: "POST",
         headers: {
           Accept: "application/json, text/event-stream",
@@ -583,6 +582,224 @@ export function getScriptExecutionDetails(args: JsonRecord): { path?: string; sc
     path: findStringByKey(args, /^(?:path|file|filepath|file_path|targetpath|target_path|uri)$/i),
     script: findStringByKey(args, /^(?:script|scripttext|script_text|code|source|content)$/i),
   };
+}
+
+export function findRunnableScriptTool(tools: McpTool[]): McpTool | null {
+  const candidates = tools.filter((tool) => isScriptExecutionTool(tool.name));
+  if (!candidates.length) return null;
+
+  const isFileTool = (name: string) => /file|path/i.test(name);
+  const directPreferred = candidates.find(
+    (tool) => !isFileTool(tool.name) && /^(?:script_run|run_script|exec_script|execute_script|script_exec)$/i.test(tool.name),
+  );
+  if (directPreferred) return directPreferred;
+
+  const anyDirect = candidates.find((tool) => !isFileTool(tool.name));
+  if (anyDirect) return anyDirect;
+
+  const filePreferred = candidates.find((tool) => /^(?:script_run_file|run_script_file)$/i.test(tool.name));
+  return filePreferred ?? candidates[0] ?? null;
+}
+
+function sanitizePreviewScriptFilename(filename?: string): string {
+  const base = (filename ?? "studio-preview.js")
+    .trim()
+    .replace(/.*[\\/]/, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!base || base === ".js") return "studio-preview.js";
+  return base.toLowerCase().endsWith(".js") ? base : `${base}.js`;
+}
+
+function findSchemaPropertyKey(
+  properties: Record<string, unknown>,
+  preferredPatterns: readonly RegExp[],
+): string | undefined {
+  const keys = Object.keys(properties);
+  for (const pattern of preferredPatterns) {
+    const matched = keys.find((key) => pattern.test(key));
+    if (matched) return matched;
+  }
+  return undefined;
+}
+
+const SCRIPT_BODY_KEY_PATTERNS = [
+  /^script$/i,
+  /^code$/i,
+  /^script_text$/i,
+  /^scripttext$/i,
+  /^content$/i,
+  /^source$/i,
+] as const;
+
+const SCRIPT_PATH_KEY_PATTERNS = [
+  /^path$/i,
+  /^file_path$/i,
+  /^filepath$/i,
+  /^file$/i,
+  /^target_path$/i,
+  /^targetpath$/i,
+  /^uri$/i,
+] as const;
+
+export function buildScriptRunArguments(
+  tool: McpTool,
+  code: string,
+  filename?: string,
+): Record<string, unknown> {
+  const schema = isRecord(tool.inputSchema) ? tool.inputSchema : {};
+  const properties = isRecord(schema.properties) ? schema.properties : {};
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((item): item is string => typeof item === "string")
+    : [];
+
+  const result: Record<string, unknown> = {};
+
+  for (const reqKey of required) {
+    const field = properties[reqKey];
+    if (isRecord(field) && field.default !== undefined) {
+      result[reqKey] = field.default;
+    }
+  }
+
+  const fileTool = /file|path/i.test(tool.name);
+  const codeKey =
+    findSchemaPropertyKey(properties, SCRIPT_BODY_KEY_PATTERNS) ??
+    (fileTool ? "script" : "code");
+  const pathKey =
+    findSchemaPropertyKey(properties, SCRIPT_PATH_KEY_PATTERNS) ??
+    (fileTool ? "path" : undefined);
+
+  result[codeKey] = code;
+  if (pathKey) {
+    const safeName = sanitizePreviewScriptFilename(filename);
+    result[pathKey] = `/sdcard/脚本/studio-preview/${safeName}`;
+  }
+
+  return result;
+}
+
+export type SimpleSchemaFieldType = "string" | "number" | "integer" | "boolean" | "enum";
+
+export type SimpleSchemaField = {
+  name: string;
+  type: SimpleSchemaFieldType;
+  description?: string;
+  required: boolean;
+  defaultValue?: string | number | boolean;
+  enumValues?: Array<string | number | boolean>;
+};
+
+export type SimpleSchemaAnalysis = {
+  fields: SimpleSchemaField[];
+  hasComplexFields: boolean;
+};
+
+function isScalar(value: unknown): value is string | number | boolean {
+  return (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+function resolveSimpleFieldType(rawType: unknown): Exclude<SimpleSchemaFieldType, "enum"> | null {
+  if (typeof rawType === "string") {
+    if (rawType === "string" || rawType === "number" || rawType === "integer" || rawType === "boolean") {
+      return rawType;
+    }
+    return null;
+  }
+  if (Array.isArray(rawType)) {
+    const nonNull = rawType.filter((item) => item !== "null");
+    if (nonNull.length === 1) return resolveSimpleFieldType(nonNull[0]);
+  }
+  return null;
+}
+
+export function extractSimpleSchemaFields(tool: McpTool): SimpleSchemaAnalysis {
+  const schema = isRecord(tool.inputSchema) ? tool.inputSchema : {};
+  let hasComplexFields = false;
+
+  if (
+    (schema.type !== undefined && schema.type !== "object") ||
+    Array.isArray(schema.oneOf) ||
+    Array.isArray(schema.anyOf) ||
+    Array.isArray(schema.allOf)
+  ) {
+    hasComplexFields = true;
+  }
+
+  const properties = isRecord(schema.properties) ? schema.properties : {};
+  const requiredSet = new Set(
+    Array.isArray(schema.required)
+      ? schema.required.filter((item): item is string => typeof item === "string")
+      : [],
+  );
+
+  const fields: SimpleSchemaField[] = [];
+  for (const [name, rawField] of Object.entries(properties)) {
+    if (!isRecord(rawField)) {
+      hasComplexFields = true;
+      continue;
+    }
+
+    const description =
+      typeof rawField.description === "string" && rawField.description.trim()
+        ? rawField.description.trim()
+        : undefined;
+    const required = requiredSet.has(name);
+
+    if (Array.isArray(rawField.enum) && rawField.enum.length > 0) {
+      if (rawField.enum.every(isScalar)) {
+        const enumValues = rawField.enum as Array<string | number | boolean>;
+        fields.push({
+          name,
+          type: "enum",
+          description,
+          required,
+          enumValues,
+          defaultValue: isScalar(rawField.default) ? rawField.default : undefined,
+        });
+      } else {
+        hasComplexFields = true;
+      }
+      continue;
+    }
+
+    if (
+      Array.isArray(rawField.oneOf) ||
+      Array.isArray(rawField.anyOf) ||
+      Array.isArray(rawField.allOf)
+    ) {
+      hasComplexFields = true;
+      continue;
+    }
+
+    const resolvedType = resolveSimpleFieldType(rawField.type);
+    if (!resolvedType) {
+      hasComplexFields = true;
+      continue;
+    }
+
+    const defaultValue =
+      isScalar(rawField.default) &&
+      ((resolvedType === "string" && typeof rawField.default === "string") ||
+        ((resolvedType === "number" || resolvedType === "integer") && typeof rawField.default === "number") ||
+        (resolvedType === "boolean" && typeof rawField.default === "boolean"))
+        ? rawField.default
+        : undefined;
+
+    fields.push({
+      name,
+      type: resolvedType,
+      description,
+      required,
+      defaultValue,
+    });
+  }
+
+  return { fields, hasComplexFields };
 }
 
 export type PreparedToolAction = {

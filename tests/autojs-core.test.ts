@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generateCode } from "../lib/autojs/codegen";
+import { generateCode, generateCodeWithMap } from "../lib/autojs/codegen";
 import { diagnoseScript } from "../lib/autojs/diagnose";
 import { emptyPlugins } from "../lib/autojs/models";
 import { sampleProject } from "../lib/studio/sample-project";
@@ -24,6 +24,33 @@ describe("AutoJs6 code generator", () => {
     expect(code).toContain('flow.wait("签到", 5000).click()');
     expect(code).not.toContain("smartClick()");
     expect(code).toContain("image_vision_check.recycle()");
+  });
+  it("maps 1-based line ranges for root and nested blocks while matching generateCode", () => {
+    const project = {
+      ...sampleProject,
+      root: [
+        { id: "w1", type: "waitForAccessibility" as const },
+        {
+          id: "branch-1",
+          type: "if" as const,
+          params: { condition: "ready" },
+          body: [{ id: "inner-sleep", type: "sleep" as const, params: { ms: 800 } }],
+          else: [{ id: "inner-back", type: "back" as const }],
+        },
+      ],
+    };
+    const { code, blockRanges } = generateCodeWithMap(project);
+    expect(code).toBe(generateCode(project));
+    const lines = code.split("\n");
+    expect(lines[blockRanges["w1"].startLine - 1]).toContain("auto.waitFor();");
+    expect(blockRanges["w1"].startLine).toBe(blockRanges["w1"].endLine);
+
+    expect(lines[blockRanges["branch-1"].startLine - 1]).toContain("if (ready) {");
+    expect(lines[blockRanges["branch-1"].endLine - 1].trim()).toBe("}");
+    expect(lines[blockRanges["inner-sleep"].startLine - 1]).toContain("sleep(800);");
+    expect(lines[blockRanges["inner-back"].startLine - 1]).toContain("back();");
+    expect(blockRanges["inner-sleep"].startLine).toBeGreaterThan(blockRanges["branch-1"].startLine);
+    expect(blockRanges["inner-back"].endLine).toBeLessThan(blockRanges["branch-1"].endLine);
   });
 });
 

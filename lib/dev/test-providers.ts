@@ -1,5 +1,3 @@
-import raw from "./test-providers.local.json";
-
 export type TestMcpMode = "modern" | "legacy";
 
 export type TestMcpProvider = {
@@ -28,9 +26,24 @@ export type TestProviders = {
   ai: TestAiProvider[];
 };
 
-const parsed = raw as unknown as TestProviders;
+function loadDevTestProviders(): TestProviders | null {
+  const isDev = typeof __DEV__ !== "undefined" && __DEV__;
+  // Opt-in for personal release builds: EXPO_PUBLIC_BUNDLE_TEST_PROVIDERS=1 bundles presets (incl. tokens/apiKeys) in plain text.
+  const bundleInRelease = process.env.EXPO_PUBLIC_BUNDLE_TEST_PROVIDERS === "1";
+  if (!isDev && !bundleInRelease) {
+    return null;
+  }
+  try {
+    // Loaded conditionally so local credentials are not bundled into production builds unless explicitly opted in.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require("./test-providers.local.json") as TestProviders;
+  } catch {
+    return null;
+  }
+}
 
 export function getTestProviders(): TestProviders | null {
+  const parsed = loadDevTestProviders();
   if (!parsed || !Array.isArray(parsed.mcp) || !Array.isArray(parsed.ai)) {
     return null;
   }

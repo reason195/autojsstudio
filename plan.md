@@ -2,7 +2,14 @@
 
 ## 蓝图与技术边界
 
-基于 Expo Router / React Native / TypeScript / NativeWind 的纯客户端应用，开发时只运行 8081 Metro/Web Preview；不包含项目后端（原模板的 3000 Express/tRPC API 已移除）。Expo 工程仍是可交互的手机工作台原型；Android 原生系统能力不在本仓库范围内，设备端 AutoJs6 安装/运行时仍须用户部署的 Bridge。
+基于 Expo Router / React Native / TypeScript / StyleSheet（统一 Obsidian × Acid Lime 设计令牌）的纯客户端应用，开发时只运行 8081 Metro/Web Preview；不包含项目后端（原模板的 3000 Express/tRPC API 及零引用的 NativeWind 样板均已移除）。Expo 工程仍是可交互的工作台应用；Android 原生系统能力不在本仓库范围内，设备端 AutoJs6 安装/运行时仍须用户部署的 Bridge。
+
+## 2026-12-09 第四轮变更（Studio 架构收口、UI 焕新与 DX 闭环）
+
+- **依赖与架构收口**：移除零引用依赖（`expo-audio`、`expo-video`、`expo-notifications`、`expo-image`、`expo-keep-awake`、`expo-symbols`、`react-native-svg`、`nativewind`、`tailwindcss`），接入 `expo-clipboard` 解决原生复制；建立 `lib/shared/guards.ts`、`lib/autojs/openai-client.ts`、`ALL_BLOCK_TYPES`/`AI_BLOCK_TYPES` 单一事实来源；`lib/dev/test-providers.ts` 仅在 `__DEV__` 下条件加载，防止本地测试密钥进入生产 bundle。
+- **并发与存储可靠性**：新增 `hooks/use-project-library.ts` 统一管理串行保存、20 步内存 Undo/Redo 历史栈与防竞态 AI 改写；`saveProjectLibrary` 写入前旋转上一份有效主库至 `BACKUP_KEY`；修复跨设备切换时的插件状态污染与 `AiAgentSection` 生命周期清理。
+- **UI/UX 设计系统焕新**：新建 `constants/studio-theme.ts` 与 `components/ui/` 五大原子组件（`StudioCard`/`StudioButton`/`StatusBadge`/`SheetModal`/`ToastBanner`），全站改用 Feather 线性矢量图标与规范排版比例尺，支持宽屏（`>= 900px`）左侧导航 + 双栏实时代码预览。
+- **DX 闭环能力**：新增 `generateCodeWithMap` 行号映射与积木/代码/诊断联动定位；支持从代码预览区一键调用 MCP `script_run`/`script_run_file` 执行脚本；AI 改写展示非阻塞 Diff 摘要卡与一键撤销；AI 设备助手支持多轮追问；MCP 工具支持 Schema 驱动表单与 JSON 切换及无 Token 地址历史；ProxyPin 抓包支持直出带敏感头脱敏的 AutoJs6 `http.request` 代码片段。
 
 ## 2026-12-08 第二轮变更（已实现）
 
@@ -92,13 +99,11 @@ tests/                            # Vitest 单元与 mock 测试
 
 把当前“固定示例 + AI 改写 + 代码预览”的 Expo 原型推进为**可管理本地项目、可直接编辑流程、可导出脚本，并能在明确授权条件下连接真实 AutoJs6 MCP Bridge 验证**的工作台。先建立可靠的本地创作闭环；再验收 BYOK 和设备桥接；不把原生运行时或设备权限能力混入未完成的 Expo 原型。
 
-### 现状与规划依据
+### 现状与规划依据（2026-12-09 同步）
 
-- 工作台以 `useState(sampleProject)` 持有当前项目；尚无项目列表、创建/切换/重命名/复制/删除或冷启动恢复。
-- 积木区当前显示流程和目录，没有积木添加、参数编辑、删除或排序操作；JavaScript 只是生成预览，没有反向解析器。部分展示文案和块数为静态值，应改为反映当前 `Project` 的事实。
-- BYOK 代码与 SecureStore 路径已实现，但 Android APK、设备端冷启动和在线服务验证尚未完成；网页不持久化 API Key 的限制应保留。
-- MCP Streamable HTTP 客户端与直接 `tools/call` 界面已实现，现有测试使用 mock；仓库没有 Bridge server、AutoJs6/Rhino runtime 或真实设备验证证据。
-- CI 测试 APK、Dashboard 个人用途 APK 与 Play 签名 AAB 是不同产物。个人用途 APK 尚未生成，Play 上传证书登记和 AAB 构建仍待完成。
+- 本地项目库（AsyncStorage 持久化、轮转备份恢复、创建/切换/重命名/复制/删除与 20 步 Undo/Redo）与 18 种类型化积木 + 控制流嵌套编辑器均已落地，实时派生代码行号映射与静态诊断。
+- BYOK、AI 非阻塞 Diff 摘要卡、AI 设备助手多轮调用、MCP 一键推流运行/Schema 表单与 ProxyPin 直出 AutoJs6 代码已落地；仍无本地内嵌 Rhino 引擎或 JavaScript → Blocks 反向 AST 解析器。
+- CI 测试 APK、Dashboard 个人用途 APK 与 Play 签名 AAB 是不同产物。个人用途 APK 尚未生成，Play 上传证书登记和 AAB 构建仍待完成；ProxyPin 真机与完整 Rhino 6.8+ 兼容性矩阵仍待真机逐项验收。
 
 ### 推荐范围与顺序
 

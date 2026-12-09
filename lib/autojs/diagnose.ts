@@ -12,7 +12,7 @@ type JsNode = {
 type ParentMap = WeakMap<JsNode, JsNode>;
 
 const autoJsGlobals = new Set(
-  `auto device images ocr barcode yolo flow mail docs app text desc id click swipe back home sleep threads timers events storages floaty ui dialogs http shell engines files colors context activity runtime currentPackage currentActivity packageName toast toastLog log console require importClass importPackage Packages java javax android com org globalThis Continuation exit captureScreen launch launchApp setTimeout clearTimeout setInterval clearInterval Promise console Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN Infinity NaN undefined Symbol BigInt Map Set WeakMap WeakSet ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array Reflect Proxy Intl Function eval arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape print gc`.split(
+  `auto device images ocr barcode yolo flow mail docs app text desc id click swipe back home sleep threads timers events storages floaty ui dialogs http shell engines files colors context activity runtime currentPackage currentActivity packageName toast toastLog log console require importClass importPackage Packages java javax android com org globalThis Continuation exit captureScreen launch launchApp setTimeout clearTimeout setInterval clearInterval Promise Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN Infinity NaN undefined Symbol BigInt Map Set WeakMap WeakSet ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array Reflect Proxy Intl Function eval arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape print gc`.split(
     /\s+/,
   ),
 );
@@ -575,20 +575,8 @@ function allocatedImageHasCleanup(
 
   // Accept a normal-path release only when every explicit return/throw/break branch before it is absent.
   // Exceptions raised by arbitrary host APIs are not modeled; try/finally is the only exception-safe form.
-  child = declarator;
-  parent = parents.get(child);
-  while (
-    parent &&
-    parent.type !== "BlockStatement" &&
-    parent.type !== "Program"
-  ) {
-    child = parent;
-    parent = parents.get(child);
-  }
-  if (!parent || !Array.isArray(parent.body)) return false;
-  const body = parent.body as JsNode[];
-  const index = body.indexOf(child);
-  return index >= 0 && blockEnsuresRelease(body.slice(index + 1), name, refs);
+  const ctx = statementContext(declarator, parents);
+  return Boolean(ctx && blockEnsuresRelease(ctx.body.slice(ctx.index + 1), name, refs));
 }
 
 export function diagnoseScript(

@@ -3,6 +3,7 @@ import {
   extractFlows,
   extractHistories,
   findProxypinTool,
+  generateAutoJsHttpSnippet,
   isProxypinSession,
   parseMcpResult,
 } from "../lib/mcp/proxypin";
@@ -84,5 +85,58 @@ describe("ProxyPin MCP helpers", () => {
       "2026-12-08T11-00-00",
     ]);
     expect(histories[0].label).toBe("morning");
+  });
+
+  it("generates an AutoJs6 Rhino http.request snippet with sensitive headers redacted", () => {
+    const snippet = generateAutoJsHttpSnippet({
+      request: {
+        method: "post",
+        url: "https://api.example.com/v1/checkin",
+        headers: {
+          Host: "api.example.com",
+          "Content-Length": "24",
+          Authorization: "Bearer super-secret-jwt-value",
+          Cookie: "sid=sensitive-cookie-value",
+          "X-Api-Key": "secret-api-key",
+          "User-Agent": "AutoJsTest/1.0",
+          "Content-Type": "application/json",
+        },
+        body: '{"task":"daily","count":1}',
+      },
+    });
+
+    expect(snippet).toContain('http.request("https://api.example.com/v1/checkin"');
+    expect(snippet).toContain('method: "POST"');
+    expect(snippet).toContain('"User-Agent": "AutoJsTest/1.0"');
+    expect(snippet).toContain('"Authorization": "<请替换为有效凭证>"');
+    expect(snippet).toContain('"Cookie": "<请替换为有效凭证>"');
+    expect(snippet).toContain('"X-Api-Key": "<请替换为有效凭证>"');
+    expect(snippet).toContain("已自动脱敏");
+    expect(snippet).toContain("JSON.stringify(");
+    expect(snippet).not.toContain("super-secret-jwt-value");
+    expect(snippet).not.toContain("sensitive-cookie-value");
+    expect(snippet).not.toContain("secret-api-key");
+    expect(snippet).not.toContain('"Host"');
+    expect(snippet).not.toContain('"Content-Length"');
+  });
+
+  it("handles GET requests without body and preserves form payloads safely", () => {
+    const getSnippet = generateAutoJsHttpSnippet({
+      method: "GET",
+      url: "https://api.example.com/ping",
+      headers: { Accept: "application/json" },
+      body: "should-be-ignored",
+    });
+    expect(getSnippet).toContain('method: "GET"');
+    expect(getSnippet).not.toContain("body:");
+
+    const formSnippet = generateAutoJsHttpSnippet({
+      method: "POST",
+      url: "https://api.example.com/submit",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "a=1&b=hello",
+    });
+    expect(formSnippet).toContain('contentType: "application/x-www-form-urlencoded"');
+    expect(formSnippet).toContain('body: "a=1&b=hello"');
   });
 });

@@ -16,11 +16,12 @@
 
 ### 当前代码提供
 
-- 手机竖屏工作台、示例流程、Project/Block 数据模型和积木/代码预览。
-- AutoJs6 脚本生成器与有边界的静态诊断。诊断使用 Acorn AST 和 `eslint-scope`；它不是 Rhino 引擎解析、完整 JavaScript 类型检查或设备运行结果。
-- 原生 Android/iOS 端的 BYOK AI 服务配置。API Key 使用 Expo SecureStore 保存；AI 改写请求由客户端直连用户配置的 OpenAI 兼容服务，返回内容须通过受限 JSON/Block schema 校验。用户选择的云端模型服务会收到提示词和当前积木草稿，并可能按其服务条款计费。网页端不将 API Key 降级写入普通持久化存储，因此网页环境不能持久保存该密钥配置。
-- **AI 设备助手（自动执行 MCP 工具）**：连接 MCP Bridge 后，AI 读取 `tools/list` 的工具定义，按 OpenAI `tool_calls` 自动执行工具并把结果回传给模型继续推理。默认自动执行，不逐次弹窗确认，可调用 `ui_click`、`ui_set_text`、`script_run`、`files_delete` 等工具；界面提供红色高风险提示、执行开关、停止按钮和完整调用日志。首次 `tools/call` 可能需要在目标手机上确认 MCP 配对，仅 Bearer token 不能绕过。
-- MCP Streamable HTTP **客户端**：用户填写 Bridge endpoint，可发现工具、编辑参数，并在每一次 `tools/call` 前查看请求详情并单独确认。运行/写入类工具会突出显示脚本正文和目标路径；缺少这些信息时禁止调用。手动设备面板同样直接执行；AI 设备助手可通过开关关闭自动执行。
+- 移动端/桌面响应式 Studio 工作台（Obsidian × Acid Lime 暗黑设计令牌 + Feather 矢量图标）、本地项目库（AsyncStorage 持久化 + 轮转备份恢复）、类型化积木编辑器（Undo/Redo 历史栈、行内快捷插入、嵌套槽位）与带行号映射的 AutoJs6 JavaScript 预览。
+- AutoJs6 脚本生成器（含 `blockRanges` 行号映射）与有边界的静态诊断。诊断使用 Acorn AST 和 `eslint-scope`，支持源码行上下文、定位对应积木及带诊断交给 AI 修复；它不是 Rhino 引擎解析、完整 JavaScript 类型检查或设备运行结果。
+- 原生 Android/iOS 端的 BYOK AI 服务配置。API Key 使用 Expo SecureStore 保存；AI 改写请求由客户端直连用户配置的 OpenAI 兼容服务，返回内容须通过受限 JSON/Block schema 校验，改写直出应用并展示非阻塞 Diff 摘要卡与一键撤销。用户选择的云端模型服务会收到提示词和当前积木草稿，并可能按其服务条款计费。网页端不将 API Key 降级写入普通持久化存储，因此网页环境不能持久保存该密钥配置。
+- **AI 设备助手（多轮对话 + 自动执行 MCP 工具）**：连接 MCP Bridge 后，AI 读取 `tools/list` 的工具定义，支持多轮上下文追问，按 OpenAI `tool_calls` 自动执行工具并把结果回传给模型继续推理。默认自动执行，不逐次弹窗确认，可调用 `ui_click`、`ui_set_text`、`script_run`、`files_delete` 等工具；界面提供高风险提示、执行开关、停止按钮和完整调用日志。首次 `tools/call` 可能需要在目标手机上确认 MCP 配对，仅 Bearer token 不能绕过。
+- MCP Streamable HTTP **客户端**：支持自动连接、最近 Bridge 地址历史（仅保存规范化 URL，严禁持久化 Bearer token）、`tools/list` 发现、Schema 驱动参数表单与 JSON 双模式切换，以及从代码预览区一键直推脚本到设备执行。运行/写入类工具会校验脚本正文和目标路径，缺失时禁止调用；手动设备面板直接发送请求，不逐次弹窗确认。
+- ProxyPin 抓包 MCP 工作台：支持代理状态、实时流量、正文搜索、历史会话、详情查看、重放、导出 cURL/fetch/Python，以及直出带敏感头自动脱敏的 AutoJs6 (Rhino) `http.request` 代码片段与跨端一键复制。
 - 纯客户端应用，不包含项目后端；AI 改写和 MCP 调用都由客户端直连用户配置的服务。
 
 ### 尚未实现或未验证
@@ -32,7 +33,13 @@
 
 Rhino 测试计划见 [`docs/rhino-compatibility-test-plan.md`](docs/rhino-compatibility-test-plan.md)。
 
-## 本次变更（2026-12-08）
+## 本次变更（2026-12-09 Studio 全面升级）
+
+- **架构与工程底座收口**：移除零引用的重型 Expo 依赖与未使用的 NativeWind/Tailwind 样板，改为单一 `StyleSheet` + `constants/studio-theme.ts` 设计系统；新增 `lib/shared/guards.ts`、`lib/autojs/openai-client.ts`、`hooks/use-project-library.ts`，收敛 Block DSL 单一事实来源，修复异步竞态/过期闭包/跨设备插件污染，升级项目库备份为“上一有效版本轮转快照”。
+- **Studio 级 UI 焕新**：统一 Obsidian × Acid Lime 暗黑材质、可读排版比例尺（消灭 8–10px 蚂蚁字）、`@expo/vector-icons/Feather` 线性矢量图标与 5 个原子组件（`StudioCard`、`StudioButton`、`StatusBadge`、`SheetModal`、`ToastBanner`）；支持移动端紧凑单列与宽屏（`>= 900px`）左侧导航 + 双栏实时预览。
+- **端到端 DX 闭环**：新增代码行号映射（`generateCodeWithMap`）与积木/代码/诊断联动定位；支持从代码预览区一键推流到已连接的 MCP Bridge 运行脚本；积木编辑器支持 20 步内存 Undo/Redo、行内插入与高频快捷芯片；AI 改写直出后展示非阻塞 Diff 摘要卡，AI 设备助手支持多轮追问；MCP 工具支持 Schema 驱动表单 + JSON 切换及无 Token 地址历史；ProxyPin 抓包支持直出脱敏 AutoJs6 `http.request` 代码与 `expo-clipboard` 跨端复制。
+
+## 历史变更（2026-12-08）
 
 - 参考工程使用独立标识 `autojs6.mobile.studio.expo`，应用 scheme 为 `autojs6studioexpo`，可与原生应用同机共存。
 - 移除 Manus 模板运行时、OAuth 回调页与“不需要 Manus 账号”等无用文案；AI 配置只描述本机密钥与请求去向。
@@ -52,7 +59,7 @@ Rhino 测试计划见 [`docs/rhino-compatibility-test-plan.md`](docs/rhino-compa
 | 层 | 技术 |
 | --- | --- |
 | 移动端（原型） | Expo SDK 58、React Native 0.88、React 19、Expo Router、TypeScript 6 |
-| 样式与交互 | NativeWind、React Native Gesture Handler、Reanimated |
+| 样式与交互 | React Native StyleSheet（Obsidian × Acid Lime 令牌）、Feather 矢量图标、Gesture Handler、Reanimated |
 | 校验与测试 | Zod、Vitest |
 | Android 打包 | Expo prebuild / Gradle；GitHub Actions 使用 JDK 17 和 Android SDK |
 | 包管理 | pnpm `9.12.0`（由 `package.json` 固定） |
@@ -60,12 +67,16 @@ Rhino 测试计划见 [`docs/rhino-compatibility-test-plan.md`](docs/rhino-compa
 ## 项目结构
 
 ```text
-app/                              # Expo Router 页面与导航（原型）
-components/studio/                # 工作台、AI 配置、MCP Bridge、AI 设备助手
-lib/autojs/                       # Project/Block、代码生成、诊断、AI schema、BYOK、MCP agent
-lib/mcp/                          # MCP Streamable HTTP 客户端、设备信息、ProxyPin 适配
-lib/studio/                       # 工作台状态与示例项目
-lib/dev/                          # 本机测试 MCP/AI 配置（local JSON 不入库）
+app/                              # Expo Router 页面与导航
+constants/studio-theme.ts         # 唯一暗黑设计令牌（色彩/排版/间距/语义色）
+components/ui/                    # 原子 UI 组件（StudioCard/Button/Badge/SheetModal/Toast/Select）
+components/studio/                # 工作台面板、积木编辑、AI 配置、MCP Bridge、AI 助手、ProxyPin
+hooks/use-project-library.ts      # 项目库持久化、Undo/Redo 历史栈与并发安全 AI 改写
+lib/shared/guards.ts              # 公共类型守卫
+lib/autojs/                       # Project/Block SSOT、代码生成与行号映射、诊断、BYOK OpenAI 客户端、MCP agent
+lib/mcp/                          # Streamable HTTP 客户端、一键运行/Schema 表单助手、地址历史、设备信息、ProxyPin
+lib/studio/                       # 项目存储、积木操作、Diff 状态、脚本导出与跨端剪贴板
+lib/dev/                          # 本机开发测试 MCP/AI 配置（仅 __DEV__ 加载，local JSON 不入库）
 scripts/                          # 环境加载、Android Expo config plugin 等
 .github/workflows/ci.yml          # 检查、测试、Web 构建及 CI 测试 APK
 .github/workflows/android-play-aab.yml # 手动签名 Play AAB 构建

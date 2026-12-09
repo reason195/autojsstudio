@@ -1,0 +1,497 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { aiProjectSchema } from "@/lib/autojs/ai-schema";
+import {
+  AiServiceNotConfiguredError,
+  rewriteProjectWithUserConfig,
+} from "@/lib/autojs/direct-rewrite";
+import type { Project } from "@/lib/autojs/models";
+import {
+  acceptAiCandidateReview,
+  applyAiUndoSnapshot,
+  createAiCandidateReview,
+  summarizeProjectDiff,
+  type AiUndoSnapshot,
+  type ProjectDiffSummary,
+} from "@/lib/studio/ai-rewrite-state";
+import {
+  loadStoredProjectLibrary,
+  restoreStoredProjectLibraryBackup,
+  saveStoredProjectLibrary,
+} from "@/lib/studio/project-storage";
+import {
+  cloneProject,
+  createInitialLibrary,
+  createProjectInLibrary,
+  deleteProjectInLibrary,
+  duplicateProjectInLibrary,
+  getActiveProject,
+  renameProjectInLibrary,
+  switchActiveProject,
+  updateProjectInLibrary,
+  type ProjectLibraryState,
+} from "@/lib/studio/project-store";
+
+const MAX_HISTORY_STEPS = 20;
+
+export type NoticeTone = "info" | "success" | "warn" | "error";
+
+export type AiRewriteDiffState = {
+  projectId: string;
+  summary: string;
+  diff: ProjectDiffSummary;
+  undoSnapshot: AiUndoSnapshot;
+};
+
+type ProjectHistoryState = {
+  past: Project[];
+  future: Project[];
+};
+
+const EMPTY_HISTORY: ProjectHistoryState = { past: [], future: [] };
+
+export type UseProjectLibraryResult = {
+  library: ProjectLibraryState;
+  project: Project;
+  storageReady: boolean;
+  corruptedError: string | null;
+  hasBackup: boolean;
+  notice: string;
+  noticeTone: NoticeTone;
+  setNotice: (message: string, tone?: NoticeTone) => void;
+  clearNotice: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
+  updateActiveProject: (nextProject: Project, nextNotice?: string) => void;
+  selectProject: (id: string) => void;
+  createProject: (kind: "blank" | "sample", name?: string) => void;
+  renameProject: (id: string, name: string) => void;
+  duplicateProject: (id: string) => void;
+  deleteProject: (id: string) => void;
+  restoreBackup: () => Promise<void>;
+  resetCorrupted: () => void;
+  rewriting: boolean;
+  aiUndo: AiUndoSnapshot | null;
+  lastAiDiff: AiRewriteDiffState | null;
+  rewriteWithAi: (
+    prompt: string,
+  ) => Promise<{ ok: boolean; needsAiSettings?: boolean }>;
+  undoLastAiRewrite: () => void;
+  dismissAiDiff: () => void;
+};
+
+export function useProjectLibrary(): UseProjectLibraryResult {
+  const [library, setLibrary] = useState<ProjectLibraryState>(() =>
+    createInitialLibrary(),
+  );
+  const [storageReady, setStorageReady] = useState(false);
+  const [corruptedError, setCorruptedError] = useState<string | null>(null);
+  const [hasBackup, setHasBackup] = useState(false);
+  const [notice, setNoticeText] = useState("");
+  const [noticeTone, setNoticeTone] = useState<NoticeTone>("info");
+  const [history, setHistory] = useState<ProjectHistoryState>(EMPTY_HISTORY);
+  const [rewriting, setRewriting] = useState(false);
+  const [aiUndo, setAiUndo] = useState<AiUndoSnapshot | null>(null);
+  const [lastAiDiff, setLastAiDiff] = useState<AiRewriteDiffState | null>(null);
+
+  const libraryRef = useRef(library);
+  libraryRef.current = library;
+
+  const corruptedErrorRef = useRef(corruptedError);
+  corruptedErrorRef.current = corruptedError;
+
+  const historyRef = useRef(history);
+  historyRef.current = history;
+
+  const projectRevisionRef = useRef(0);
+  const rewritingRef = useRef(false);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const mountedRef = useRef(true);
+
+  const project = useMemo(() => getActiveProject(library), [library]);
+
+  const setNotice = useCallback((message: string, tone: NoticeTone = "info") => {
+    setNoticeText(message);
+    setNoticeTone(tone);
+  }, []);
+
+  const clearNotice = useCallback(() => {
+    setNoticeText("");
+  }, []);
+
+  const enqueuePersist = useCallback(
+    (next: ProjectLibraryState, forceOverwrite = false) => {
+      if (corruptedErrorRef.current && !forceOverwrite) {
+        setNotice(
+          "存储存在待恢复的异常数据，当前更改暂仅保存在内存；请打开项目库恢复或重置。",
+          "warn",
+        );
+        return;
+      }
+      saveQueueRef.current = saveQueueRef.current
+        .then(() => saveStoredProjectLibrary(next))
+        .catch(() => {
+          if (mountedRef.current) {
+            setNotice("保存本机项目失败，请检查设备存储空间。", "error");
+          }
+        });
+    },
+    [setNotice],
+  );
+
+  const commitLibrary = useCallback(
+    (
+      updater: (current: ProjectLibraryState) => ProjectLibraryState,
+      options?: { forceOverwrite?: boolean; resetHistory?: boolean },
+    ): ProjectLibraryState => {
+      const next = updater(libraryRef.current);
+      libraryRef.current = next;
+      projectRevisionRef.current += 1;
+      setLibrary(next);
+      if (options?.resetHistory) {
+        historyRef.current = EMPTY_HISTORY;
+        setHistory(EMPTY_HISTORY);
+      }
+      enqueuePersist(next, options?.forceOverwrite);
+      return next;
+    },
+    [enqueuePersist],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    loadStoredProjectLibrary()
+      .then((res) => {
+        if (!mountedRef.current) return;
+        libraryRef.current = res.state;
+        setLibrary(res.state);
+        setHasBackup(res.hasBackup);
+        if (res.corruptedError) {
+          corruptedErrorRef.current = res.corruptedError;
+          setCorruptedError(res.corruptedError);
+          setNotice(res.corruptedError, "error");
+        }
+        setStorageReady(true);
+      })
+      .catch(() => {
+        if (!mountedRef.current) return;
+        setStorageReady(true);
+      });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, [setNotice]);
+
+  const pushPastSnapshot = useCallback((snapshot: Project) => {
+    const prev = historyRef.current;
+    const nextPast = [...prev.past, cloneProject(snapshot)].slice(
+      -MAX_HISTORY_STEPS,
+    );
+    const nextHistory: ProjectHistoryState = { past: nextPast, future: [] };
+    historyRef.current = nextHistory;
+    setHistory(nextHistory);
+  }, []);
+
+  const updateActiveProject = useCallback(
+    (nextProject: Project, nextNotice?: string) => {
+      const currentActive = getActiveProject(libraryRef.current);
+      if (currentActive.id === nextProject.id) {
+        pushPastSnapshot(currentActive);
+      } else {
+        historyRef.current = EMPTY_HISTORY;
+        setHistory(EMPTY_HISTORY);
+      }
+      commitLibrary((current) => updateProjectInLibrary(current, nextProject));
+      if (nextNotice) setNotice(nextNotice, "success");
+    },
+    [commitLibrary, pushPastSnapshot, setNotice],
+  );
+
+  const undo = useCallback(() => {
+    const currentHistory = historyRef.current;
+    if (currentHistory.past.length === 0) return;
+    const previous = currentHistory.past[currentHistory.past.length - 1];
+    const active = getActiveProject(libraryRef.current);
+    if (previous.id !== active.id) {
+      historyRef.current = EMPTY_HISTORY;
+      setHistory(EMPTY_HISTORY);
+      return;
+    }
+    const nextHistory: ProjectHistoryState = {
+      past: currentHistory.past.slice(0, -1),
+      future: [cloneProject(active), ...currentHistory.future].slice(
+        0,
+        MAX_HISTORY_STEPS,
+      ),
+    };
+    historyRef.current = nextHistory;
+    setHistory(nextHistory);
+    commitLibrary((current) => updateProjectInLibrary(current, previous));
+    setNotice("已撤销上一步更改。", "info");
+  }, [commitLibrary, setNotice]);
+
+  const redo = useCallback(() => {
+    const currentHistory = historyRef.current;
+    if (currentHistory.future.length === 0) return;
+    const nextProject = currentHistory.future[0];
+    const active = getActiveProject(libraryRef.current);
+    if (nextProject.id !== active.id) {
+      historyRef.current = EMPTY_HISTORY;
+      setHistory(EMPTY_HISTORY);
+      return;
+    }
+    const nextHistory: ProjectHistoryState = {
+      past: [...currentHistory.past, cloneProject(active)].slice(
+        -MAX_HISTORY_STEPS,
+      ),
+      future: currentHistory.future.slice(1),
+    };
+    historyRef.current = nextHistory;
+    setHistory(nextHistory);
+    commitLibrary((current) => updateProjectInLibrary(current, nextProject));
+    setNotice("已重做更改。", "info");
+  }, [commitLibrary, setNotice]);
+
+  const selectProject = useCallback(
+    (id: string) => {
+      try {
+        commitLibrary((current) => switchActiveProject(current, id), {
+          resetHistory: true,
+        });
+        setLastAiDiff(null);
+        setNotice("已切换当前项目。", "info");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "切换项目失败。", "error");
+      }
+    },
+    [commitLibrary, setNotice],
+  );
+
+  const createProject = useCallback(
+    (kind: "blank" | "sample", name?: string) => {
+      try {
+        let createdName = "";
+        commitLibrary(
+          (current) => {
+            const created = createProjectInLibrary(current, { kind, name });
+            createdName = created.project.name;
+            return created.state;
+          },
+          { resetHistory: true },
+        );
+        setLastAiDiff(null);
+        setNotice(`已创建项目：${createdName}`, "success");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "创建项目失败。", "error");
+      }
+    },
+    [commitLibrary, setNotice],
+  );
+
+  const renameProject = useCallback(
+    (id: string, name: string) => {
+      try {
+        commitLibrary((current) => renameProjectInLibrary(current, id, name));
+        setNotice("项目已重命名。", "success");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "重命名失败。", "error");
+      }
+    },
+    [commitLibrary, setNotice],
+  );
+
+  const duplicateProject = useCallback(
+    (id: string) => {
+      try {
+        let copyName = "";
+        commitLibrary(
+          (current) => {
+            const duplicated = duplicateProjectInLibrary(current, id);
+            copyName = duplicated.project.name;
+            return duplicated.state;
+          },
+          { resetHistory: true },
+        );
+        setLastAiDiff(null);
+        setNotice(`已复制副本：${copyName}`, "success");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "复制项目失败。", "error");
+      }
+    },
+    [commitLibrary, setNotice],
+  );
+
+  const deleteProject = useCallback(
+    (id: string) => {
+      try {
+        commitLibrary((current) => deleteProjectInLibrary(current, id), {
+          resetHistory: true,
+        });
+        setLastAiDiff(null);
+        setNotice("已删除项目。", "info");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "删除项目失败。", "error");
+      }
+    },
+    [commitLibrary, setNotice],
+  );
+
+  const restoreBackup = useCallback(async () => {
+    try {
+      const restored = await restoreStoredProjectLibraryBackup();
+      if (!mountedRef.current) return;
+      corruptedErrorRef.current = null;
+      setCorruptedError(null);
+      libraryRef.current = restored;
+      projectRevisionRef.current += 1;
+      setLibrary(restored);
+      historyRef.current = EMPTY_HISTORY;
+      setHistory(EMPTY_HISTORY);
+      setLastAiDiff(null);
+      setNotice("已从有效备份恢复本地项目库。", "success");
+    } catch (error) {
+      if (mountedRef.current) {
+        setNotice(error instanceof Error ? error.message : "备份恢复失败。", "error");
+      }
+    }
+  }, [setNotice]);
+
+  const resetCorrupted = useCallback(() => {
+    const fresh = createInitialLibrary();
+    corruptedErrorRef.current = null;
+    setCorruptedError(null);
+    commitLibrary(() => fresh, { forceOverwrite: true, resetHistory: true });
+    setLastAiDiff(null);
+    setNotice("已重置为默认示例项目库。", "info");
+  }, [commitLibrary, setNotice]);
+
+  const rewriteWithAi = useCallback(
+    async (
+      prompt: string,
+    ): Promise<{ ok: boolean; needsAiSettings?: boolean }> => {
+      if (rewritingRef.current) {
+        return { ok: false };
+      }
+      rewritingRef.current = true;
+      setRewriting(true);
+
+      const startSnapshot = cloneProject(getActiveProject(libraryRef.current));
+      const startRevision = projectRevisionRef.current;
+
+      try {
+        const seedForAi: Project =
+          startSnapshot.root.length > 0
+            ? startSnapshot
+            : {
+                ...startSnapshot,
+                root: [
+                  { id: "wait-accessibility", type: "waitForAccessibility" },
+                ],
+              };
+        const safeProject = aiProjectSchema.parse(seedForAi);
+        const result = await rewriteProjectWithUserConfig({
+          prompt,
+          project: safeProject,
+        });
+        if (!mountedRef.current) return { ok: false };
+
+        const currentActive = getActiveProject(libraryRef.current);
+        if (currentActive.id !== startSnapshot.id) {
+          setNotice("AI 改写返回时当前活动项目已切换，已放弃覆盖以保护数据。", "warn");
+          return { ok: false };
+        }
+        if (projectRevisionRef.current !== startRevision) {
+          setNotice("AI 改写期间项目已被手动修改，已跳过自动覆盖以防丢失更改。", "warn");
+          return { ok: false };
+        }
+
+        const review = createAiCandidateReview(
+          startSnapshot,
+          result.project,
+          result.summary,
+        );
+        const { updatedProject, undoSnapshot } = acceptAiCandidateReview(review);
+        const diff = summarizeProjectDiff(startSnapshot, updatedProject);
+
+        pushPastSnapshot(startSnapshot);
+        commitLibrary((current) =>
+          updateProjectInLibrary(current, updatedProject),
+        );
+        setAiUndo(undoSnapshot);
+        setLastAiDiff({
+          projectId: updatedProject.id,
+          summary: undoSnapshot.summary,
+          diff,
+          undoSnapshot,
+        });
+        setNotice(`${undoSnapshot.summary} · 已应用改写（可撤销）`, "success");
+        return { ok: true };
+      } catch (error) {
+        if (!mountedRef.current) return { ok: false };
+        if (error instanceof AiServiceNotConfiguredError) {
+          setNotice(error.message, "warn");
+          return { ok: false, needsAiSettings: true };
+        }
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : "AI 改写失败；当前项目未更改。",
+          "error",
+        );
+        return { ok: false };
+      } finally {
+        rewritingRef.current = false;
+        if (mountedRef.current) {
+          setRewriting(false);
+        }
+      }
+    },
+    [commitLibrary, pushPastSnapshot, setNotice],
+  );
+
+  const undoLastAiRewrite = useCallback(() => {
+    const active = getActiveProject(libraryRef.current);
+    const { restoredProject, nextUndo } = applyAiUndoSnapshot(active, aiUndo);
+    if (!restoredProject) return;
+    pushPastSnapshot(active);
+    commitLibrary((current) => updateProjectInLibrary(current, restoredProject));
+    setAiUndo(nextUndo);
+    setLastAiDiff(null);
+    setNotice("已撤销上次 AI 改写并恢复原草稿。", "info");
+  }, [aiUndo, commitLibrary, pushPastSnapshot, setNotice]);
+
+  const dismissAiDiff = useCallback(() => {
+    setLastAiDiff(null);
+  }, []);
+
+  return {
+    library,
+    project,
+    storageReady,
+    corruptedError,
+    hasBackup,
+    notice,
+    noticeTone,
+    setNotice,
+    clearNotice,
+    canUndo: history.past.length > 0,
+    canRedo: history.future.length > 0,
+    undo,
+    redo,
+    updateActiveProject,
+    selectProject,
+    createProject,
+    renameProject,
+    duplicateProject,
+    deleteProject,
+    restoreBackup,
+    resetCorrupted,
+    rewriting,
+    aiUndo,
+    lastAiDiff,
+    rewriteWithAi,
+    undoLastAiRewrite,
+    dismissAiDiff,
+  };
+}

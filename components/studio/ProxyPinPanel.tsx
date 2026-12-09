@@ -1,44 +1,50 @@
+import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
 import {
   ActivityIndicator,
-  Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TouchableOpacity,
   View,
 } from "react-native";
-import { Text, TextInput } from "@/components/ui/app-text";
+
+import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
-import type { McpSession } from "@/lib/mcp/session";
+import { SheetModal } from "@/components/ui/sheet-modal";
+import { StatusBadge, type StatusBadgeTone } from "@/components/ui/status-badge";
+import { StudioButton } from "@/components/ui/studio-button";
+import { StudioCard } from "@/components/ui/studio-card";
+import {
+  MONO_FONT,
+  RADIUS,
+  SPACE,
+  STUDIO_COLORS,
+  TYPO,
+} from "@/constants/studio-theme";
 import {
   extractFlows,
   extractHistories,
   findProxypinTool,
   formatFlowTitle,
+  generateAutoJsHttpSnippet,
   parseMcpResult,
+  type ProxyPinFlowDetail,
   type ProxypinFlow,
   type ProxypinHistory,
 } from "@/lib/mcp/proxypin";
+import type { McpSession } from "@/lib/mcp/session";
+import { isRecord } from "@/lib/shared/guards";
+import { copyTextToClipboard } from "@/lib/studio/clipboard";
 
-const C = {
-  bg: "#09100E",
-  panel: "#111B18",
-  panel2: "#17231F",
-  line: "#263630",
-  lime: "#C6F36A",
-  text: "#F2F5EF",
-  muted: "#96A69D",
-  cyan: "#79D6C8",
-  orange: "#F3B66D",
-  red: "#FF8379",
-};
-
-type Props = {
+export type ProxyPinPanelProps = {
   session: McpSession;
-  onNotice?: (message: string) => void;
+  onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
+  onUseInAi?: (prompt: string) => void;
 };
 
-function text(value: unknown): string {
+type DetailMode = "detail" | "autojs" | "action";
+
+function formatOutput(value: unknown): string {
   if (typeof value === "string") return value;
   try {
     return JSON.stringify(value, null, 2);
@@ -49,31 +55,51 @@ function text(value: unknown): string {
 
 function methodColor(method?: string): string {
   switch ((method ?? "").toUpperCase()) {
-    case "GET": return C.cyan;
-    case "POST": return C.lime;
+    case "GET":
+      return STUDIO_COLORS.cyan;
+    case "POST":
+      return STUDIO_COLORS.accent;
     case "PUT":
-    case "PATCH": return C.orange;
-    case "DELETE": return C.red;
-    default: return C.muted;
+    case "PATCH":
+      return STUDIO_COLORS.warn;
+    case "DELETE":
+      return STUDIO_COLORS.danger;
+    default:
+      return STUDIO_COLORS.textSecondary;
   }
 }
 
-export function ProxyPinPanel({ session, onNotice }: Props) {
+function statusBadgeTone(status?: string | number): StatusBadgeTone {
+  const code = Number(status);
+  if (!Number.isFinite(code)) return "neutral";
+  if (code >= 500) return "error";
+  if (code >= 400) return "warn";
+  if (code >= 300) return "neutral";
+  return "online";
+}
+
+export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelProps) {
   const [flows, setFlows] = useState<ProxypinFlow[]>([]);
   const [histories, setHistories] = useState<ProxypinHistory[]>([]);
   const [historyId, setHistoryId] = useState<string | undefined>(undefined);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState("");
+  const [confirmClear, setConfirmClear] = useState(false);
   const [status, setStatus] = useState("");
-  const [statusTone, setStatusTone] = useState<"ok" | "warn" | "error">("warn");
-  const [detail, setDetail] = useState<ProxypinFlow | null>(null);
-  const [detailText, setDetailText] = useState("");
-  const [detailBusy, setDetailBusy] = useState(false);
+  const [statusTone, setStatusTone] = useState<"success" | "warn" | "error">("warn");
 
-  const say = (message: string, tone: "ok" | "warn" | "error" = "warn") => {
+  const [detail, setDetail] = useState<ProxypinFlow | null>(null);
+  const [detailPayload, setDetailPayload] = useState<ProxyPinFlowDetail | null>(null);
+  const [detailMode, setDetailMode] = useState<DetailMode>("detail");
+  const [detailText, setDetailText] = useState("");
+  const [actionText, setActionText] = useState("");
+  const [detailBusy, setDetailBusy] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState("");
+
+  const say = (message: string, tone: "success" | "warn" | "error" = "warn") => {
     setStatus(message);
     setStatusTone(tone);
-    onNotice?.(message);
+    onNotice?.(message, tone);
   };
 
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<unknown> => {
@@ -85,28 +111,38 @@ export function ProxyPinPanel({ session, onNotice }: Props) {
 
   const proxyStatus = async () => {
     setBusy("status");
+    setConfirmClear(false);
     try {
       const result = await call("get_proxy_status");
-      say(`代理状态：${text(result).slice(0, 500)}`, "ok");
+      say(`代理状态：${formatOutput(result).slice(0, 400)}`, "success");
     } catch (error) {
       say(error instanceof Error ? error.message : "读取代理状态失败。", "error");
-    } finally { setBusy(""); }
+    } finally {
+      setBusy("");
+    }
   };
 
   const loadHistories = async () => {
     setBusy("histories");
+    setConfirmClear(false);
     try {
       const result = await call("list_histories");
       const list = extractHistories(result);
       setHistories(list);
-      say(list.length ? `找到 ${list.length} 个历史会话。` : "没有历史会话。", list.length ? "ok" : "warn");
+      say(
+        list.length ? `已加载 ${list.length} 个历史会话。` : "暂无历史会话。",
+        list.length ? "success" : "warn",
+      );
     } catch (error) {
       say(error instanceof Error ? error.message : "读取历史会话失败。", "error");
-    } finally { setBusy(""); }
+    } finally {
+      setBusy("");
+    }
   };
 
   const loadFlows = async (mode: "live" | "search" = "live") => {
     setBusy(mode);
+    setConfirmClear(false);
     try {
       const args: Record<string, unknown> = {};
       if (historyId) args.history_id = historyId;
@@ -116,7 +152,7 @@ export function ProxyPinPanel({ session, onNotice }: Props) {
           const result = await call("search_flows", args);
           const list = extractFlows(result);
           setFlows(list);
-          say(`正文搜索完成：${list.length} 条匹配。`, "ok");
+          say(`正文搜索完成：${list.length} 条匹配。`, list.length ? "success" : "warn");
           return;
         }
         args.keyword = query.trim();
@@ -129,87 +165,169 @@ export function ProxyPinPanel({ session, onNotice }: Props) {
       say(
         list.length
           ? `${mode === "search" ? "搜索" : "实时"}流量：${list.length} 条${historyId ? "（历史会话）" : ""}。`
-          : "没有匹配的流量；请先在 ProxyPin 中触发目标请求。",
-        list.length ? "ok" : "warn",
+          : "没有匹配流量；请先在 ProxyPin 中触发目标请求。",
+        list.length ? "success" : "warn",
       );
     } catch (error) {
       say(error instanceof Error ? error.message : "读取流量失败。", "error");
-    } finally { setBusy(""); }
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const clearSession = async () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setConfirmClear(false);
+    setBusy("clear");
+    try {
+      await call("clear_session");
+      setFlows([]);
+      say("已清空 ProxyPin 实时捕获会话。", "success");
+    } catch (error) {
+      say(error instanceof Error ? error.message : "清空会话失败。", "error");
+    } finally {
+      setBusy("");
+    }
   };
 
   const openDetail = async (flow: ProxypinFlow) => {
     setDetail(flow);
+    setDetailPayload(null);
+    setDetailMode("detail");
     setDetailText("");
+    setActionText("");
+    setCopyFeedback("");
     setDetailBusy(true);
     try {
       const args: Record<string, unknown> = { id: flow.id };
       if (historyId) args.history_id = historyId;
       const result = await call("get_flow_detail", args);
-      setDetailText(text(result));
+      if (isRecord(result)) {
+        setDetailPayload(result as ProxyPinFlowDetail);
+      }
+      setDetailText(formatOutput(result));
     } catch (error) {
       setDetailText(error instanceof Error ? error.message : "读取详情失败。");
-    } finally { setDetailBusy(false); }
+    } finally {
+      setDetailBusy(false);
+    }
   };
 
   const detailAction = async (name: string, extra: Record<string, unknown> = {}) => {
     if (!detail?.id) return;
     setDetailBusy(true);
+    setCopyFeedback("");
     try {
       const args: Record<string, unknown> = { id: detail.id, ...extra };
       if (historyId) args.history_id = historyId;
       const result = await call(name, args);
-      setDetailText(`${name} 结果：\n${text(result)}`);
-      say(`${name} 已执行。`, "ok");
+      setActionText(formatOutput(result));
+      setDetailMode("action");
+      say(`${name} 已执行。`, "success");
     } catch (error) {
-      setDetailText(error instanceof Error ? error.message : `${name} 执行失败。`);
+      setActionText(error instanceof Error ? error.message : `${name} 执行失败。`);
+      setDetailMode("action");
       say(error instanceof Error ? error.message : `${name} 执行失败。`, "error");
-    } finally { setDetailBusy(false); }
+    } finally {
+      setDetailBusy(false);
+    }
   };
 
-  const clearSession = async () => {
-    setBusy("clear");
-    try {
-      await call("clear_session");
-      setFlows([]);
-      say("已清空 ProxyPin 实时捕获会话。", "ok");
-    } catch (error) {
-      say(error instanceof Error ? error.message : "清空会话失败。", "error");
-    } finally { setBusy(""); }
+  const autoJsSnippet = detail
+    ? generateAutoJsHttpSnippet(detailPayload ?? detail)
+    : "";
+
+  const activeDisplayText =
+    detailMode === "autojs"
+      ? autoJsSnippet
+      : detailMode === "action"
+        ? actionText
+        : detailText;
+
+  const handleCopyCurrent = async () => {
+    if (!activeDisplayText) return;
+    const ok = await copyTextToClipboard(activeDisplayText);
+    const label =
+      detailMode === "autojs"
+        ? "AutoJs6 http.request 代码"
+        : detailMode === "action"
+          ? "操作结果"
+          : "抓包详情";
+    const msg = ok ? `已复制${label}。` : "当前环境不支持自动复制，请长按文本手动复制。";
+    setCopyFeedback(msg);
+    onNotice?.(msg, ok ? "success" : "warn");
+  };
+
+  const handleSendToAi = () => {
+    if (!onUseInAi || !detail) return;
+    const snippet = autoJsSnippet;
+    const title = formatFlowTitle(detail);
+    const prompt = [
+      `参考以下抓包接口（${title}），为当前项目编排或补充 AutoJs6 自动化流程（敏感头已脱敏）：`,
+      "",
+      snippet.slice(0, 900),
+    ].join("\n");
+    setDetail(null);
+    onUseInAi(prompt);
   };
 
   return (
-    <>
-      <View style={s.sectionHead}>
-        <View style={{ flex: 1 }}>
-          <Text style={s.eyebrow}>PROXYPIN MCP</Text>
-          <Text style={s.sectionTitle}>抓包工作台</Text>
-        </View>
-        <Text style={s.smallMuted}>{session.endpoint.replace(/^https?:\/\//, "")}</Text>
-      </View>
-
-      <View style={s.card}>
+    <View style={s.stack}>
+      <StudioCard
+        eyebrow="PROXYPIN MCP"
+        title="抓包工作台"
+        subtitle={session.endpoint.replace(/^https?:\/\//, "")}
+        right={<StatusBadge tone="online" dot label={`${flows.length} 条`} />}
+      >
         <View style={s.actionRow}>
-          <TouchableOpacity onPress={() => void proxyStatus()} disabled={Boolean(busy)} style={s.actionButton}>
-            {busy === "status" ? <ActivityIndicator color={C.lime} size="small" /> : <Text style={s.actionText}>代理状态</Text>}
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => void loadFlows("live")} disabled={Boolean(busy)} style={s.primaryButton}>
-            {busy === "live" ? <ActivityIndicator color={C.bg} size="small" /> : <Text style={s.primaryText}>实时流量</Text>}
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => void loadHistories()} disabled={Boolean(busy)} style={s.actionButton}>
-            {busy === "histories" ? <ActivityIndicator color={C.lime} size="small" /> : <Text style={s.actionText}>历史会话</Text>}
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => void clearSession()} disabled={Boolean(busy)} style={s.dangerButton}>
-            {busy === "clear" ? <ActivityIndicator color={C.red} size="small" /> : <Text style={s.dangerText}>清空</Text>}
-          </TouchableOpacity>
+          <StudioButton
+            variant="primary"
+            size="sm"
+            icon="activity"
+            label="实时流量"
+            loading={busy === "live"}
+            disabled={Boolean(busy) && busy !== "live"}
+            onPress={() => void loadFlows("live")}
+          />
+          <StudioButton
+            variant="secondary"
+            size="sm"
+            icon="radio"
+            label="代理状态"
+            loading={busy === "status"}
+            disabled={Boolean(busy) && busy !== "status"}
+            onPress={() => void proxyStatus()}
+          />
+          <StudioButton
+            variant="secondary"
+            size="sm"
+            icon="archive"
+            label="历史会话"
+            loading={busy === "histories"}
+            disabled={Boolean(busy) && busy !== "histories"}
+            onPress={() => void loadHistories()}
+          />
+          <StudioButton
+            variant="danger"
+            size="sm"
+            icon="trash-2"
+            label={confirmClear ? "确认清空？" : "清空"}
+            loading={busy === "clear"}
+            disabled={Boolean(busy) && busy !== "clear"}
+            onPress={() => void clearSession()}
+          />
         </View>
 
-        {histories.length ? (
+        {histories.length > 0 ? (
           <Select
             label="流量来源"
             title="选择实时或历史会话"
             value={historyId ?? "__live__"}
             options={[
-              { value: "__live__", label: "实时" },
+              { value: "__live__", label: "实时捕获缓冲区" },
               ...histories.map((item) => ({ value: String(item.id), label: item.label })),
             ]}
             onChange={(id) => setHistoryId(id === "__live__" ? undefined : id)}
@@ -217,113 +335,345 @@ export function ProxyPinPanel({ session, onNotice }: Props) {
         ) : null}
 
         <View style={s.searchRow}>
-          <TextInput
+          <AppTextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="按 URL 关键字筛选，或搜索正文"
-            placeholderTextColor="#65766E"
+            placeholder="按 URL 关键字筛选或搜索响应正文…"
+            placeholderTextColor={STUDIO_COLORS.textMuted}
             autoCapitalize="none"
             autoCorrect={false}
-            style={[s.input, { flex: 1 }]}
+            style={s.searchInput}
           />
-          <TouchableOpacity onPress={() => void loadFlows("search")} disabled={Boolean(busy)} style={s.searchButton}>
-            {busy === "search" ? <ActivityIndicator color={C.lime} size="small" /> : <Text style={s.actionText}>搜索</Text>}
-          </TouchableOpacity>
+          <StudioButton
+            variant="secondary"
+            size="md"
+            icon="search"
+            label="搜索"
+            loading={busy === "search"}
+            disabled={Boolean(busy) && busy !== "search"}
+            onPress={() => void loadFlows("search")}
+          />
         </View>
-        {status ? <Text style={[s.status, { color: statusTone === "ok" ? C.lime : statusTone === "error" ? C.red : C.orange }]}>{status}</Text> : null}
-      </View>
 
-      {flows.length ? (
-        <View style={s.card}>
-          <View style={s.rowBetween}>
-            <Text style={s.eyebrow}>FLOWS</Text>
-            <Text style={s.smallMuted}>{flows.length} 条</Text>
-          </View>
-          {flows.map((flow, index) => (
-            <TouchableOpacity key={`${flow.id ?? index}`} onPress={() => void openDetail(flow)} style={s.flowRow}>
-              <View style={s.flowTop}>
-                <Text style={[s.method, { color: methodColor(flow.method) }]}>{flow.method ?? "?"}</Text>
-                <Text style={[s.statusCode, { color: statusToneFor(flow.status) }]}>{flow.status ?? "-"}</Text>
-              </View>
-              <Text style={s.flowUrl} numberOfLines={2}>{flow.url}</Text>
-              <Text style={s.flowMeta} numberOfLines={1}>
-                {[flow.id ? `#${flow.id}` : "", flow.mimeType, flow.durationMs ? `${flow.durationMs} ms` : "", flow.size ? `${flow.size} B` : ""].filter(Boolean).join(" · ")}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      ) : (
-        <View style={s.card}>
-          <Text style={s.empty}>还没有流量。先在 ProxyPin 中开始抓包并触发请求，然后点“实时流量”。</Text>
-        </View>
-      )}
+        {status ? (
+          <AppText
+            style={[
+              s.statusText,
+              {
+                color:
+                  statusTone === "success"
+                    ? STUDIO_COLORS.accent
+                    : statusTone === "error"
+                      ? STUDIO_COLORS.danger
+                      : STUDIO_COLORS.warn,
+              },
+            ]}
+          >
+            {status}
+          </AppText>
+        ) : null}
 
-      <Modal visible={Boolean(detail)} transparent animationType="slide" onRequestClose={() => setDetail(null)}>
-        <View style={s.backdrop}>
-          <View style={s.modalCard}>
-            <View style={s.header}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.eyebrow}>FLOW DETAIL</Text>
-                <Text style={s.modalTitle} numberOfLines={2}>{detail ? formatFlowTitle(detail) : ""}</Text>
-              </View>
-              <TouchableOpacity onPress={() => setDetail(null)}><Text style={s.close}>×</Text></TouchableOpacity>
-            </View>
-            <View style={s.actionRow}>
-              <TouchableOpacity onPress={() => void detailAction("replay_flow")} disabled={detailBusy} style={s.actionButton}><Text style={s.actionText}>重放</Text></TouchableOpacity>
-              <TouchableOpacity onPress={() => void detailAction("export_flow_curl")} disabled={detailBusy} style={s.actionButton}><Text style={s.actionText}>导出 cURL</Text></TouchableOpacity>
-              <TouchableOpacity onPress={() => void detailAction("generate_code", { language: "fetch" })} disabled={detailBusy} style={s.actionButton}><Text style={s.actionText}>生成 fetch</Text></TouchableOpacity>
-              <TouchableOpacity onPress={() => void detailAction("generate_code", { language: "python" })} disabled={detailBusy} style={s.actionButton}><Text style={s.actionText}>生成 Python</Text></TouchableOpacity>
-            </View>
-            <ScrollView style={s.detailScroll}>
-              {detailBusy ? <ActivityIndicator color={C.lime} style={{ marginTop: 12 }} /> : null}
-              <Text selectable style={s.detailText}>{detailText || "加载中…"}</Text>
-            </ScrollView>
+        {flows.length > 0 ? (
+          <View style={s.flowList}>
+            {flows.map((flow, index) => (
+              <Pressable
+                key={`${flow.id ?? index}`}
+                onPress={() => void openDetail(flow)}
+                style={({ pressed }) => [s.flowRow, pressed && s.flowRowPressed]}
+              >
+                <View style={s.flowBody}>
+                  <View style={s.flowTop}>
+                    <AppText style={[s.method, { color: methodColor(flow.method) }]}>
+                      {(flow.method ?? "GET").toUpperCase()}
+                    </AppText>
+                    {flow.status !== undefined ? (
+                      <StatusBadge
+                        tone={statusBadgeTone(flow.status)}
+                        label={String(flow.status)}
+                      />
+                    ) : null}
+                  </View>
+                  <AppText style={s.flowUrl} numberOfLines={2}>
+                    {flow.url}
+                  </AppText>
+                  <AppText style={s.flowMeta} numberOfLines={1}>
+                    {[
+                      flow.id ? `#${flow.id}` : "",
+                      flow.mimeType,
+                      flow.durationMs ? `${flow.durationMs} ms` : "",
+                      flow.size ? `${flow.size} B` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </AppText>
+                </View>
+                <Feather name="chevron-right" size={16} color={STUDIO_COLORS.textMuted} />
+              </Pressable>
+            ))}
           </View>
+        ) : (
+          <View style={s.emptyBox}>
+            <Feather name="wifi" size={16} color={STUDIO_COLORS.textMuted} />
+            <AppText style={s.emptyText}>
+              暂无抓包流量。先在 ProxyPin 中触发目标请求，再点「实时流量」。
+            </AppText>
+          </View>
+        )}
+      </StudioCard>
+
+      <SheetModal
+        visible={Boolean(detail)}
+        onClose={() => setDetail(null)}
+        eyebrow="FLOW DETAIL"
+        title={detail ? formatFlowTitle(detail) : ""}
+        maxWidth={680}
+        footer={
+          <View style={s.modalFooter}>
+            {copyFeedback ? (
+              <AppText style={s.copyFeedback} numberOfLines={1}>
+                {copyFeedback}
+              </AppText>
+            ) : null}
+            <View style={s.footerActions}>
+              <StudioButton
+                variant="secondary"
+                size="sm"
+                icon="copy"
+                label="复制"
+                disabled={!activeDisplayText || detailBusy}
+                onPress={() => void handleCopyCurrent()}
+              />
+              {onUseInAi ? (
+                <StudioButton
+                  variant="primary"
+                  size="sm"
+                  icon="zap"
+                  label="带入 AI"
+                  disabled={!detail || detailBusy}
+                  onPress={handleSendToAi}
+                />
+              ) : null}
+            </View>
+          </View>
+        }
+      >
+        <View style={s.tabRow}>
+          <Pressable
+            onPress={() => setDetailMode("detail")}
+            style={[s.modeTab, detailMode === "detail" && s.modeTabActive]}
+          >
+            <AppText style={[s.modeTabText, detailMode === "detail" && s.modeTabTextActive]}>
+              详情
+            </AppText>
+          </Pressable>
+          <Pressable
+            onPress={() => setDetailMode("autojs")}
+            style={[s.modeTab, detailMode === "autojs" && s.modeTabActive]}
+          >
+            <AppText style={[s.modeTabText, detailMode === "autojs" && s.modeTabTextActive]}>
+              AutoJs6 代码
+            </AppText>
+          </Pressable>
+          {actionText ? (
+            <Pressable
+              onPress={() => setDetailMode("action")}
+              style={[s.modeTab, detailMode === "action" && s.modeTabActive]}
+            >
+              <AppText style={[s.modeTabText, detailMode === "action" && s.modeTabTextActive]}>
+                输出
+              </AppText>
+            </Pressable>
+          ) : null}
         </View>
-      </Modal>
-    </>
+
+        <View style={s.actionRow}>
+          <StudioButton
+            variant="ghost"
+            size="sm"
+            icon="repeat"
+            label="重放"
+            disabled={detailBusy}
+            onPress={() => void detailAction("replay_flow")}
+          />
+          <StudioButton
+            variant="ghost"
+            size="sm"
+            icon="terminal"
+            label="cURL"
+            disabled={detailBusy}
+            onPress={() => void detailAction("export_flow_curl")}
+          />
+          <StudioButton
+            variant="ghost"
+            size="sm"
+            icon="code"
+            label="fetch"
+            disabled={detailBusy}
+            onPress={() => void detailAction("generate_code", { language: "fetch" })}
+          />
+          <StudioButton
+            variant="ghost"
+            size="sm"
+            icon="code"
+            label="Python"
+            disabled={detailBusy}
+            onPress={() => void detailAction("generate_code", { language: "python" })}
+          />
+        </View>
+
+        <View style={s.codeBox}>
+          <ScrollView style={s.detailScroll} nestedScrollEnabled>
+            {detailBusy ? (
+              <ActivityIndicator color={STUDIO_COLORS.accent} style={{ marginVertical: 16 }} />
+            ) : (
+              <AppText selectable style={s.detailCode}>
+                {activeDisplayText || "暂无可显示内容。"}
+              </AppText>
+            )}
+          </ScrollView>
+        </View>
+      </SheetModal>
+    </View>
   );
 }
 
-function statusToneFor(status?: string | number): string {
-  const code = Number(status);
-  if (!Number.isFinite(code)) return C.muted;
-  if (code >= 500) return C.red;
-  if (code >= 400) return C.orange;
-  if (code >= 300) return C.cyan;
-  return C.lime;
-}
-
 const s = StyleSheet.create({
-  sectionHead: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: 8, marginBottom: 2 },
-  eyebrow: { color: C.cyan, fontSize: 9, fontWeight: "800", letterSpacing: 1.4, marginBottom: 5 },
-  sectionTitle: { color: C.text, fontSize: 18, fontWeight: "700" },
-  smallMuted: { color: C.muted, fontSize: 10, lineHeight: 15, flexShrink: 1 },
-  card: { backgroundColor: C.panel, borderColor: C.line, borderWidth: 1, borderRadius: 15, padding: 14, gap: 9 },
-  actionRow: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
-  actionButton: { borderWidth: 1, borderColor: C.lime + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 34, justifyContent: "center" },
-  actionText: { color: C.lime, fontSize: 10, fontWeight: "700" },
-  primaryButton: { backgroundColor: C.lime, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 34, justifyContent: "center" },
-  primaryText: { color: C.bg, fontSize: 10, fontWeight: "800" },
-  dangerButton: { borderWidth: 1, borderColor: C.red + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 34, justifyContent: "center" },
-  dangerText: { color: C.red, fontSize: 10, fontWeight: "700" },
-  searchRow: { flexDirection: "row", gap: 7, alignItems: "center" },
-  input: { backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, color: C.text, fontSize: 11, minHeight: 38 },
-  searchButton: { borderWidth: 1, borderColor: C.lime + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, minHeight: 38, justifyContent: "center" },
-  status: { fontSize: 10, lineHeight: 16 },
-  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  flowRow: { borderTopWidth: 1, borderColor: C.line, paddingVertical: 9, gap: 3 },
-  flowTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  method: { fontSize: 10, fontWeight: "800", fontFamily: "monospace" },
-  statusCode: { fontSize: 10, fontWeight: "700", fontFamily: "monospace" },
-  flowUrl: { color: C.text, fontSize: 10, lineHeight: 15 },
-  flowMeta: { color: C.muted, fontSize: 9 },
-  empty: { color: C.muted, fontSize: 10, lineHeight: 16 },
-  backdrop: { flex: 1, justifyContent: "center", alignItems: "center", padding: 12, backgroundColor: "rgba(0,0,0,0.78)" },
-  modalCard: { width: "100%", maxWidth: 620, maxHeight: "90%", backgroundColor: C.panel, borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 14, gap: 9 },
-  header: { flexDirection: "row", alignItems: "center", gap: 8 },
-  modalTitle: { color: C.text, fontWeight: "800", fontSize: 15 },
-  close: { color: C.muted, fontSize: 24, paddingHorizontal: 5 },
-  detailScroll: { maxHeight: 420 },
-  detailText: { color: "#C7D2CA", fontFamily: "monospace", fontSize: 9, lineHeight: 14 },
+  stack: {
+    gap: SPACE.md,
+  },
+  actionRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: SPACE.sm,
+  },
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+  },
+  searchInput: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    backgroundColor: STUDIO_COLORS.codeBg,
+    paddingHorizontal: SPACE.md,
+    color: STUDIO_COLORS.text,
+    ...TYPO.body,
+  },
+  statusText: {
+    ...TYPO.caption,
+    lineHeight: 17,
+  },
+  flowList: {
+    borderTopWidth: 1,
+    borderTopColor: STUDIO_COLORS.border,
+  },
+  flowRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+    paddingVertical: SPACE.md,
+    borderBottomWidth: 1,
+    borderBottomColor: STUDIO_COLORS.border,
+  },
+  flowRowPressed: {
+    backgroundColor: STUDIO_COLORS.surfaceHover,
+  },
+  flowBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 4,
+  },
+  flowTop: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACE.sm,
+  },
+  method: {
+    ...TYPO.code,
+    fontWeight: "800",
+  },
+  flowUrl: {
+    ...TYPO.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: STUDIO_COLORS.text,
+  },
+  flowMeta: {
+    ...TYPO.caption,
+    fontFamily: MONO_FONT,
+    color: STUDIO_COLORS.textMuted,
+  },
+  emptyBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+    padding: SPACE.md,
+    borderRadius: RADIUS.md,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+  },
+  emptyText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textSecondary,
+    flex: 1,
+    lineHeight: 17,
+  },
+  tabRow: {
+    flexDirection: "row",
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    padding: 3,
+    gap: 4,
+  },
+  modeTab: {
+    flex: 1,
+    minHeight: 34,
+    borderRadius: RADIUS.sm,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: SPACE.sm,
+  },
+  modeTabActive: {
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  modeTabText: {
+    ...TYPO.buttonSm,
+    color: STUDIO_COLORS.textSecondary,
+  },
+  modeTabTextActive: {
+    color: STUDIO_COLORS.accent,
+  },
+  codeBox: {
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: SPACE.md,
+  },
+  detailScroll: {
+    maxHeight: 360,
+  },
+  detailCode: {
+    ...TYPO.code,
+    color: STUDIO_COLORS.codeText,
+  },
+  modalFooter: {
+    gap: SPACE.sm,
+  },
+  copyFeedback: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.accent,
+  },
+  footerActions: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: SPACE.sm,
+  },
 });

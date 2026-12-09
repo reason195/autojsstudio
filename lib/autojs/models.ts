@@ -9,33 +9,38 @@ export type PluginName =
   | "docs";
 export type DevicePlugins = Record<PluginName, PluginState>;
 
-export type BlockType =
-  | "waitForAccessibility"
-  | "sleep"
-  | "keepAwake"
-  | "back"
-  | "home"
-  | "intent"
-  | "clickSelector"
-  | "swipe"
-  | "launchApp"
-  | "waitForElement"
-  | "inputText"
-  | "clickPoint"
-  | "toast"
-  | "log"
-  | "ocr"
-  | "findColor"
-  | "findMultiColors"
-  | "barcodeDetectAll"
-  | "yoloDetect"
-  | "if"
-  | "forOf"
-  | "whileGuard"
-  | "tryCatch"
-  | "flow"
-  | "mailSend"
-  | "rawJs";
+export const AI_BLOCK_TYPES = [
+  "waitForAccessibility",
+  "sleep",
+  "keepAwake",
+  "back",
+  "home",
+  "intent",
+  "clickSelector",
+  "swipe",
+  "launchApp",
+  "waitForElement",
+  "inputText",
+  "clickPoint",
+  "toast",
+  "log",
+  "ocr",
+  "findColor",
+  "findMultiColors",
+  "barcodeDetectAll",
+  "yoloDetect",
+  "if",
+  "forOf",
+  "whileGuard",
+  "tryCatch",
+  "flow",
+  "mailSend",
+] as const;
+
+export const ALL_BLOCK_TYPES = [...AI_BLOCK_TYPES, "rawJs"] as const;
+
+export type AiBlockType = (typeof AI_BLOCK_TYPES)[number];
+export type BlockType = (typeof ALL_BLOCK_TYPES)[number];
 
 export interface Block {
   id: string;

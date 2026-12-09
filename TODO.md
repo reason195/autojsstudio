@@ -1,6 +1,15 @@
 # ToDo
 
-状态说明：`[x]` 表示此条所述交付已有代码与验证证据；`[ ]` 表示未完成或部分完成，条目中注明现状与限制。本仓库只包含 Expo/React Native 原型；Android 原生系统能力不在本仓库范围内。
+状态说明：`[x]` 表示此条所述交付已有代码与验证证据；`[ ]` 表示未完成或部分完成，条目中注明现状与限制。本仓库只包含 Expo/React Native 客户端工作台；Android 原生系统能力不在本仓库范围内。
+
+## 2026-12-09 Studio 全面升级（架构收口、UI 焕新、DX 闭环）
+
+- [x] **依赖精简与工程底座收口**
+  - 移除零引用 Expo 依赖与未使用的 NativeWind/Tailwind 样板，接入 `expo-clipboard`；收敛 `lib/shared/guards.ts`、`lib/autojs/openai-client.ts` 与 `ALL_BLOCK_TYPES`/`AI_BLOCK_TYPES` 单一事实来源；隔离 `lib/dev/test-providers.ts` 仅 `__DEV__` 加载；升级 `saveProjectLibrary` 为上一有效版本轮转备份。
+- [x] **Obsidian × Acid Lime 设计系统与原子组件**
+  - 新建 `constants/studio-theme.ts` 与 `StudioCard`、`StudioButton`、`StatusBadge`、`SheetModal`、`ToastBanner`；全站使用 Feather 线性矢量图标与规范字号阶梯；保留 `app-text.tsx` 魅族兼容封装，支持宽屏双栏布局。
+- [x] **端到端 DX 闭环能力**
+  - `lib/autojs/codegen.ts` 新增 `generateCodeWithMap`（积木 ↔ 代码 ↔ 诊断行号联动）；`hooks/use-project-library.ts` 统一 20 步 Undo/Redo、防竞态改写与非阻塞 Diff 摘要卡；`lib/autojs/mcp-agent.ts` 支持多轮历史追问；`lib/mcp/client.ts` 新增 `findRunnableScriptTool`、`buildScriptRunArguments`、`extractSimpleSchemaFields`；新增 `lib/mcp/bridge-history.ts`（无 Token 地址历史）、`lib/mcp/proxypin.ts` `generateAutoJsHttpSnippet`（敏感头自动脱敏）与 `lib/studio/clipboard.ts`（跨端复制）。
 
 ## 2026-12-08 第二轮交付（包名、自动连接、免确认、ProxyPin、模型选择）
 
@@ -126,18 +135,18 @@
 ### P1：本机项目库与流程编辑
 
 - [x] **本机项目库与 Project 持久化**
-  - 已实现 `lib/studio/project-store.ts`、`lib/studio/project-storage.ts` 与 `components/studio/ProjectLibraryModal.tsx`：支持空白/示例新建、打开/切换、重命名、复制和删除（删除前确认）；不同项目草稿互相隔离，冷启动通过 AsyncStorage 恢复项目列表与当前项目。包含 `schemaVersion: 1`、Zod 校验与旧版迁移策略；数据损坏或高版本时明确提示恢复备份或手动重置，不静默覆盖原数据。不存储 API Key 或 MCP bearer token，不依赖服务端或 Manus 登录；已通过 `tests/studio-vnext.test.ts` 单测（真机 APK 冷启动仍待设备验收）。
-- [x] **类型化 Block 编辑器 MVP**
-  - 已实现 `lib/studio/block-editor.ts` 与 `components/studio/BlockEditorSection.tsx`：对 `waitForAccessibility`、`sleep`、`back`、`home`、`intent`、`clickSelector`、`swipe` 提供新增、删除、复制、上下排序及类型化参数编辑；支持 `if/else`、`forOf`、`whileGuard`、`tryCatch` 的嵌套槽位编辑。所有编辑实时刷新 `generateCode` 与静态诊断；`ocr`、视觉、插件与 `rawJs` 积木以只读形式完整保留，不静默丢弃；`aiProjectSchema` 仍拒绝 `rawJs`。已通过 `tests/studio-vnext.test.ts` 单测。
+  - 已实现 `lib/studio/project-store.ts`、`lib/studio/project-storage.ts`、`hooks/use-project-library.ts` 与 `components/studio/ProjectLibraryModal.tsx`：支持空白/示例新建、打开/切换、重命名、复制和内联二次确认防误删；不同项目草稿互相隔离，冷启动通过 AsyncStorage 恢复项目列表与当前项目。包含 `schemaVersion: 1`、Zod 校验、旧版迁移与上一有效版本轮转备份策略；数据损坏或高版本时明确提示恢复备份或手动重置，不静默覆盖原数据。不存储 API Key 或 MCP bearer token，不依赖服务端。
+- [x] **类型化 Block 编辑器 MVP 与流畅交互**
+  - 已实现 `lib/studio/block-editor.ts` 与 `components/studio/BlockEditorSection.tsx`：对 18 种线性与控制流积木（含 `if/else`、`forOf`、`whileGuard`、`tryCatch` 嵌套槽位）提供新增、行内插入、高频快捷芯片、删除、复制、上下排序、20 步 Undo/Redo 与类型化参数编辑。所有编辑实时刷新 `generateCodeWithMap` 代码行号映射与静态诊断；`ocr`、视觉、插件与 `rawJs` 积木以只读形式完整保留，不静默丢弃；`aiProjectSchema` 仍拒绝 `rawJs`。
 - [x] **工作台真实状态与边界文案**
-  - 已更新 `app/(tabs)/index.tsx`：移除“主流程 · 5 块”“checkin.js”“双向视图已就绪”“可运行的脚本”等静态或误导文案，改为按当前 Project 动态计算块数、文件名与预览/未验证状态。
-- [x] **生成脚本复制/分享**
-  - 已实现 `lib/studio/export-script.ts` 与 `components/studio/ScriptExportModal.tsx`：导出与当前预览一致的 JavaScript，标注项目名与“未经目标 Rhino 引擎或真机设备验证”，支持复制与系统 `Share.share` 分享；失败或取消不更改草稿，也不触发 MCP、设备写入或脚本执行。已通过 `tests/studio-vnext.test.ts` 单测。
+  - 已更新 `app/index.tsx` 与子面板：按当前 Project 动态计算块数、文件名与预览/未验证状态，首页积木/代码分段器支持真实视图切换，并与诊断行号定位打通。
+- [x] **生成脚本复制/分享与一键设备运行**
+  - 已实现 `lib/studio/export-script.ts`、`lib/studio/clipboard.ts` 与 `components/studio/ScriptExportModal.tsx`：导出与当前预览一致的 JavaScript，标注项目名与“未经目标 Rhino 引擎或真机设备验证”，支持跨端剪贴板一键复制（Web + `expo-clipboard`）与系统 `Share.share` 分享；Bridge 在线且存在脚本执行工具时支持从预览区一键推流执行。
 
 ### P2：可靠性与真实设备验证（承接上方既有未完成门槛）
 
-- [x] **AI 改写候选审阅与撤销**
-  - 已实现 `lib/studio/ai-rewrite-state.ts` 与 `components/studio/AiReviewModal.tsx`：AI 改写通过 Zod 安全校验后先进入前后对比审阅弹窗，由用户确认接受或放弃，接受后在当前项目提供一步撤销（`撤销上次改写`）；失败、拒绝或取消均保留原项目。仍禁止 AI 调用 MCP 或执行脚本；已通过 `tests/studio-vnext.test.ts` 单测。
+- [x] **AI 改写非阻塞 Diff 摘要卡与撤销**
+  - 已实现 `lib/studio/ai-rewrite-state.ts` 与 `hooks/use-project-library.ts`：AI 改写通过 Zod 安全校验后直出应用（免弹窗打断），并展示前后变更的 Diff 摘要卡与一步撤销（已并入项目 Undo/Redo 历史栈）；失败或取消均保留原项目，仍禁止改写 AI 调用 MCP 或执行脚本。
 - [x] **授权 Android 设备上的 MCP Bridge Beta 验收（OnePlus 12 · AutoJs6 已验收；ProxyPin 面板已接入，真机待验收）**
   - 在现有“原生桥接与真实设备验证”未完成项基础上，取得真实兼容 endpoint、AutoJs6 build 与授权测试设备；依次验证发现工具/只读状态、低风险可逆写操作、隔离路径脚本执行。展示完整 endpoint/工具/参数；执行时展示目标路径和完整脚本文本；缺失路径或脚本不得调用，并记录真实协议/设备结果。无 endpoint 或设备时标为阻塞；mock 测试不得标记为真实设备通过。
 - [x] **MCP 不安全传输提示**

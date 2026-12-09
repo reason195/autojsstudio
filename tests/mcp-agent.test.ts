@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  compactAgentHistory,
   runMcpAgent,
   toOpenAiTools,
   toolResultToText,
 } from "../lib/autojs/mcp-agent";
-import type { AgentEvent } from "../lib/autojs/mcp-agent";
+import type { AgentEvent, McpAgentMessage } from "../lib/autojs/mcp-agent";
 import type { McpSession } from "../lib/mcp/session";
 import type { McpTool } from "../lib/mcp/client";
 import type { AiServiceProfile } from "../lib/autojs/ai-types";
@@ -159,5 +160,83 @@ describe("MCP agent", () => {
     });
     expect(text).toContain("数据已省略");
     expect(text).not.toContain("A".repeat(5000));
+  });
+
+  it("supports multi-turn follow-up history and compacts verbose tool outputs", async () => {
+    const callTool = vi.fn().mockResolvedValue({
+      content: [{ type: "text", text: "window node clickable item ".repeat(120) }],
+    });
+    const fetchMock = vi
+      .fn()
+      // Turn 1: tool call + final answer
+      .mockResolvedValueOnce(
+        completion({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: "call_turn1",
+                    type: "function",
+                    function: { name: "device_ping", arguments: "{}" },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        completion({
+          choices: [{ message: { content: "第一轮完成。" } }],
+        }),
+      )
+      // Turn 2: follow-up using history
+      .mockResolvedValueOnce(
+        completion({
+          choices: [{ message: { content: "已结合上一轮上下文回答。" } }],
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const turn1 = await runMcpAgent({
+      prompt: "检查设备",
+      profile,
+      apiKey: "k",
+      session: makeSession(callTool),
+      signal: new AbortController().signal,
+      onEvent: () => undefined,
+    });
+
+    expect(turn1.messages.length).toBeGreaterThanOrEqual(4);
+    const compactedToolMsg = turn1.messages.find((m) => m.role === "tool");
+    expect(compactedToolMsg?.content).toContain("历史工具结果已精简");
+    expect((compactedToolMsg?.content ?? "").length).toBeLessThan(1600);
+
+    const turn2 = await runMcpAgent({
+      prompt: "继续说明",
+      profile,
+      apiKey: "k",
+      session: makeSession(callTool),
+      signal: new AbortController().signal,
+      history: turn1.messages,
+      onEvent: () => undefined,
+    });
+
+    expect(turn2.finalText).toBe("已结合上一轮上下文回答。");
+    const lastRequestBody = JSON.parse(
+      String(fetchMock.mock.calls[2][1].body),
+    ) as { messages: McpAgentMessage[] };
+    expect(lastRequestBody.messages.some((m) => m.role === "user" && m.content === "检查设备")).toBe(true);
+    expect(lastRequestBody.messages.some((m) => m.role === "assistant" && m.content === "第一轮完成。")).toBe(true);
+    expect(lastRequestBody.messages.at(-1)).toEqual({ role: "user", content: "继续说明" });
+
+    // Direct compactAgentHistory strips system messages cleanly
+    const cleaned = compactAgentHistory([
+      { role: "system", content: "sys" },
+      { role: "user", content: "hi" },
+    ]);
+    expect(cleaned).toEqual([{ role: "user", content: "hi" }]);
   });
 });

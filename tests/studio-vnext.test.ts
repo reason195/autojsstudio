@@ -156,6 +156,32 @@ describe("local project library and persistence", () => {
     const restored = await restoreProjectLibraryFromBackup(storage);
     expect(restored.projects[0].id).toBe("legacy-1");
   });
+
+  it("rotates the previous valid snapshot into BACKUP_KEY on subsequent saves and preserves sibling references", async () => {
+    const storage = createMemoryStorage();
+    const initial = createInitialLibrary();
+    const withSecond = createProjectInLibrary(initial, {
+      kind: "blank",
+      name: "第二个项目",
+    }).state;
+    await saveProjectLibrary(withSecond, storage);
+    const v1Raw = storage.dump()[PROJECT_LIBRARY_STORAGE_KEY];
+
+    // Sibling project reference stays intact when updating active project
+    const siblingBefore = withSecond.projects[1];
+    const edited = addBlockAtPath(getActiveProject(withSecond), [], "back");
+    const v2State = updateProjectInLibrary(withSecond, edited);
+    expect(v2State.projects[1]).toBe(siblingBefore);
+
+    await saveProjectLibrary(v2State, storage);
+    const v2Raw = storage.dump()[PROJECT_LIBRARY_STORAGE_KEY];
+    expect(v2Raw).not.toBe(v1Raw);
+    expect(storage.dump()[PROJECT_LIBRARY_BACKUP_KEY]).toBe(v1Raw);
+
+    // Restoring backup rolls back to v1 (before the edit)
+    const rolledBack = await restoreProjectLibraryFromBackup(storage);
+    expect(getActiveProject(rolledBack).root).toHaveLength(0);
+  });
 });
 
 describe("typed block editor MVP and codegen consistency", () => {

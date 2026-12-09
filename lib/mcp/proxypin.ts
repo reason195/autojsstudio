@@ -1,3 +1,4 @@
+import { isRecord } from "../shared/guards";
 import type { McpTool } from "./client";
 import { parseToolResultText } from "./device-info";
 
@@ -54,9 +55,16 @@ export type ProxypinHistory = {
   raw: Record<string, unknown>;
 };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+export type ProxyPinFlowDetail = {
+  method?: string;
+  url?: string;
+  headers?: Record<string, unknown>;
+  requestHeaders?: Record<string, unknown>;
+  body?: unknown;
+  requestBody?: unknown;
+  request?: Record<string, unknown>;
+  raw?: Record<string, unknown>;
+};
 
 /** True when the endpoint/tool list looks like a ProxyPin MCP server. */
 export function isProxypinSession(endpoint: string, tools: McpTool[]): boolean {
@@ -180,4 +188,168 @@ export function extractHistories(value: unknown): ProxypinHistory[] {
 
 export function formatFlowTitle(flow: ProxypinFlow): string {
   return `${flow.method ?? "GET"} ${flow.url ?? ""}`.trim();
+}
+
+const SKIPPED_REQUEST_HEADERS = new Set([
+  "host",
+  "content-length",
+  "connection",
+  "accept-encoding",
+  "transfer-encoding",
+]);
+
+const SENSITIVE_HEADER_PATTERN =
+  /(?:^authorization$|^proxy-authorization$|^cookie$|^set-cookie$|token|api[-_]?key|secret|session|passwd|password)/i;
+
+function normalizeHeaderEntries(rawHeaders: unknown): Array<[string, string]> {
+  if (!rawHeaders) return [];
+  const entries: Array<[string, string]> = [];
+  if (isRecord(rawHeaders)) {
+    for (const [key, value] of Object.entries(rawHeaders)) {
+      const cleanKey = key.trim();
+      if (!cleanKey) continue;
+      if (Array.isArray(value)) {
+        const joined = value.map((item) => String(item ?? "")).filter(Boolean).join("; ");
+        entries.push([cleanKey, joined]);
+      } else if (value !== undefined && value !== null) {
+        entries.push([cleanKey, String(value)]);
+      }
+    }
+  } else if (Array.isArray(rawHeaders)) {
+    for (const item of rawHeaders) {
+      if (isRecord(item) && typeof item.name === "string") {
+        entries.push([item.name.trim(), String(item.value ?? "")]);
+      }
+    }
+  }
+  return entries;
+}
+
+function extractRequestParts(detail: ProxyPinFlowDetail | ProxypinFlow): {
+  method: string;
+  url: string;
+  headers: Array<[string, string]>;
+  body: unknown;
+} {
+  const root: Record<string, unknown> = isRecord(detail) ? detail : {};
+  const nestedRaw = isRecord(root.raw) ? root.raw : undefined;
+  const request =
+    (isRecord(root.request) ? root.request : undefined) ??
+    (nestedRaw && isRecord(nestedRaw.request) ? nestedRaw.request : undefined);
+
+  const methodRaw =
+    pickString(root, ["method", "requestMethod"]) ??
+    (request ? pickString(request, ["method", "requestMethod"]) : undefined) ??
+    (nestedRaw ? pickString(nestedRaw, ["method", "requestMethod"]) : undefined) ??
+    "GET";
+
+  const url =
+    pickString(root, ["url", "requestUrl", "uri"]) ??
+    (request ? pickString(request, ["url", "requestUrl", "uri", "path"]) : undefined) ??
+    (nestedRaw ? pickString(nestedRaw, ["url", "requestUrl", "uri"]) : undefined) ??
+    "";
+
+  const headersSource =
+    (request && (request.headers ?? request.requestHeaders)) ??
+    root.requestHeaders ??
+    root.headers ??
+    (nestedRaw && (nestedRaw.requestHeaders ?? nestedRaw.headers));
+
+  const body =
+    (request && (request.body ?? request.requestBody ?? request.text ?? request.data)) ??
+    root.requestBody ??
+    root.body ??
+    (nestedRaw && (nestedRaw.requestBody ?? nestedRaw.body));
+
+  return {
+    method: methodRaw.toUpperCase(),
+    url,
+    headers: normalizeHeaderEntries(headersSource),
+    body,
+  };
+}
+
+/**
+ * Convert a captured ProxyPin flow detail into an AutoJs6 (Rhino) `http.request`
+ * JavaScript snippet, redacting sensitive auth/cookie headers with placeholders.
+ */
+export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinFlow): string {
+  const { method, url, headers, body } = extractRequestParts(detail);
+
+  const redactedHeaderNames: string[] = [];
+  const headerLines: string[] = [];
+  let contentType = "";
+
+  for (const [key, value] of headers) {
+    const lower = key.toLowerCase();
+    if (SKIPPED_REQUEST_HEADERS.has(lower)) continue;
+    if (lower === "content-type") {
+      contentType = value;
+    }
+    if (SENSITIVE_HEADER_PATTERN.test(key)) {
+      redactedHeaderNames.push(key);
+      headerLines.push(`    ${JSON.stringify(key)}: "<请替换为有效凭证>", // 已脱敏`);
+    } else {
+      headerLines.push(`    ${JSON.stringify(key)}: ${JSON.stringify(value)},`);
+    }
+  }
+
+  const optionsLines: string[] = [`  method: ${JSON.stringify(method)},`];
+  if (headerLines.length > 0) {
+    optionsLines.push(`  headers: {\n${headerLines.join("\n")}\n  },`);
+  }
+
+  const hasBody =
+    body !== undefined &&
+    body !== null &&
+    !(typeof body === "string" && body.length === 0) &&
+    method !== "GET" &&
+    method !== "HEAD";
+
+  if (hasBody) {
+    const lowerCt = contentType.toLowerCase();
+    if (typeof body === "string") {
+      const trimmed = body.trim();
+      const looksJson =
+        lowerCt.includes("application/json") ||
+        ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]")));
+      if (looksJson) {
+        try {
+          const parsed: unknown = JSON.parse(trimmed);
+          optionsLines.push(`  contentType: ${JSON.stringify(contentType || "application/json")},`);
+          optionsLines.push(`  body: JSON.stringify(${JSON.stringify(parsed, null, 2).replace(/\n/g, "\n  ")}),`);
+        } catch {
+          if (contentType) optionsLines.push(`  contentType: ${JSON.stringify(contentType)},`);
+          optionsLines.push(`  body: ${JSON.stringify(body)},`);
+        }
+      } else {
+        if (contentType) {
+          optionsLines.push(`  contentType: ${JSON.stringify(contentType)},`);
+        }
+        optionsLines.push(`  body: ${JSON.stringify(body)},`);
+      }
+    } else {
+      optionsLines.push(`  contentType: ${JSON.stringify(contentType || "application/json")},`);
+      optionsLines.push(`  body: JSON.stringify(${JSON.stringify(body, null, 2).replace(/\n/g, "\n  ")}),`);
+    }
+  }
+
+  const comments: string[] = [
+    "// 由 ProxyPin 抓包生成的 AutoJs6 (Rhino) http.request 片段",
+  ];
+  if (redactedHeaderNames.length > 0) {
+    comments.push(
+      `// 注意：敏感请求头（${redactedHeaderNames.join(", ")}）已自动脱敏，运行前请替换为有效凭证`,
+    );
+  }
+
+  return [
+    ...comments,
+    `const res = http.request(${JSON.stringify(url)}, {`,
+    ...optionsLines,
+    "});",
+    'console.log("status:", res.statusCode);',
+    "console.log(res.body.string());",
+  ].join("\n");
 }

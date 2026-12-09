@@ -3,13 +3,23 @@ import {
   CURRENT_MCP_PROTOCOL,
   LEGACY_MCP_PROTOCOL,
   McpClient,
+  buildScriptRunArguments,
   encodeMcpHeaderValue,
+  extractSimpleSchemaFields,
+  findRunnableScriptTool,
   getMcpParameterHeaders,
   getTransportSecurityInfo,
   prepareToolAction,
   validateMcpEndpoint,
   type McpTool,
 } from "../lib/mcp/client";
+import {
+  loadBridgeHistory,
+  rememberBridgeEndpoint,
+  removeBridgeEndpoint,
+  sanitizeBridgeEndpointForHistory,
+  type BridgeHistoryStorage,
+} from "../lib/mcp/bridge-history";
 
 const tool: McpTool = {
   name: "device_write",
@@ -112,6 +122,29 @@ describe("MCP client confirmation and transports", () => {
     expect(headers["Mcp-Method"]).toBe("tools/call");
     expect(headers["Mcp-Name"]).toBe("set_label");
     expect(headers["Mcp-Param-User-Label"]).toBe("=?base64?5Lit5paH?=");
+  });
+
+  it("never invokes global or injected fetch with McpClient instance as `this` (prevents Web Illegal invocation)", async () => {
+    const strictFetch = function (this: unknown) {
+      if (this !== undefined && this !== globalThis) {
+        throw new TypeError("Failed to execute 'fetch' on 'Window': Illegal invocation");
+      }
+      return Promise.resolve(response({ jsonrpc: "2.0", id: 2, result: { tools: [tool] } }));
+    } as unknown as typeof fetch;
+
+    vi.stubGlobal("fetch", strictFetch);
+    try {
+      const defaultClient = new McpClient({ endpoint: "https://bridge.example/mcp" });
+      await expect(defaultClient.listTools("modern")).resolves.toEqual([tool]);
+
+      const injectedClient = new McpClient({
+        endpoint: "https://bridge.example/mcp",
+        fetcher: strictFetch,
+      });
+      await expect(injectedClient.listTools("modern")).resolves.toEqual([tool]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
@@ -218,5 +251,147 @@ describe("phase 1 AutoJs6 Bridge contract fixture", () => {
     expect(fetcher).toHaveBeenCalledTimes(2);
     const runRequest = JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body));
     expect(runRequest.params.arguments).toEqual(args);
+  });
+});
+
+describe("MCP script runner and schema form helpers", () => {
+  const scriptRunTool: McpTool = {
+    name: "script_run",
+    description: "Run JS code directly",
+    inputSchema: {
+      type: "object",
+      required: ["code"],
+      properties: {
+        code: { type: "string", description: "AutoJs6 script source" },
+        engine: { type: "string", default: "rhino" },
+      },
+    },
+  };
+
+  const scriptRunFileTool: McpTool = {
+    name: "script_run_file",
+    description: "Write and run script file",
+    inputSchema: {
+      type: "object",
+      required: ["file_path", "content", "timeout"],
+      properties: {
+        file_path: { type: "string" },
+        content: { type: "string" },
+        timeout: { type: "integer", default: 10000 },
+      },
+    },
+  };
+
+  it("prefers in-memory script runner over file-based runner", () => {
+    expect(findRunnableScriptTool([tool, scriptRunFileTool, scriptRunTool])?.name).toBe("script_run");
+    expect(findRunnableScriptTool([tool, scriptRunFileTool])?.name).toBe("script_run_file");
+    expect(findRunnableScriptTool([tool])).toBeNull();
+  });
+
+  it("builds arguments matching the tool schema and sanitizes preview script paths", () => {
+    expect(buildScriptRunArguments(scriptRunTool, "toast('hi');", "demo.js")).toEqual({
+      code: "toast('hi');",
+    });
+
+    expect(
+      buildScriptRunArguments(scriptRunFileTool, "console.log(1);", "../../evil/demo flow"),
+    ).toEqual({
+      file_path: "/sdcard/脚本/studio-preview/demo-flow.js",
+      content: "console.log(1);",
+      timeout: 10000,
+    });
+  });
+
+  it("extracts simple flat schema fields and flags complex nested schemas", () => {
+    const simpleTool: McpTool = {
+      name: "ui_click",
+      inputSchema: {
+        type: "object",
+        required: ["text", "retries"],
+        properties: {
+          text: { type: "string", description: "Button text" },
+          retries: { type: "integer", default: 3 },
+          force: { type: "boolean", default: false },
+          mode: { type: "string", enum: ["a11y", "coord"], default: "a11y" },
+          delay: { type: ["number", "null"] },
+        },
+      },
+    };
+    const simple = extractSimpleSchemaFields(simpleTool);
+    expect(simple.hasComplexFields).toBe(false);
+    expect(simple.fields).toEqual([
+      { name: "text", type: "string", description: "Button text", required: true, defaultValue: undefined },
+      { name: "retries", type: "integer", description: undefined, required: true, defaultValue: 3 },
+      { name: "force", type: "boolean", description: undefined, required: false, defaultValue: false },
+      {
+        name: "mode",
+        type: "enum",
+        description: undefined,
+        required: false,
+        enumValues: ["a11y", "coord"],
+        defaultValue: "a11y",
+      },
+      { name: "delay", type: "number", description: undefined, required: false, defaultValue: undefined },
+    ]);
+
+    const complexTool: McpTool = {
+      name: "batch_ops",
+      inputSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          steps: { type: "array", items: { type: "object" } },
+          options: { type: "object", properties: { dryRun: { type: "boolean" } } },
+        },
+      },
+    };
+    const complex = extractSimpleSchemaFields(complexTool);
+    expect(complex.hasComplexFields).toBe(true);
+    expect(complex.fields.map((f) => f.name)).toEqual(["name"]);
+  });
+});
+
+describe("MCP bridge endpoint history", () => {
+  function memoryStorage(): BridgeHistoryStorage {
+    const map = new Map<string, string>();
+    return {
+      async getItem(key) {
+        return map.get(key) ?? null;
+      },
+      async setItem(key, value) {
+        map.set(key, value);
+      },
+    };
+  }
+
+  it("strips token/auth query parameters and rejects embedded credentials", () => {
+    expect(
+      sanitizeBridgeEndpointForHistory("http://192.168.1.6:9637/mcp?token=super-secret&mode=dev"),
+    ).toBe("http://192.168.1.6:9637/mcp?mode=dev");
+    expect(
+      sanitizeBridgeEndpointForHistory("https://bridge.example/mcp/?api_key=abc&authorization=xyz"),
+    ).toBe("https://bridge.example/mcp");
+    expect(sanitizeBridgeEndpointForHistory("https://user:pass@bridge.example/mcp")).toBeNull();
+    expect(sanitizeBridgeEndpointForHistory("not-a-url")).toBeNull();
+  });
+
+  it("remembers up to 5 deduplicated endpoints without persisting tokens and supports removal", async () => {
+    const storage = memoryStorage();
+    for (let i = 1; i <= 6; i += 1) {
+      await rememberBridgeEndpoint(`http://192.168.1.${i}:9637/mcp?token=secret-${i}`, storage);
+    }
+    const list = await loadBridgeHistory(storage);
+    expect(list).toHaveLength(5);
+    expect(list[0]).toBe("http://192.168.1.6:9637/mcp");
+    expect(list).not.toContain("http://192.168.1.1:9637/mcp");
+    expect(JSON.stringify(list)).not.toContain("secret");
+
+    const moved = await rememberBridgeEndpoint("http://192.168.1.3:9637/mcp/", storage);
+    expect(moved[0]).toBe("http://192.168.1.3:9637/mcp");
+    expect(moved).toHaveLength(5);
+
+    const afterRemove = await removeBridgeEndpoint("http://192.168.1.3:9637/mcp", storage);
+    expect(afterRemove).not.toContain("http://192.168.1.3:9637/mcp");
+    expect(afterRemove).toHaveLength(4);
   });
 });

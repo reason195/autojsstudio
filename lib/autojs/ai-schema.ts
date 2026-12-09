@@ -1,34 +1,7 @@
 import { z } from "zod";
+import { AI_BLOCK_TYPES, type AiBlockType } from "./models";
 
-const blockTypes = [
-  "waitForAccessibility",
-  "sleep",
-  "keepAwake",
-  "back",
-  "home",
-  "intent",
-  "clickSelector",
-  "swipe",
-  "launchApp",
-  "waitForElement",
-  "inputText",
-  "clickPoint",
-  "toast",
-  "log",
-  "ocr",
-  "findColor",
-  "findMultiColors",
-  "barcodeDetectAll",
-  "yoloDetect",
-  "if",
-  "forOf",
-  "whileGuard",
-  "tryCatch",
-  "flow",
-  "mailSend",
-] as const;
-
-export type AiBlockType = (typeof blockTypes)[number];
+export { AI_BLOCK_TYPES, type AiBlockType };
 export type AiBlock = {
   id: string;
   type: AiBlockType;
@@ -112,7 +85,7 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
   z
     .object({
       id: z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$-]{0,39}$/),
-      type: z.enum(blockTypes),
+      type: z.enum(AI_BLOCK_TYPES),
       params: z.record(z.string(), paramValueSchema).optional(),
       body: z.array(blockSchema).max(80).optional(),
       else: z.array(blockSchema).max(80).optional(),

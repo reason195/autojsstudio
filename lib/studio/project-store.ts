@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { Block, BlockType, Project } from "../autojs/models";
+import { ALL_BLOCK_TYPES, type Block, type Project } from "../autojs/models";
+import { isRecord } from "../shared/guards";
 import { sampleProject } from "./sample-project";
 
 export const PROJECT_STORE_SCHEMA_VERSION = 1 as const;
@@ -30,35 +31,6 @@ export class ProjectStoreCorruptedError extends Error {
   }
 }
 
-const blockTypes = [
-  "waitForAccessibility",
-  "sleep",
-  "keepAwake",
-  "back",
-  "home",
-  "intent",
-  "clickSelector",
-  "swipe",
-  "launchApp",
-  "waitForElement",
-  "inputText",
-  "clickPoint",
-  "toast",
-  "log",
-  "ocr",
-  "findColor",
-  "findMultiColors",
-  "barcodeDetectAll",
-  "yoloDetect",
-  "if",
-  "forOf",
-  "whileGuard",
-  "tryCatch",
-  "flow",
-  "mailSend",
-  "rawJs",
-] as const satisfies readonly BlockType[];
-
 const paramValueSchema = z.union([
   z.string().max(20_000),
   z.number().finite(),
@@ -69,7 +41,7 @@ const paramValueSchema = z.union([
 export const blockSchema: z.ZodType<Block> = z.lazy(() =>
   z.object({
     id: z.string().trim().min(1).max(80),
-    type: z.enum(blockTypes),
+    type: z.enum(ALL_BLOCK_TYPES),
     params: z.record(z.string(), paramValueSchema).optional(),
     body: z.array(blockSchema).max(200).optional(),
     else: z.array(blockSchema).max(200).optional(),
@@ -97,10 +69,6 @@ export const projectLibraryV1Schema = z.object({
   activeProjectId: z.string().trim().min(1),
   projects: z.array(projectSchema).min(1).max(100),
 });
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 export function cloneProject(project: Project): Project {
   return JSON.parse(JSON.stringify(project)) as Project;
@@ -171,7 +139,7 @@ export function createProjectInLibrary(
     state: {
       schemaVersion: PROJECT_STORE_SCHEMA_VERSION,
       activeProjectId: project.id,
-      projects: [project, ...state.projects.map(cloneProject)],
+      projects: [project, ...state.projects],
     },
   };
 }
@@ -203,7 +171,7 @@ export function renameProjectInLibrary(
   return {
     ...state,
     projects: state.projects.map((p) =>
-      p.id === projectId ? { ...cloneProject(p), name } : cloneProject(p),
+      p.id === projectId ? { ...cloneProject(p), name } : p,
     ),
   };
 }
@@ -226,7 +194,7 @@ export function duplicateProjectInLibrary(
     state: {
       schemaVersion: PROJECT_STORE_SCHEMA_VERSION,
       activeProjectId: copy.id,
-      projects: [copy, ...state.projects.map(cloneProject)],
+      projects: [copy, ...state.projects],
     },
   };
 }
@@ -241,9 +209,7 @@ export function deleteProjectInLibrary(
   if (state.projects.length <= 1) {
     throw new Error("至少保留一个项目；请先新建其他项目后再删除当前项目。");
   }
-  const remaining = state.projects
-    .filter((p) => p.id !== projectId)
-    .map(cloneProject);
+  const remaining = state.projects.filter((p) => p.id !== projectId);
   const nextActiveId =
     state.activeProjectId === projectId
       ? remaining[0].id
@@ -261,11 +227,10 @@ export function updateProjectInLibrary(
 ): ProjectLibraryState {
   const validated = projectSchema.parse(updated);
   const exists = state.projects.some((p) => p.id === validated.id);
+  const cloned = cloneProject(validated);
   const nextProjects = exists
-    ? state.projects.map((p) =>
-        p.id === validated.id ? cloneProject(validated) : cloneProject(p),
-      )
-    : [cloneProject(validated), ...state.projects.map(cloneProject)];
+    ? state.projects.map((p) => (p.id === validated.id ? cloned : p))
+    : [cloned, ...state.projects];
   return {
     schemaVersion: PROJECT_STORE_SCHEMA_VERSION,
     activeProjectId: validated.id,
@@ -443,6 +408,31 @@ export async function saveProjectLibrary(
 ): Promise<void> {
   const validated = projectLibraryV1Schema.parse(state);
   const serialized = JSON.stringify(validated);
+
+  // Rotate the previous valid primary payload into BACKUP_KEY before writing the new one.
+  const previousRaw = await storage.getItem(PROJECT_LIBRARY_STORAGE_KEY);
+  let previousValid = false;
+  if (previousRaw) {
+    try {
+      parseAndMigrateProjectLibrary(previousRaw);
+      previousValid = true;
+    } catch {
+      previousValid = false;
+    }
+  }
+
+  if (previousValid && previousRaw) {
+    await storage.setItem(PROJECT_LIBRARY_BACKUP_KEY, previousRaw);
+  } else if (!previousRaw) {
+    // First-ever save: seed a valid backup snapshot alongside the primary payload.
+    await storage.setItem(PROJECT_LIBRARY_BACKUP_KEY, serialized);
+  } else {
+    // Primary was corrupted; preserve any existing valid backup, or seed if missing.
+    const existingBackup = await storage.getItem(PROJECT_LIBRARY_BACKUP_KEY);
+    if (!existingBackup) {
+      await storage.setItem(PROJECT_LIBRARY_BACKUP_KEY, serialized);
+    }
+  }
+
   await storage.setItem(PROJECT_LIBRARY_STORAGE_KEY, serialized);
-  await storage.setItem(PROJECT_LIBRARY_BACKUP_KEY, serialized);
 }

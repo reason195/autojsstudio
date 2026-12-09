@@ -629,6 +629,19 @@ function sanitizeEditableParams(
     return trimmed ? trimmed : undefined;
   };
 
+  const sanitizeSelector = (defaultTimeout: number) => {
+    const next: Record<string, string | number> = {
+      timeout: toNonNegInt(raw.timeout, defaultTimeout),
+    };
+    const id = toOptString(raw.id);
+    const desc = toOptString(raw.desc);
+    const text = toOptString(raw.text);
+    if (id) next.id = id;
+    if (desc) next.desc = desc;
+    if (text) next.text = text;
+    return next;
+  };
+
   switch (type) {
     case "waitForAccessibility":
     case "back":
@@ -642,16 +655,8 @@ function sanitizeEditableParams(
       if (appName) next.appName = appName;
       return next;
     }
-    case "waitForElement": {
-      const next: Record<string, string | number> = { timeout: toNonNegInt(raw.timeout, 5000) };
-      const id = toOptString(raw.id);
-      const desc = toOptString(raw.desc);
-      const text = toOptString(raw.text);
-      if (id) next.id = id;
-      if (desc) next.desc = desc;
-      if (text) next.text = text;
-      return next;
-    }
+    case "waitForElement":
+      return sanitizeSelector(5000);
     case "inputText": {
       const next: Record<string, string | number> = {
         text: typeof raw.text === "string" ? raw.text : "",
@@ -672,18 +677,8 @@ function sanitizeEditableParams(
       return { ms: toNonNegInt(raw.ms, 1000) };
     case "intent":
       return { url: typeof raw.url === "string" ? raw.url.trim() : "" };
-    case "clickSelector": {
-      const next: Record<string, string | number> = {
-        timeout: toNonNegInt(raw.timeout, 3000),
-      };
-      const id = toOptString(raw.id);
-      const desc = toOptString(raw.desc);
-      const text = toOptString(raw.text);
-      if (id) next.id = id;
-      if (desc) next.desc = desc;
-      if (text) next.text = text;
-      return next;
-    }
+    case "clickSelector":
+      return sanitizeSelector(3000);
     case "swipe":
       return {
         x1: toInt(raw.x1, 500),

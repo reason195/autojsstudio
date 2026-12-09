@@ -1,192 +1,368 @@
+import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import {
-  Modal,
-  ScrollView,
-  Share,
-  StyleSheet,
-  TouchableOpacity,
-  View,
-} from "react-native";
-import { Text } from "@/components/ui/app-text";
+import { Platform, Pressable, ScrollView, Share, StyleSheet, View } from "react-native";
+
+import { AppText } from "@/components/ui/app-text";
+import { SheetModal } from "@/components/ui/sheet-modal";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { StudioButton } from "@/components/ui/studio-button";
+import { ToastBanner, type ToastTone } from "@/components/ui/toast-banner";
+import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import type { Project } from "@/lib/autojs/models";
+import { copyTextToClipboard } from "@/lib/studio/clipboard";
 import { buildExportScriptPayload } from "@/lib/studio/export-script";
 
-const C = {
-  bg: "#09100E",
-  panel: "#111B18",
-  panel2: "#17231F",
-  line: "#263630",
-  lime: "#C6F36A",
-  text: "#F2F5EF",
-  muted: "#96A69D",
-  cyan: "#79D6C8",
-  orange: "#F3B66D",
-};
-
-type Props = {
+export type ScriptExportModalProps = {
   visible: boolean;
   project: Project;
   code: string;
   onClose: () => void;
   onExportNotice?: (message: string) => void;
+  onRunOnDevice?: () => void;
+  canRunOnDevice?: boolean;
+  runningOnDevice?: boolean;
+  diagnosticErrorCount?: number;
+  diagnosticWarnCount?: number;
 };
 
-export function ScriptExportModal({
+type ExportViewMode = "annotated" | "pure";
+
+export function ScriptExportModal(props: ScriptExportModalProps) {
+  if (!props.visible) return null;
+  return <ScriptExportModalContent {...props} />;
+}
+
+function ScriptExportModalContent({
   visible,
   project,
   code,
   onClose,
   onExportNotice,
-}: Props) {
+  onRunOnDevice,
+  canRunOnDevice = false,
+  runningOnDevice = false,
+  diagnosticErrorCount = 0,
+  diagnosticWarnCount = 0,
+}: ScriptExportModalProps) {
+  const [viewMode, setViewMode] = useState<ExportViewMode>("annotated");
   const [status, setStatus] = useState("");
+  const [statusTone, setStatusTone] = useState<ToastTone>("info");
+
   const payload = useMemo(
     () => buildExportScriptPayload(project, code),
     [project, code],
   );
 
-  if (!visible) return null;
+  const activeScript =
+    viewMode === "annotated" ? payload.annotatedScript : payload.previewCode;
+  const activeLabel = viewMode === "annotated" ? "含标注脚本" : "纯代码";
+  const lines = useMemo(() => activeScript.split("\n"), [activeScript]);
 
-  const copyText = async (text: string, label: string) => {
-    try {
-      const clipboard = (globalThis as { navigator?: { clipboard?: { writeText?: (v: string) => Promise<void> } } })
-        ?.navigator?.clipboard;
-      if (clipboard?.writeText) {
-        await clipboard.writeText(text);
-        const msg = `已复制${label}（${payload.filename}）。`;
-        setStatus(msg);
-        onExportNotice?.(msg);
-        return;
-      }
-      setStatus("当前环境未提供系统剪贴板写入接口；可直接长按下方脚本文本框全选复制，或使用系统分享。");
-    } catch {
-      setStatus("复制失败；请使用下方可选中文本框手动复制或系统分享。");
+  const copyScript = async (text: string, label: string) => {
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      const msg = `已复制${label}（${payload.filename}）。`;
+      setStatus(msg);
+      setStatusTone("success");
+      onExportNotice?.(msg);
+      return;
     }
+    setStatus("当前环境无法写入系统剪贴板；请长按下方代码区手动复制，或使用系统分享。");
+    setStatusTone("warn");
   };
 
   const shareScript = async () => {
     try {
       const result = await Share.share({
         title: payload.filename,
-        message: payload.annotatedScript,
+        message: activeScript,
       });
       if (result.action === Share.sharedAction) {
         onExportNotice?.(`已发起系统分享：${payload.filename}（未经设备验证）。`);
         onClose();
       } else {
         setStatus("已取消分享；当前项目未更改。");
+        setStatusTone("info");
       }
     } catch {
       setStatus("系统分享未完成；当前项目未更改。");
+      setStatusTone("warn");
     }
   };
 
+  const downloadOnWeb = () => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    try {
+      const blob = new Blob([activeScript], {
+        type: "text/javascript;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = payload.filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+      const msg = `已下载 ${payload.filename}。`;
+      setStatus(msg);
+      setStatusTone("success");
+      onExportNotice?.(msg);
+    } catch {
+      setStatus("浏览器下载未完成；可直接复制上方脚本。");
+      setStatusTone("warn");
+    }
+  };
+
+  const hasErrors = diagnosticErrorCount > 0;
+  const hasWarnings = diagnosticWarnCount > 0;
+
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
-      <View style={s.backdrop}>
-        <View style={s.card}>
-          <View style={s.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={s.eyebrow}>EXPORT SCRIPT PREVIEW</Text>
-              <Text style={s.title}>导出脚本 · {payload.filename}</Text>
-            </View>
-            <TouchableOpacity onPress={onClose} accessibilityLabel="关闭导出">
-              <Text style={s.close}>×</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={s.noticeBox}>
-            <Text style={s.noticeTitle}>项目：{payload.projectName}</Text>
-            <Text style={s.noticeText}>{payload.disclaimer}</Text>
-          </View>
-
-          <ScrollView style={s.codeScroll}>
-            <Text selectable style={s.codeText}>
-              {payload.annotatedScript}
-            </Text>
-          </ScrollView>
-
-          {status ? <Text style={s.status}>{status}</Text> : null}
-
-          <View style={s.actions}>
-            <TouchableOpacity
-              onPress={() => copyText(payload.annotatedScript, "含标注脚本")}
-              style={s.outlineBtn}
-            >
-              <Text style={s.outlineBtnText}>复制（含验证标注）</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => copyText(payload.previewCode, "纯预览脚本")}
-              style={s.outlineBtn}
-            >
-              <Text style={s.outlineBtnText}>仅复制纯代码</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={shareScript} style={s.primaryBtn}>
-              <Text style={s.primaryBtnText}>系统分享 ↗</Text>
-            </TouchableOpacity>
-          </View>
+    <SheetModal
+      visible={visible}
+      onClose={onClose}
+      eyebrow="EXPORT SCRIPT"
+      title={payload.filename}
+      subtitle={`项目：${payload.projectName}`}
+      headerRight={
+        <StatusBadge
+          label={hasErrors ? `${diagnosticErrorCount} 错误` : `${lines.length} 行`}
+          tone={hasErrors ? "error" : hasWarnings ? "warn" : "neutral"}
+          icon={hasErrors ? "alert-circle" : "file-text"}
+        />
+      }
+      maxWidth={640}
+      footer={
+        <View style={s.footerActions}>
+          <StudioButton
+            label={`复制${activeLabel}`}
+            variant="secondary"
+            size="sm"
+            icon="copy"
+            onPress={() => void copyScript(activeScript, activeLabel)}
+          />
+          {Platform.OS === "web" ? (
+            <StudioButton
+              label="下载 .js"
+              variant="secondary"
+              size="sm"
+              icon="download"
+              onPress={downloadOnWeb}
+            />
+          ) : null}
+          <StudioButton
+            label="系统分享"
+            variant={onRunOnDevice ? "secondary" : "primary"}
+            size="sm"
+            icon="share-2"
+            onPress={() => void shareScript()}
+          />
+          {onRunOnDevice ? (
+            <StudioButton
+              label="在设备运行"
+              variant="primary"
+              size="sm"
+              icon="play"
+              disabled={!canRunOnDevice}
+              loading={runningOnDevice}
+              onPress={onRunOnDevice}
+            />
+          ) : null}
         </View>
+      }
+    >
+      <View
+        style={[
+          s.noticeStrip,
+          hasErrors ? s.noticeStripError : s.noticeStripWarn,
+        ]}
+      >
+        <Feather
+          name={hasErrors ? "alert-circle" : "alert-triangle"}
+          size={15}
+          color={hasErrors ? STUDIO_COLORS.danger : STUDIO_COLORS.warn}
+          style={s.noticeIcon}
+        />
+        <AppText style={s.noticeText}>
+          {hasErrors
+            ? `静态诊断存在 ${diagnosticErrorCount} 项错误${hasWarnings ? `、${diagnosticWarnCount} 项警告` : ""}；${payload.disclaimer}`
+            : hasWarnings
+              ? `静态诊断存在 ${diagnosticWarnCount} 项警告；${payload.disclaimer}`
+              : payload.disclaimer}
+        </AppText>
       </View>
-    </Modal>
+
+      <View style={s.codeToolbar}>
+        <View style={s.segment}>
+          <Pressable
+            onPress={() => setViewMode("annotated")}
+            accessibilityRole="button"
+            accessibilityState={{ selected: viewMode === "annotated" }}
+            style={[s.segmentBtn, viewMode === "annotated" && s.segmentBtnActive]}
+          >
+            <AppText
+              style={[s.segmentText, viewMode === "annotated" && s.segmentTextActive]}
+            >
+              含验证标注
+            </AppText>
+          </Pressable>
+          <Pressable
+            onPress={() => setViewMode("pure")}
+            accessibilityRole="button"
+            accessibilityState={{ selected: viewMode === "pure" }}
+            style={[s.segmentBtn, viewMode === "pure" && s.segmentBtnActive]}
+          >
+            <AppText
+              style={[s.segmentText, viewMode === "pure" && s.segmentTextActive]}
+            >
+              仅纯代码
+            </AppText>
+          </Pressable>
+        </View>
+        <AppText style={s.lineCount}>{lines.length} 行 · JS</AppText>
+      </View>
+
+      <View style={s.codeFrame}>
+        <ScrollView
+          style={s.codeScroll}
+          contentContainerStyle={s.codeContent}
+          nestedScrollEnabled
+        >
+          <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}>
+            <View style={s.codeGrid}>
+              <View style={s.gutter}>
+                {lines.map((_line, index) => (
+                  <AppText key={`ln-${index}`} style={s.lineNumber}>
+                    {index + 1}
+                  </AppText>
+                ))}
+              </View>
+              <AppText selectable style={s.codeText}>
+                {activeScript}
+              </AppText>
+            </View>
+          </ScrollView>
+        </ScrollView>
+      </View>
+
+      {status ? (
+        <ToastBanner
+          message={status}
+          tone={statusTone}
+          onDismiss={() => setStatus("")}
+        />
+      ) : null}
+    </SheetModal>
   );
 }
 
 const s = StyleSheet.create({
-  backdrop: {
+  noticeStrip: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACE.sm,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: 10,
+  },
+  noticeStripWarn: {
+    backgroundColor: STUDIO_COLORS.warnSoft,
+    borderColor: STUDIO_COLORS.warnBorder,
+  },
+  noticeStripError: {
+    backgroundColor: STUDIO_COLORS.dangerSoft,
+    borderColor: STUDIO_COLORS.dangerBorder,
+  },
+  noticeIcon: {
+    marginTop: 2,
+    flexShrink: 0,
+  },
+  noticeText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.text,
+    lineHeight: 17,
     flex: 1,
-    justifyContent: "center",
+  },
+  codeToolbar: {
+    flexDirection: "row",
     alignItems: "center",
-    padding: 14,
-    backgroundColor: "rgba(0,0,0,0.78)",
+    justifyContent: "space-between",
+    gap: SPACE.sm,
   },
-  card: {
-    width: "100%",
-    maxWidth: 580,
-    maxHeight: "90%",
-    backgroundColor: C.panel,
+  segment: {
+    flexDirection: "row",
+    backgroundColor: STUDIO_COLORS.bg,
     borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 16,
-    padding: 15,
-    gap: 10,
+    borderColor: STUDIO_COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: 3,
+    gap: 3,
   },
-  header: { flexDirection: "row", alignItems: "center" },
-  eyebrow: { color: C.cyan, fontSize: 9, fontWeight: "800", letterSpacing: 1.4, marginBottom: 4 },
-  title: { color: C.text, fontSize: 16, fontWeight: "800" },
-  close: { color: C.muted, fontSize: 24, paddingHorizontal: 6 },
-  noticeBox: {
-    backgroundColor: C.panel2,
-    borderWidth: 1,
-    borderColor: C.orange + "66",
-    borderRadius: 10,
-    padding: 10,
-    gap: 4,
-  },
-  noticeTitle: { color: C.orange, fontSize: 11, fontWeight: "800" },
-  noticeText: { color: C.muted, fontSize: 10, lineHeight: 15 },
-  codeScroll: {
-    maxHeight: 280,
-    backgroundColor: C.bg,
-    borderWidth: 1,
-    borderColor: C.line,
-    borderRadius: 10,
-    padding: 10,
-  },
-  codeText: { color: "#B9C8BE", fontFamily: "monospace", fontSize: 9, lineHeight: 15 },
-  status: { color: C.lime, fontSize: 10, lineHeight: 15 },
-  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 8 },
-  outlineBtn: {
-    borderWidth: 1,
-    borderColor: C.lime + "88",
-    borderRadius: 8,
+  segmentBtn: {
     paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
   },
-  outlineBtnText: { color: C.lime, fontSize: 10, fontWeight: "700" },
-  primaryBtn: {
-    backgroundColor: C.lime,
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  segmentBtnActive: {
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderAccent,
   },
-  primaryBtnText: { color: C.bg, fontSize: 10, fontWeight: "800" },
+  segmentText: {
+    ...TYPO.caption,
+    fontWeight: "600",
+    color: STUDIO_COLORS.textSecondary,
+  },
+  segmentTextActive: {
+    color: STUDIO_COLORS.accent,
+    fontWeight: "700",
+  },
+  lineCount: {
+    ...TYPO.caption,
+    fontFamily: MONO_FONT,
+    color: STUDIO_COLORS.textMuted,
+  },
+  codeFrame: {
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    borderRadius: RADIUS.md,
+    overflow: "hidden",
+  },
+  codeScroll: {
+    maxHeight: 300,
+  },
+  codeContent: {
+    paddingVertical: SPACE.md,
+    paddingHorizontal: SPACE.sm,
+  },
+  codeGrid: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACE.md,
+  },
+  gutter: {
+    minWidth: 28,
+    alignItems: "flex-end",
+    paddingRight: SPACE.sm,
+    borderRightWidth: 1,
+    borderRightColor: STUDIO_COLORS.border,
+  },
+  lineNumber: {
+    ...TYPO.code,
+    color: STUDIO_COLORS.textMuted,
+    textAlign: "right",
+  },
+  codeText: {
+    ...TYPO.code,
+    color: STUDIO_COLORS.codeText,
+    paddingRight: SPACE.md,
+  },
+  footerActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: SPACE.sm,
+  },
 });

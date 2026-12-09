@@ -1,58 +1,78 @@
+import { Feather } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TouchableOpacity,
+  Switch,
   View,
 } from "react-native";
-import { Text, TextInput } from "@/components/ui/app-text";
+
+import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { StudioButton } from "@/components/ui/studio-button";
+import { StudioCard } from "@/components/ui/studio-card";
+import {
+  MONO_FONT,
+  RADIUS,
+  SPACE,
+  STUDIO_COLORS,
+  TYPO,
+} from "@/constants/studio-theme";
+import {
+  getTestProviders,
+  type TestMcpProvider,
+} from "@/lib/dev/test-providers";
+import {
+  loadBridgeHistory,
+  rememberBridgeEndpoint,
+  removeBridgeEndpoint,
+} from "@/lib/mcp/bridge-history";
 import {
   CURRENT_MCP_PROTOCOL,
   LEGACY_MCP_PROTOCOL,
   McpClient,
   McpClientError,
+  extractSimpleSchemaFields,
   getScriptExecutionDetails,
   getTransportSecurityInfo,
   isScriptExecutionTool,
   isWriteLikeTool,
   type McpTool,
   type ProtocolMode,
+  type SimpleSchemaField,
 } from "@/lib/mcp/client";
-import type { McpSession } from "@/lib/mcp/session";
 import { findDeviceInfoTool, findPluginTool } from "@/lib/mcp/device-info";
-import {
-  getTestProviders,
-  type TestMcpProvider,
-} from "@/lib/dev/test-providers";
+import type { McpSession } from "@/lib/mcp/session";
+import { isRecord } from "@/lib/shared/guards";
+import { copyTextToClipboard } from "@/lib/studio/clipboard";
 
-const C = {
-  bg: "#09100E",
-  panel: "#111B18",
-  panel2: "#17231F",
-  line: "#263630",
-  lime: "#C6F36A",
-  text: "#F2F5EF",
-  muted: "#96A69D",
-  cyan: "#79D6C8",
-  orange: "#F3B66D",
-  red: "#FF8379",
-};
-
-type Props = {
+export type McpBridgePanelProps = {
   visible: boolean;
   refreshSignal?: number;
   onBridgeReady?: (ready: boolean) => void;
   onDeviceInfo?: (result: unknown) => void;
+  onDeviceInfoUpdated?: (result: unknown) => void;
   onSessionChanged?: (session: McpSession | null) => void;
+  onPluginsRefreshingChange?: (refreshing: boolean) => void;
+  onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
 };
+
+type DiscoveryOutcome = {
+  client: McpClient;
+  tools: McpTool[];
+  mode: ProtocolMode;
+  protocolVersion: string;
+};
+
+type StatusTone = "muted" | "warn" | "error" | "ok";
 
 const testProviders = getTestProviders();
 const defaultTestMcp =
   testProviders?.mcp.find((provider) => provider.default) ?? testProviders?.mcp[0];
 
-function format(value: unknown): string {
+function formatJson(value: unknown): string {
   try {
     return JSON.stringify(value, null, 2);
   } catch {
@@ -62,78 +82,213 @@ function format(value: unknown): string {
 
 function defaultArguments(tool: McpTool): Record<string, unknown> {
   const schema = tool.inputSchema;
-  const properties = schema.properties && typeof schema.properties === "object"
-    ? schema.properties as Record<string, unknown>
-    : {};
-  const required = Array.isArray(schema.required) ? schema.required.filter((item): item is string => typeof item === "string") : [];
+  const properties = isRecord(schema.properties) ? schema.properties : {};
+  const required = Array.isArray(schema.required)
+    ? schema.required.filter((item): item is string => typeof item === "string")
+    : [];
   const result: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(properties)) {
-    if (!required.includes(key) || !raw || typeof raw !== "object") continue;
-    const field = raw as Record<string, unknown>;
-    if (field.default !== undefined) result[key] = field.default;
-    else if (field.type === "string") result[key] = "";
-    else if (field.type === "integer" || field.type === "number") result[key] = 0;
-    else if (field.type === "boolean") result[key] = false;
-    else if (field.type === "array") result[key] = [];
-    else if (field.type === "object") result[key] = {};
+    if (!isRecord(raw)) continue;
+    if (raw.default !== undefined) {
+      result[key] = raw.default;
+      continue;
+    }
+    if (!required.includes(key)) continue;
+    if (raw.type === "string") result[key] = "";
+    else if (raw.type === "integer" || raw.type === "number") result[key] = 0;
+    else if (raw.type === "boolean") result[key] = false;
+    else if (raw.type === "array") result[key] = [];
+    else if (raw.type === "object") result[key] = {};
   }
   return result;
 }
 
 function isRecordResultError(value: unknown): boolean {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value) && "isError" in value && (value as { isError?: unknown }).isError === true);
+  return isRecord(value) && value.isError === true;
 }
 
-function StatusMessage({ children, tone = "muted" }: { children: string; tone?: "muted" | "warn" | "error" | "ok" }) {
-  const color = tone === "error" ? C.red : tone === "warn" ? C.orange : tone === "ok" ? C.lime : C.muted;
-  return <Text style={[styles.status, { color }]}>{children}</Text>;
+function isMultilineStringField(name: string): boolean {
+  return /(?:script|code|content|source|body|text|message|html)/i.test(name);
 }
 
-type DiscoveryOutcome = {
-  client: McpClient;
-  tools: McpTool[];
-  mode: ProtocolMode;
-  protocolVersion: string;
-};
+function parseJsonObjectSafe(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function buildJsonFromForm(
+  base: Record<string, unknown>,
+  fields: SimpleSchemaField[],
+  draft: Record<string, string | boolean>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...base };
+  for (const field of fields) {
+    const raw = draft[field.name];
+    if (field.type === "boolean") {
+      if (typeof raw === "boolean") {
+        next[field.name] = raw;
+      } else if (field.required) {
+        next[field.name] = false;
+      } else {
+        delete next[field.name];
+      }
+      continue;
+    }
+
+    const text = typeof raw === "string" ? raw : "";
+    if (field.type === "number" || field.type === "integer") {
+      if (text.trim() === "") {
+        if (field.required) next[field.name] = 0;
+        else delete next[field.name];
+      } else {
+        const parsed = Number(text);
+        if (Number.isFinite(parsed)) {
+          next[field.name] = field.type === "integer" ? Math.round(parsed) : parsed;
+        }
+      }
+      continue;
+    }
+
+    if (field.type === "enum") {
+      if (text === "" && !field.required) {
+        delete next[field.name];
+      } else {
+        const matched = field.enumValues?.find((val) => String(val) === text);
+        next[field.name] = matched !== undefined ? matched : text;
+      }
+      continue;
+    }
+
+    // string
+    if (text === "" && !field.required && field.defaultValue === undefined) {
+      delete next[field.name];
+    } else {
+      next[field.name] = text;
+    }
+  }
+  return next;
+}
+
+function extractFormDraft(
+  source: Record<string, unknown>,
+  fields: SimpleSchemaField[],
+): Record<string, string | boolean> {
+  const draft: Record<string, string | boolean> = {};
+  for (const field of fields) {
+    const value = source[field.name] ?? field.defaultValue;
+    if (field.type === "boolean") {
+      draft[field.name] = Boolean(value);
+    } else if (value === undefined || value === null) {
+      draft[field.name] = "";
+    } else {
+      draft[field.name] = String(value);
+    }
+  }
+  return draft;
+}
+
+function InlineAlert({ message, tone }: { message: string; tone: StatusTone }) {
+  const palette =
+    tone === "error"
+      ? { fg: STUDIO_COLORS.danger, bg: STUDIO_COLORS.dangerSoft, border: STUDIO_COLORS.dangerBorder, icon: "alert-circle" as const }
+      : tone === "warn"
+        ? { fg: STUDIO_COLORS.warn, bg: STUDIO_COLORS.warnSoft, border: STUDIO_COLORS.warnBorder, icon: "alert-triangle" as const }
+        : tone === "ok"
+          ? { fg: STUDIO_COLORS.accent, bg: STUDIO_COLORS.accentSoft, border: STUDIO_COLORS.borderAccent, icon: "check-circle" as const }
+          : { fg: STUDIO_COLORS.textSecondary, bg: STUDIO_COLORS.surfaceElevated, border: STUDIO_COLORS.border, icon: "info" as const };
+
+  return (
+    <View style={[s.alertBox, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+      <Feather name={palette.icon} size={14} color={palette.fg} style={{ marginTop: 2 }} />
+      <AppText style={[s.alertText, { color: palette.fg }]}>{message}</AppText>
+    </View>
+  );
+}
 
 export function McpBridgePanel({
   visible,
   refreshSignal,
   onBridgeReady,
   onDeviceInfo,
+  onDeviceInfoUpdated,
   onSessionChanged,
-}: Props) {
+  onPluginsRefreshingChange,
+  onNotice,
+}: McpBridgePanelProps) {
   const [endpoint, setEndpoint] = useState(defaultTestMcp?.endpoint ?? "");
   const [token, setToken] = useState(defaultTestMcp?.token ?? "");
+  const [showToken, setShowToken] = useState(false);
   const [mode, setMode] = useState<ProtocolMode>(defaultTestMcp?.mode ?? "modern");
   const [protocolVersion, setProtocolVersion] = useState(
     defaultTestMcp?.protocolVersion ?? CURRENT_MCP_PROTOCOL,
   );
+  const [history, setHistory] = useState<string[]>([]);
   const [activeClient, setActiveClient] = useState<McpClient | null>(null);
   const [activeMode, setActiveMode] = useState<ProtocolMode>("modern");
   const [activeVersion, setActiveVersion] = useState(CURRENT_MCP_PROTOCOL);
   const [tools, setTools] = useState<McpTool[]>([]);
   const [selectedToolName, setSelectedToolName] = useState("");
   const [argsText, setArgsText] = useState("{}");
+  const [formDraft, setFormDraft] = useState<Record<string, string | boolean>>({});
+  const [argInputMode, setArgInputMode] = useState<"form" | "json">("form");
   const [busy, setBusy] = useState(false);
   const [autoConnecting, setAutoConnecting] = useState(false);
   const [status, setStatus] = useState("");
-  const [statusTone, setStatusTone] = useState<"muted" | "warn" | "error" | "ok">("muted");
+  const [statusTone, setStatusTone] = useState<StatusTone>("muted");
   const [lastResult, setLastResult] = useState<unknown>(null);
-  const [pluginsRefreshing, setPluginsRefreshing] = useState(false);
+
   const autoStartedRef = useRef(false);
   const lastRefreshRef = useRef(refreshSignal ?? 0);
+  const connectSeqRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const selectedTool = useMemo(() => tools.find((tool) => tool.name === selectedToolName), [tools, selectedToolName]);
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadBridgeHistory().then((items) => {
+      if (mountedRef.current) setHistory(items);
+    });
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const selectedTool = useMemo(
+    () => tools.find((tool) => tool.name === selectedToolName) ?? null,
+    [tools, selectedToolName],
+  );
+
+  const schemaAnalysis = useMemo(
+    () => (selectedTool ? extractSimpleSchemaFields(selectedTool) : { fields: [], hasComplexFields: false }),
+    [selectedTool],
+  );
+
   const toolOptions = useMemo(
-    () => tools.map((tool) => ({ value: tool.name, label: tool.name, description: tool.description || "未提供描述", mono: true })),
+    () =>
+      tools.map((tool) => ({
+        value: tool.name,
+        label: tool.name,
+        description: tool.description || "未提供描述",
+        mono: true,
+      })),
     [tools],
   );
+
   const presetOptions = useMemo(
-    () => (testProviders?.mcp ?? []).map((provider) => ({ value: provider.id, label: provider.name, description: provider.endpoint })),
+    () =>
+      (testProviders?.mcp ?? []).map((provider) => ({
+        value: provider.id,
+        label: provider.name,
+        description: provider.endpoint,
+      })),
     [],
   );
+
   const activePresetId = testProviders?.mcp.find((provider) => provider.endpoint === endpoint)?.id;
+
   const transportPreview = useMemo(() => {
     if (!endpoint.trim()) return null;
     try {
@@ -143,24 +298,56 @@ export function McpBridgePanel({
     }
   }, [endpoint, token]);
 
+  const emitDeviceInfo = (result: unknown) => {
+    onDeviceInfo?.(result);
+    onDeviceInfoUpdated?.(result);
+  };
+
   const invalidateConnection = () => {
+    connectSeqRef.current += 1;
     setActiveClient(null);
     setTools([]);
     setSelectedToolName("");
     setLastResult(null);
+    onPluginsRefreshingChange?.(false);
     onBridgeReady?.(false);
     onSessionChanged?.(null);
   };
 
-  const applyTestProvider = (provider: TestMcpProvider) => {
-    setEndpoint(provider.endpoint);
-    setToken(provider.token ?? "");
-    setMode(provider.mode ?? "modern");
-    setProtocolVersion(provider.protocolVersion ?? CURRENT_MCP_PROTOCOL);
-    invalidateConnection();
-    setStatus(`已选择预设：${provider.name}，正在自动连接…`);
-    setStatusTone("muted");
-    void discover(provider.endpoint, provider.token ?? "", provider.mode ?? "modern", provider.protocolVersion ?? CURRENT_MCP_PROTOCOL);
+  const refreshDeviceInformation = async (
+    client: McpClient,
+    availableTools: McpTool[],
+    currentMode: ProtocolMode,
+    currentVersion: string,
+    seq: number,
+  ) => {
+    const candidates = [findDeviceInfoTool(availableTools), findPluginTool(availableTools)].filter(
+      Boolean,
+    ) as McpTool[];
+    if (!candidates.length) {
+      if (mountedRef.current && connectSeqRef.current === seq) {
+        setStatus("已连接；Bridge 未暴露 device_info 或插件清单工具，插件状态保持未知。");
+        setStatusTone("warn");
+      }
+      return;
+    }
+    onPluginsRefreshingChange?.(true);
+    try {
+      for (const tool of candidates) {
+        if (!mountedRef.current || connectSeqRef.current !== seq) return;
+        try {
+          const result = await client.callTool(tool, {}, currentMode, currentVersion);
+          if (!mountedRef.current || connectSeqRef.current !== seq) return;
+          emitDeviceInfo(result);
+        } catch {
+          // Best-effort read-only probe.
+        }
+      }
+    } finally {
+      if (mountedRef.current && connectSeqRef.current === seq) {
+        onPluginsRefreshingChange?.(false);
+      }
+    }
   };
 
   const discover = async (
@@ -174,10 +361,16 @@ export function McpBridgePanel({
       setStatusTone("warn");
       return null;
     }
+
+    const seq = ++connectSeqRef.current;
     setBusy(true);
     setStatus("");
+
     try {
-      const attempt = async (attemptMode: ProtocolMode, version: string): Promise<DiscoveryOutcome | null> => {
+      const attempt = async (
+        attemptMode: ProtocolMode,
+        version: string,
+      ): Promise<DiscoveryOutcome | null> => {
         const client = new McpClient({ endpoint: targetEndpoint, bearerToken: targetToken });
         try {
           const discovered = await client.listTools(attemptMode, version);
@@ -205,79 +398,118 @@ export function McpBridgePanel({
         if (!legacyPossible) throw error;
         outcome = await attempt("legacy", LEGACY_MCP_PROTOCOL);
       }
-      if (!outcome) return null;
+
+      if (!mountedRef.current || connectSeqRef.current !== seq || !outcome) {
+        return null;
+      }
+
+      const resolvedVersion =
+        outcome.mode === "legacy" ? LEGACY_MCP_PROTOCOL : outcome.protocolVersion;
 
       setActiveClient(outcome.client);
       setActiveMode(outcome.mode);
-      setActiveVersion(
-        outcome.mode === "legacy" ? LEGACY_MCP_PROTOCOL : outcome.protocolVersion,
-      );
+      setActiveVersion(resolvedVersion);
       setTools(outcome.tools);
       setSelectedToolName("");
       setLastResult(null);
       setMode(outcome.mode);
-      setProtocolVersion(outcome.mode === "legacy" ? LEGACY_MCP_PROTOCOL : outcome.protocolVersion);
-      setStatus(`Bridge 已连接；发现 ${outcome.tools.length} 个工具。`);
+      setProtocolVersion(resolvedVersion);
+      setStatus(`Bridge 已连接 · 发现 ${outcome.tools.length} 个工具`);
       setStatusTone("ok");
+
       onBridgeReady?.(true);
       onSessionChanged?.({
         client: outcome.client,
         tools: outcome.tools,
         mode: outcome.mode,
-        protocolVersion:
-          outcome.mode === "legacy" ? LEGACY_MCP_PROTOCOL : outcome.protocolVersion,
+        protocolVersion: resolvedVersion,
         endpoint: outcome.client.endpoint,
       });
-      void refreshDeviceInformation(outcome.client, outcome.tools, outcome.mode, outcome.protocolVersion);
+
+      void rememberBridgeEndpoint(outcome.client.endpoint).then((nextHistory) => {
+        if (mountedRef.current) setHistory(nextHistory);
+      });
+
+      void refreshDeviceInformation(
+        outcome.client,
+        outcome.tools,
+        outcome.mode,
+        resolvedVersion,
+        seq,
+      );
       return outcome;
     } catch (error) {
-      const message = error instanceof McpClientError
-        ? error.message
-        : error instanceof Error
+      if (!mountedRef.current || connectSeqRef.current !== seq) return null;
+      const message =
+        error instanceof McpClientError
           ? error.message
-          : "MCP Bridge 请求失败。";
+          : error instanceof Error
+            ? error.message
+            : "MCP Bridge 请求失败。";
       setStatus(`连接失败：${message}`);
       setStatusTone("error");
       onBridgeReady?.(false);
       onSessionChanged?.(null);
       return null;
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const refreshDeviceInformation = async (
-    client: McpClient,
-    availableTools: McpTool[],
-    currentMode: ProtocolMode,
-    currentVersion: string,
-  ) => {
-    const candidates = [findDeviceInfoTool(availableTools), findPluginTool(availableTools)].filter(Boolean) as McpTool[];
-    if (!candidates.length) {
-      setStatus("已连接；Bridge 没有提供 device_info 或插件清单工具，插件状态保持未知。");
-      setStatusTone("warn");
-      return;
-    }
-    setPluginsRefreshing(true);
-    try {
-      for (const tool of candidates) {
-        try {
-          const result = await client.callTool(tool, {}, currentMode, currentVersion);
-          onDeviceInfo?.(result);
-        } catch {
-          // A read-only probe is best-effort; keep the connection usable.
-        }
+      if (mountedRef.current && connectSeqRef.current === seq) {
+        setBusy(false);
       }
-    } finally {
-      setPluginsRefreshing(false);
     }
   };
 
-  // Latest callbacks/state for the mount-only and signal-driven effects below:
-  // they must not re-run on every render, but must never call stale closures.
-  const latestRef = useRef({ discover, refreshDeviceInformation, activeClient, tools, activeMode, activeVersion });
+  const applyTestProvider = (provider: TestMcpProvider) => {
+    setEndpoint(provider.endpoint);
+    setToken(provider.token ?? "");
+    setMode(provider.mode ?? "modern");
+    setProtocolVersion(provider.protocolVersion ?? CURRENT_MCP_PROTOCOL);
+    invalidateConnection();
+    setStatus(`已选择预设「${provider.name}」，正在连接…`);
+    setStatusTone("muted");
+    void discover(
+      provider.endpoint,
+      provider.token ?? "",
+      provider.mode ?? "modern",
+      provider.protocolVersion ?? CURRENT_MCP_PROTOCOL,
+    );
+  };
+
+  const applyHistoryEndpoint = (savedEndpoint: string) => {
+    const matchedPreset = testProviders?.mcp.find((item) => item.endpoint === savedEndpoint);
+    const nextToken = matchedPreset?.token ?? "";
+    const nextMode = matchedPreset?.mode ?? "modern";
+    const nextVersion = matchedPreset?.protocolVersion ?? CURRENT_MCP_PROTOCOL;
+    setEndpoint(savedEndpoint);
+    setToken(nextToken);
+    setMode(nextMode);
+    setProtocolVersion(nextVersion);
+    invalidateConnection();
+    void discover(savedEndpoint, nextToken, nextMode, nextVersion);
+  };
+
+  const deleteHistoryItem = (target: string) => {
+    void removeBridgeEndpoint(target).then((next) => {
+      if (mountedRef.current) setHistory(next);
+    });
+  };
+
+  const latestRef = useRef({
+    discover,
+    refreshDeviceInformation,
+    activeClient,
+    tools,
+    activeMode,
+    activeVersion,
+  });
   useEffect(() => {
-    latestRef.current = { discover, refreshDeviceInformation, activeClient, tools, activeMode, activeVersion };
+    latestRef.current = {
+      discover,
+      refreshDeviceInformation,
+      activeClient,
+      tools,
+      activeMode,
+      activeVersion,
+    };
   });
 
   useEffect(() => {
@@ -285,30 +517,75 @@ export function McpBridgePanel({
     autoStartedRef.current = true;
     const timer = setTimeout(() => {
       if (!defaultTestMcp?.endpoint) {
-        setStatus("未配置默认 Bridge。请选择预设或填写地址。");
-        setStatusTone("muted");
+        if (mountedRef.current) {
+          setStatus("未配置默认 Bridge，请选择历史地址或输入 Streamable HTTP 地址。");
+          setStatusTone("muted");
+        }
         return;
       }
       setAutoConnecting(true);
-      void latestRef.current.discover(
-        defaultTestMcp.endpoint,
-        defaultTestMcp.token ?? "",
-        defaultTestMcp.mode ?? "modern",
-        defaultTestMcp.protocolVersion ?? CURRENT_MCP_PROTOCOL,
-      ).finally(() => setAutoConnecting(false));
+      void latestRef.current
+        .discover(
+          defaultTestMcp.endpoint,
+          defaultTestMcp.token ?? "",
+          defaultTestMcp.mode ?? "modern",
+          defaultTestMcp.protocolVersion ?? CURRENT_MCP_PROTOCOL,
+        )
+        .finally(() => {
+          if (mountedRef.current) setAutoConnecting(false);
+        });
     }, 350);
     return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
-    if (refreshSignal === undefined) return;
-    if (refreshSignal === lastRefreshRef.current) return;
+    if (refreshSignal === undefined || refreshSignal === lastRefreshRef.current) return;
     lastRefreshRef.current = refreshSignal;
     const latest = latestRef.current;
     if (latest.activeClient) {
-      void latest.refreshDeviceInformation(latest.activeClient, latest.tools, latest.activeMode, latest.activeVersion);
+      void latest.refreshDeviceInformation(
+        latest.activeClient,
+        latest.tools,
+        latest.activeMode,
+        latest.activeVersion,
+        connectSeqRef.current,
+      );
     }
   }, [refreshSignal]);
+
+  const selectTool = (name: string) => {
+    const tool = tools.find((item) => item.name === name);
+    if (!tool) return;
+    const defaults = defaultArguments(tool);
+    const analysis = extractSimpleSchemaFields(tool);
+    setSelectedToolName(tool.name);
+    setArgsText(formatJson(defaults));
+    setFormDraft(extractFormDraft(defaults, analysis.fields));
+    setArgInputMode(analysis.fields.length > 0 && !analysis.hasComplexFields ? "form" : "json");
+    setLastResult(null);
+  };
+
+  const updateFormField = (fieldName: string, value: string | boolean) => {
+    const nextDraft = { ...formDraft, [fieldName]: value };
+    setFormDraft(nextDraft);
+    const baseObj = parseJsonObjectSafe(argsText) ?? {};
+    const nextArgs = buildJsonFromForm(baseObj, schemaAnalysis.fields, nextDraft);
+    setArgsText(formatJson(nextArgs));
+  };
+
+  const switchInputMode = (nextMode: "form" | "json") => {
+    if (nextMode === argInputMode) return;
+    if (nextMode === "form") {
+      const parsed = parseJsonObjectSafe(argsText);
+      if (!parsed) {
+        setStatus("当前 JSON 格式无效，修正后才能切换回表单视图。");
+        setStatusTone("warn");
+        return;
+      }
+      setFormDraft(extractFormDraft(parsed, schemaAnalysis.fields));
+    }
+    setArgInputMode(nextMode);
+  };
 
   const callToolDirect = async () => {
     if (!activeClient || !selectedTool) {
@@ -316,21 +593,14 @@ export function McpBridgePanel({
       setStatusTone("warn");
       return;
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(argsText);
-    } catch {
-      setStatus("参数必须是有效 JSON。");
-      setStatusTone("error");
-      return;
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      setStatus("工具参数必须是 JSON 对象。");
+    const parsed = parseJsonObjectSafe(argsText);
+    if (!parsed) {
+      setStatus("工具参数必须是有效的 JSON 对象。");
       setStatusTone("error");
       return;
     }
     if (isScriptExecutionTool(selectedTool.name)) {
-      const details = getScriptExecutionDetails(parsed as Record<string, unknown>);
+      const details = getScriptExecutionDetails(parsed);
       const fileTool = /file/i.test(selectedTool.name);
       if (!details.script || (fileTool && !details.path)) {
         setStatus(
@@ -343,48 +613,64 @@ export function McpBridgePanel({
       }
     }
 
+    const seq = connectSeqRef.current;
     setBusy(true);
     setStatus("");
     setLastResult(null);
     try {
       const result = await activeClient.callTool(
         selectedTool,
-        parsed as Record<string, unknown>,
+        parsed,
         activeMode,
         activeVersion,
       );
+      if (!mountedRef.current || connectSeqRef.current !== seq) return;
       setLastResult(result);
-      setStatus(isRecordResultError(result) ? "工具返回错误结果。" : "工具调用完成。");
-      setStatusTone(isRecordResultError(result) ? "error" : "ok");
-      if (/device[_-]?info|plugin/i.test(selectedTool.name) && !isRecordResultError(result)) {
-        onDeviceInfo?.(result);
+      const hasError = isRecordResultError(result);
+      setStatus(hasError ? "工具返回错误结果。" : `已执行 ${selectedTool.name}`);
+      setStatusTone(hasError ? "error" : "ok");
+      if (/device[_-]?info|plugin/i.test(selectedTool.name) && !hasError) {
+        emitDeviceInfo(result);
       }
     } catch (error) {
+      if (!mountedRef.current || connectSeqRef.current !== seq) return;
       setStatus(error instanceof Error ? error.message : "MCP 工具调用失败。");
       setStatusTone("error");
     } finally {
-      setBusy(false);
+      if (mountedRef.current && connectSeqRef.current === seq) {
+        setBusy(false);
+      }
     }
+  };
+
+  const copyResponse = async () => {
+    if (lastResult === null) return;
+    const ok = await copyTextToClipboard(formatJson(lastResult));
+    onNotice?.(
+      ok ? "已复制工具返回结果。" : "当前环境无法写入系统剪贴板，请长按文本复制。",
+      ok ? "success" : "warn",
+    );
   };
 
   if (!visible) return null;
 
   return (
-    <>
-      <View style={styles.sectionHead}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.eyebrow}>DEVICE BRIDGE</Text>
-          <Text style={styles.sectionTitle}>MCP 连接与工具</Text>
-        </View>
-        <Text style={styles.smallMuted}>
-          {activeClient ? "已连接" : autoConnecting ? "自动连接中…" : "未连接"}
-        </Text>
-      </View>
-
-      <View style={styles.card}>
+    <View style={s.stack}>
+      <StudioCard
+        eyebrow="MCP CONNECTION"
+        title="Bridge 连接与工具发现"
+        subtitle="自动发现工具与设备信息，手动调用直接发送"
+        right={
+          <StatusBadge
+            dot
+            tone={activeClient ? "online" : autoConnecting ? "warn" : "offline"}
+            label={activeClient ? "已连接" : autoConnecting ? "连接中…" : "未连接"}
+          />
+        }
+      >
         {testProviders?.mcp.length ? (
           <Select
-            label="Bridge 预设"
+            label="开发测试预设"
             title="选择 Bridge 预设"
             value={activePresetId}
             options={presetOptions}
@@ -395,141 +681,548 @@ export function McpBridgePanel({
             }}
           />
         ) : null}
-        <Text style={styles.label}>Streamable HTTP 地址</Text>
-        <TextInput
-          value={endpoint}
-          onChangeText={(value) => { setEndpoint(value); invalidateConnection(); }}
-          placeholder="http://192.168.1.6:9637/mcp"
-          placeholderTextColor="#65766E"
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          style={styles.input}
-        />
-        <Text style={styles.label}>Bearer token（可选）</Text>
-        <TextInput
-          value={token}
-          onChangeText={(value) => { setToken(value); invalidateConnection(); }}
-          placeholder="留空表示 Bridge 不需要认证"
-          placeholderTextColor="#65766E"
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
-          style={styles.input}
-        />
-        {transportPreview?.requiresExplicitAck && transportPreview.warningMessage ? (
-          <StatusMessage tone={transportPreview.hasBearerToken ? "error" : "warn"}>
-            {transportPreview.warningMessage}
-          </StatusMessage>
-        ) : null}
-        <View style={styles.choiceRow}>
-          <TouchableOpacity onPress={() => setMode("modern")} style={[styles.choice, mode === "modern" && styles.choiceActive]}>
-            <Text style={[styles.choiceText, mode === "modern" && styles.choiceTextActive]}>现代</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setMode("legacy")} style={[styles.choice, mode === "legacy" && styles.choiceActive]}>
-            <Text style={[styles.choiceText, mode === "legacy" && styles.choiceTextActive]}>旧版 initialize</Text>
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => void discover()} disabled={busy} style={styles.primaryChoice}>
-            {busy ? <ActivityIndicator color={C.bg} size="small" /> : <Text style={styles.primaryChoiceText}>{activeClient ? "重新连接" : "立即连接"}</Text>}
-          </TouchableOpacity>
+
+        <View style={s.fieldGroup}>
+          <AppText style={s.label}>Streamable HTTP 地址</AppText>
+          <AppTextInput
+            value={endpoint}
+            onChangeText={(value) => {
+              setEndpoint(value);
+              invalidateConnection();
+            }}
+            placeholder="http://192.168.1.6:9637/mcp"
+            placeholderTextColor={STUDIO_COLORS.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            style={s.input}
+          />
         </View>
-        <Text style={styles.smallMuted}>
-          连接后自动读取工具清单和设备信息；调用工具不再逐次确认。发现与读取不会修改设备。
-        </Text>
-      </View>
 
-      {status ? <StatusMessage tone={statusTone}>{status}</StatusMessage> : null}
-
-      {activeClient ? (
-        <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.eyebrow}>PLUGIN PROBE</Text>
-              <Text style={styles.cardTitle}>设备信息与插件</Text>
+        {history.length > 0 ? (
+          <View style={s.historyBlock}>
+            <AppText style={s.historyLabel}>最近连接（仅存地址，不保存 Token）</AppText>
+            <View style={s.historyChips}>
+              {history.map((item) => {
+                const isCurrent = item === endpoint.trim().replace(/\/$/, "");
+                return (
+                  <View
+                    key={item}
+                    style={[s.historyChip, isCurrent && s.historyChipActive]}
+                  >
+                    <Pressable
+                      onPress={() => applyHistoryEndpoint(item)}
+                      style={s.historyChipMain}
+                      accessibilityRole="button"
+                      accessibilityLabel={`连接到 ${item}`}
+                    >
+                      <Feather
+                        name="clock"
+                        size={12}
+                        color={isCurrent ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted}
+                      />
+                      <AppText
+                        style={[s.historyChipText, isCurrent && s.historyChipTextActive]}
+                        numberOfLines={1}
+                      >
+                        {item.replace(/^https?:\/\//, "")}
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => deleteHistoryItem(item)}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel={`移除历史地址 ${item}`}
+                      style={s.historyDeleteBtn}
+                    >
+                      <Feather name="x" size={12} color={STUDIO_COLORS.textMuted} />
+                    </Pressable>
+                  </View>
+                );
+              })}
             </View>
-            <TouchableOpacity
-              onPress={() => void refreshDeviceInformation(activeClient, tools, activeMode, activeVersion)}
-              disabled={pluginsRefreshing}
-              style={styles.secondaryButton}
-            >
-              {pluginsRefreshing ? <ActivityIndicator color={C.lime} size="small" /> : <Text style={styles.secondaryText}>刷新状态</Text>}
-            </TouchableOpacity>
           </View>
-          <Text style={styles.smallMuted}>
-            只有 Bridge 明确返回插件字段时才会更新插件清单；没有返回时保持“未知”，不会猜测。
-          </Text>
-        </View>
-      ) : null}
+        ) : null}
 
-      {tools.length ? (
-        <View style={styles.card}>
-          <View style={styles.rowBetween}>
-            <Text style={styles.eyebrow}>DISCOVERED TOOLS</Text>
-            <Text style={styles.smallMuted}>{tools.length} 项</Text>
+        <View style={s.fieldGroup}>
+          <AppText style={s.label}>Bearer Token（可选 · 仅驻留内存）</AppText>
+          <View style={s.tokenRow}>
+            <AppTextInput
+              value={token}
+              onChangeText={(value) => {
+                setToken(value);
+                invalidateConnection();
+              }}
+              placeholder="留空表示 Bridge 无需认证"
+              placeholderTextColor={STUDIO_COLORS.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry={!showToken}
+              style={[s.input, { flex: 1 }]}
+            />
+            <StudioButton
+              variant="ghost"
+              size="md"
+              icon={showToken ? "eye-off" : "eye"}
+              accessibilityLabel={showToken ? "隐藏 Token" : "显示 Token"}
+              onPress={() => setShowToken((prev) => !prev)}
+            />
           </View>
+        </View>
+
+        {transportPreview?.requiresExplicitAck && transportPreview.warningMessage ? (
+          <InlineAlert
+            message={transportPreview.warningMessage}
+            tone={transportPreview.hasBearerToken ? "error" : "warn"}
+          />
+        ) : null}
+
+        <View style={s.connectRow}>
+          <View style={s.segmented}>
+            <Pressable
+              onPress={() => setMode("modern")}
+              style={[s.segItem, mode === "modern" && s.segItemActive]}
+            >
+              <AppText style={[s.segText, mode === "modern" && s.segTextActive]}>现代</AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => setMode("legacy")}
+              style={[s.segItem, mode === "legacy" && s.segItemActive]}
+            >
+              <AppText style={[s.segText, mode === "legacy" && s.segTextActive]}>旧版</AppText>
+            </Pressable>
+          </View>
+          <StudioButton
+            variant="primary"
+            size="md"
+            icon={activeClient ? "refresh-cw" : "link"}
+            label={activeClient ? "重新连接" : "立即连接"}
+            loading={busy}
+            onPress={() => void discover()}
+            style={{ flex: 1 }}
+          />
+        </View>
+
+        {status ? <InlineAlert message={status} tone={statusTone} /> : null}
+      </StudioCard>
+
+      {tools.length > 0 ? (
+        <StudioCard
+          eyebrow="MCP TOOLS"
+          title="工具调用"
+          subtitle={selectedTool?.description}
+          right={<StatusBadge tone="accent" label={`${tools.length} 个工具`} />}
+        >
           <Select
-            title="选择要调用的工具"
+            title="选择要调用的 MCP 工具"
             value={selectedToolName || undefined}
             options={toolOptions}
             searchable
             mono
-            placeholder={`选择工具（共 ${tools.length} 个，可搜索）`}
-            onChange={(name) => {
-              const tool = tools.find((item) => item.name === name);
-              if (!tool) return;
-              setSelectedToolName(tool.name);
-              setArgsText(format(defaultArguments(tool)));
-              setLastResult(null);
-            }}
+            placeholder={`搜索或选择工具（共 ${tools.length} 项）`}
+            onChange={selectTool}
           />
-        </View>
-      ) : null}
 
-      {selectedTool ? (
-        <View style={styles.card}>
-          <Text style={styles.eyebrow}>PARAMETERS · {selectedTool.name}</Text>
-          <TextInput value={argsText} onChangeText={setArgsText} multiline autoCapitalize="none" autoCorrect={false} spellCheck={false} style={styles.jsonInput} />
-          {isWriteLikeTool(selectedTool.name) ? <StatusMessage tone="warn">该工具可能产生写入或外部副作用，执行后无法自动撤销。</StatusMessage> : null}
-          <TouchableOpacity onPress={() => void callToolDirect()} disabled={busy} style={styles.primaryButton}>
-            {busy ? <ActivityIndicator color={C.bg} /> : <Text style={styles.primaryButtonText}>执行此工具</Text>}
-          </TouchableOpacity>
-        </View>
-      ) : null}
+          {selectedTool ? (
+            <View style={s.toolPanel}>
+              <View style={s.rowBetween}>
+                <AppText style={s.monoTitle} numberOfLines={1}>
+                  {selectedTool.name}
+                </AppText>
+                {schemaAnalysis.fields.length > 0 ? (
+                  <View style={s.segmentedSm}>
+                    <Pressable
+                      onPress={() => switchInputMode("form")}
+                      style={[s.segItemSm, argInputMode === "form" && s.segItemActive]}
+                    >
+                      <AppText style={[s.segTextSm, argInputMode === "form" && s.segTextActive]}>
+                        表单
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => switchInputMode("json")}
+                      style={[s.segItemSm, argInputMode === "json" && s.segItemActive]}
+                    >
+                      <AppText style={[s.segTextSm, argInputMode === "json" && s.segTextActive]}>
+                        JSON
+                      </AppText>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
 
-      {lastResult !== null ? (
-        <View style={styles.card}>
-          <Text style={styles.eyebrow}>BRIDGE RESPONSE</Text>
-          <ScrollView style={{ maxHeight: 260 }}>
-            <Text selectable style={styles.json}>{format(lastResult)}</Text>
-          </ScrollView>
-        </View>
+              {argInputMode === "form" && schemaAnalysis.fields.length > 0 ? (
+                <View style={s.formStack}>
+                  {schemaAnalysis.hasComplexFields ? (
+                    <InlineAlert
+                      message="此工具包含复杂嵌套参数，完整配置可切换至右上角 JSON 视图编辑。"
+                      tone="muted"
+                    />
+                  ) : null}
+                  {schemaAnalysis.fields.map((field) => (
+                    <View key={field.name} style={s.fieldGroup}>
+                      {field.type === "boolean" ? (
+                        <View style={s.switchRow}>
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <AppText style={s.fieldName}>
+                              {field.name}
+                              {field.required ? <AppText style={s.reqMark}> *</AppText> : null}
+                            </AppText>
+                            {field.description ? (
+                              <AppText style={s.fieldDesc}>{field.description}</AppText>
+                            ) : null}
+                          </View>
+                          <Switch
+                            value={Boolean(formDraft[field.name])}
+                            onValueChange={(val) => updateFormField(field.name, val)}
+                            trackColor={{
+                              false: STUDIO_COLORS.surfaceElevated,
+                              true: STUDIO_COLORS.borderAccent,
+                            }}
+                            thumbColor={
+                              formDraft[field.name]
+                                ? STUDIO_COLORS.accent
+                                : STUDIO_COLORS.textMuted
+                            }
+                          />
+                        </View>
+                      ) : field.type === "enum" && field.enumValues ? (
+                        <Select
+                          label={`${field.name}${field.required ? " *" : ""}`}
+                          title={`选择 ${field.name}`}
+                          value={
+                            typeof formDraft[field.name] === "string" && formDraft[field.name] !== ""
+                              ? String(formDraft[field.name])
+                              : undefined
+                          }
+                          options={field.enumValues.map((item) => ({
+                            value: String(item),
+                            label: String(item),
+                            mono: true,
+                          }))}
+                          placeholder={field.description || "请选择…"}
+                          onChange={(val) => updateFormField(field.name, val)}
+                        />
+                      ) : (
+                        <>
+                          <AppText style={s.fieldName}>
+                            {field.name}
+                            {field.required ? <AppText style={s.reqMark}> *</AppText> : null}
+                            <AppText style={s.fieldTypeTag}> · {field.type}</AppText>
+                          </AppText>
+                          {field.description ? (
+                            <AppText style={s.fieldDesc}>{field.description}</AppText>
+                          ) : null}
+                          <AppTextInput
+                            value={typeof formDraft[field.name] === "string" ? String(formDraft[field.name]) : ""}
+                            onChangeText={(val) => updateFormField(field.name, val)}
+                            keyboardType={
+                              field.type === "number" || field.type === "integer"
+                                ? "numeric"
+                                : "default"
+                            }
+                            multiline={
+                              field.type === "string" && isMultilineStringField(field.name)
+                            }
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            placeholder={
+                              field.defaultValue !== undefined
+                                ? `默认：${String(field.defaultValue)}`
+                                : `输入 ${field.name}`
+                            }
+                            placeholderTextColor={STUDIO_COLORS.textMuted}
+                            style={[
+                              s.input,
+                              field.type === "string" &&
+                                isMultilineStringField(field.name) &&
+                                s.multilineInput,
+                            ]}
+                          />
+                        </>
+                      )}
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <AppTextInput
+                  value={argsText}
+                  onChangeText={setArgsText}
+                  multiline
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  spellCheck={false}
+                  placeholder="{}"
+                  placeholderTextColor={STUDIO_COLORS.textMuted}
+                  style={s.jsonInput}
+                />
+              )}
+
+              {isWriteLikeTool(selectedTool.name) ? (
+                <InlineAlert
+                  message="该工具可能产生设备写入、点击或脚本执行副作用，请确认参数后运行。"
+                  tone="warn"
+                />
+              ) : null}
+
+              <StudioButton
+                variant="primary"
+                size="md"
+                icon="play"
+                label={`执行 ${selectedTool.name}`}
+                loading={busy}
+                onPress={() => void callToolDirect()}
+              />
+            </View>
+          ) : null}
+
+          {lastResult !== null ? (
+            <View style={s.responseCard}>
+              <View style={s.rowBetween}>
+                <AppText style={s.eyebrowMuted}>BRIDGE RESPONSE</AppText>
+                <StudioButton
+                  variant="ghost"
+                  size="sm"
+                  icon="copy"
+                  label="复制"
+                  onPress={() => void copyResponse()}
+                />
+              </View>
+              <ScrollView style={s.responseScroll} nestedScrollEnabled>
+                <AppText selectable style={s.codeText}>
+                  {formatJson(lastResult)}
+                </AppText>
+              </ScrollView>
+            </View>
+          ) : null}
+        </StudioCard>
       ) : null}
-    </>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
-  card: { backgroundColor: C.panel, borderColor: C.line, borderWidth: 1, borderRadius: 15, padding: 14, gap: 9 },
-  sectionHead: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", marginBottom: 4, gap: 8 },
-  eyebrow: { color: C.cyan, fontSize: 9, fontWeight: "800", letterSpacing: 1.4, marginBottom: 5 },
-  sectionTitle: { color: C.text, fontSize: 17, fontWeight: "700" },
-  cardTitle: { color: C.text, fontSize: 15, fontWeight: "700" },
-  smallMuted: { color: C.muted, fontSize: 10, lineHeight: 15, flexShrink: 1 },
-  label: { color: C.muted, fontSize: 10, fontWeight: "700" },
-  input: { backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, borderRadius: 9, paddingHorizontal: 11, paddingVertical: 10, color: C.text, fontSize: 12 },
-  choiceRow: { flexDirection: "row", flexWrap: "wrap", gap: 7, alignItems: "center" },
-  choice: { borderWidth: 1, borderColor: C.line, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, maxWidth: "100%" },
-  choiceActive: { borderColor: C.lime + "99", backgroundColor: C.lime + "14" },
-  choiceText: { color: C.muted, fontSize: 10, flexShrink: 1 },
-  choiceTextActive: { color: C.lime, fontWeight: "700" },
-  primaryChoice: { backgroundColor: C.lime, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  primaryChoiceText: { color: C.bg, fontSize: 10, fontWeight: "800" },
-  primaryButton: { alignSelf: "flex-start", backgroundColor: C.lime, borderRadius: 9, paddingHorizontal: 12, paddingVertical: 10, marginTop: 4, minWidth: 120, alignItems: "center" },
-  primaryButtonText: { color: C.bg, fontSize: 10, fontWeight: "800" },
-  secondaryButton: { borderWidth: 1, borderColor: C.lime + "66", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
-  secondaryText: { color: C.lime, fontSize: 10, fontWeight: "700" },
-  status: { backgroundColor: C.panel2, borderWidth: 1, borderColor: C.line, borderRadius: 9, padding: 10, fontSize: 10, lineHeight: 16 },
-  jsonInput: { minHeight: 110, maxHeight: 220, backgroundColor: C.bg, borderWidth: 1, borderColor: C.line, borderRadius: 8, padding: 10, color: C.text, fontFamily: "monospace", fontSize: 10, lineHeight: 15, textAlignVertical: "top" },
-  json: { color: "#C7D2CA", fontFamily: "monospace", fontSize: 9, lineHeight: 14, flexWrap: "wrap" },
-  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+const s = StyleSheet.create({
+  stack: {
+    gap: SPACE.md,
+  },
+  fieldGroup: {
+    gap: 6,
+  },
+  label: {
+    ...TYPO.label,
+    color: STUDIO_COLORS.textSecondary,
+  },
+  input: {
+    minHeight: 42,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    backgroundColor: STUDIO_COLORS.codeBg,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: 10,
+    color: STUDIO_COLORS.text,
+    ...TYPO.body,
+  },
+  multilineInput: {
+    minHeight: 92,
+    fontFamily: MONO_FONT,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlignVertical: "top",
+  },
+  tokenRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+  },
+  historyBlock: {
+    gap: 6,
+  },
+  historyLabel: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textMuted,
+  },
+  historyChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: SPACE.xs + 2,
+  },
+  historyChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    maxWidth: "100%",
+  },
+  historyChipActive: {
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  historyChipMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingLeft: 10,
+    paddingRight: 6,
+    paddingVertical: 6,
+    flexShrink: 1,
+  },
+  historyChipText: {
+    ...TYPO.caption,
+    fontFamily: MONO_FONT,
+    color: STUDIO_COLORS.textSecondary,
+    flexShrink: 1,
+  },
+  historyChipTextActive: {
+    color: STUDIO_COLORS.accent,
+    fontWeight: "600",
+  },
+  historyDeleteBtn: {
+    paddingRight: 8,
+    paddingLeft: 2,
+    paddingVertical: 6,
+  },
+  connectRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+    marginTop: 2,
+  },
+  segmented: {
+    flexDirection: "row",
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    padding: 3,
+  },
+  segItem: {
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: RADIUS.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segmentedSm: {
+    flexDirection: "row",
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    padding: 2,
+  },
+  segItemSm: {
+    minHeight: 28,
+    paddingHorizontal: 10,
+    borderRadius: 6,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segItemActive: {
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  segText: {
+    ...TYPO.buttonSm,
+    color: STUDIO_COLORS.textSecondary,
+  },
+  segTextSm: {
+    ...TYPO.caption,
+    fontWeight: "700",
+    color: STUDIO_COLORS.textSecondary,
+  },
+  segTextActive: {
+    color: STUDIO_COLORS.accent,
+  },
+  alertBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACE.sm,
+    borderWidth: 1,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm + 2,
+  },
+  alertText: {
+    ...TYPO.caption,
+    flex: 1,
+    lineHeight: 17,
+  },
+  toolPanel: {
+    gap: SPACE.md,
+    paddingTop: SPACE.xs,
+    borderTopWidth: 1,
+    borderTopColor: STUDIO_COLORS.border,
+  },
+  rowBetween: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACE.sm,
+  },
+  monoTitle: {
+    ...TYPO.code,
+    fontWeight: "700",
+    color: STUDIO_COLORS.accent,
+    flex: 1,
+  },
+  formStack: {
+    gap: SPACE.md,
+  },
+  switchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACE.md,
+    paddingVertical: 4,
+  },
+  fieldName: {
+    ...TYPO.label,
+    fontFamily: MONO_FONT,
+    color: STUDIO_COLORS.text,
+  },
+  reqMark: {
+    color: STUDIO_COLORS.danger,
+  },
+  fieldTypeTag: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textMuted,
+    fontWeight: "400",
+  },
+  fieldDesc: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textSecondary,
+  },
+  jsonInput: {
+    minHeight: 120,
+    maxHeight: 240,
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    borderRadius: RADIUS.md,
+    padding: SPACE.md,
+    color: STUDIO_COLORS.codeText,
+    ...TYPO.code,
+    textAlignVertical: "top",
+  },
+  responseCard: {
+    backgroundColor: STUDIO_COLORS.codeBg,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    borderRadius: RADIUS.md,
+    padding: SPACE.md,
+    gap: SPACE.sm,
+  },
+  eyebrowMuted: {
+    ...TYPO.eyebrow,
+    color: STUDIO_COLORS.textMuted,
+  },
+  responseScroll: {
+    maxHeight: 260,
+  },
+  codeText: {
+    ...TYPO.code,
+    color: STUDIO_COLORS.codeText,
+  },
 });
