@@ -27,12 +27,7 @@ export const LINEAR_EDITABLE_BLOCK_TYPES = [
   "log",
 ] as const;
 
-export const CONTROL_FLOW_EDITABLE_BLOCK_TYPES = [
-  "if",
-  "forOf",
-  "whileGuard",
-  "tryCatch",
-] as const;
+export const CONTROL_FLOW_EDITABLE_BLOCK_TYPES = ["if", "forOf", "whileGuard", "tryCatch"] as const;
 
 export const EDITABLE_BLOCK_TYPES = [
   ...LINEAR_EDITABLE_BLOCK_TYPES,
@@ -76,9 +71,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     category: "linear",
     editable: true,
     slots: [],
-    fields: [
-      { key: "ms", label: "等待毫秒 (ms)", kind: "number", placeholder: "1000" },
-    ],
+    fields: [{ key: "ms", label: "等待毫秒 (ms)", kind: "number", placeholder: "1000" }],
   },
   back: {
     type: "back",
@@ -178,7 +171,12 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     slots: [],
     fields: [
       { key: "text", label: "要输入的文字", kind: "string", placeholder: "hello" },
-      { key: "id", label: "输入框 ID (可选，留空则填当前输入框)", kind: "string", placeholder: "com.app:id/input" },
+      {
+        key: "id",
+        label: "输入框 ID (可选，留空则填当前输入框)",
+        kind: "string",
+        placeholder: "com.app:id/input",
+      },
       { key: "timeout", label: "查找超时 (ms)", kind: "number", placeholder: "3000" },
     ],
   },
@@ -201,9 +199,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     category: "linear",
     editable: true,
     slots: [],
-    fields: [
-      { key: "message", label: "提示内容", kind: "string", placeholder: "运行到这里" },
-    ],
+    fields: [{ key: "message", label: "提示内容", kind: "string", placeholder: "运行到这里" }],
   },
   log: {
     type: "log",
@@ -212,9 +208,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     category: "linear",
     editable: true,
     slots: [],
-    fields: [
-      { key: "message", label: "日志内容", kind: "string", placeholder: "step" },
-    ],
+    fields: [{ key: "message", label: "日志内容", kind: "string", placeholder: "step" }],
   },
   if: {
     type: "if",
@@ -223,9 +217,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     category: "control",
     editable: true,
     slots: ["body", "else"],
-    fields: [
-      { key: "condition", label: "条件表达式", kind: "string", placeholder: "ready" },
-    ],
+    fields: [{ key: "condition", label: "条件表达式", kind: "string", placeholder: "ready" }],
   },
   forOf: {
     type: "forOf",
@@ -259,9 +251,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     category: "control",
     editable: true,
     slots: ["body", "catch"],
-    fields: [
-      { key: "error", label: "异常变量名", kind: "string", placeholder: "error" },
-    ],
+    fields: [{ key: "error", label: "异常变量名", kind: "string", placeholder: "error" }],
   },
   keepAwake: {
     type: "keepAwake",
@@ -270,9 +260,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     category: "linear",
     editable: true,
     slots: [],
-    fields: [
-      { key: "ms", label: "常亮时长 (ms)", kind: "number", placeholder: "300000" },
-    ],
+    fields: [{ key: "ms", label: "常亮时长 (ms)", kind: "number", placeholder: "300000" }],
   },
   ocr: {
     type: "ocr",
@@ -525,9 +513,7 @@ export function getPathBreadcrumbs(
   project: Project,
   path: BlockListPath,
 ): { label: string; path: BlockListPath }[] {
-  const crumbs: { label: string; path: BlockListPath }[] = [
-    { label: "主流程", path: [] },
-  ];
+  const crumbs: { label: string; path: BlockListPath }[] = [{ label: "主流程", path: [] }];
   let current = project.root;
   const acc: BlockListPath = [];
   for (const step of path) {
@@ -552,8 +538,7 @@ export function addBlockAtPath(
   const next = cloneProject(project);
   const block = createBlock(next, type);
   next.root = resolveSlot(next.root, path, (list) => {
-    const pos =
-      index === undefined ? list.length : Math.max(0, Math.min(index, list.length));
+    const pos = index === undefined ? list.length : Math.max(0, Math.min(index, list.length));
     list.splice(pos, 0, block);
     return list;
   });
@@ -576,11 +561,7 @@ export function duplicateBlockAtPath(
   return next;
 }
 
-export function deleteBlockAtPath(
-  project: Project,
-  path: BlockListPath,
-  blockId: string,
-): Project {
+export function deleteBlockAtPath(project: Project, path: BlockListPath, blockId: string): Project {
   const next = cloneProject(project);
   next.root = resolveSlot(next.root, path, (list) => {
     const filtered = list.filter((b) => b.id !== blockId);
@@ -690,20 +671,12 @@ function sanitizeEditableParams(
     case "if":
       return {
         condition:
-          typeof raw.condition === "string" && raw.condition.trim()
-            ? raw.condition.trim()
-            : "true",
+          typeof raw.condition === "string" && raw.condition.trim() ? raw.condition.trim() : "true",
       };
     case "forOf":
       return {
-        item:
-          typeof raw.item === "string" && raw.item.trim()
-            ? raw.item.trim()
-            : "item",
-        list:
-          typeof raw.list === "string" && raw.list.trim()
-            ? raw.list.trim()
-            : "[]",
+        item: typeof raw.item === "string" && raw.item.trim() ? raw.item.trim() : "item",
+        list: typeof raw.list === "string" && raw.list.trim() ? raw.list.trim() : "[]",
       };
     case "whileGuard": {
       const maxRaw = toInt(raw.max, 10);
@@ -719,10 +692,7 @@ function sanitizeEditableParams(
     }
     case "tryCatch":
       return {
-        error:
-          typeof raw.error === "string" && raw.error.trim()
-            ? raw.error.trim()
-            : "error",
+        error: typeof raw.error === "string" && raw.error.trim() ? raw.error.trim() : "error",
       };
   }
 }
@@ -782,10 +752,18 @@ export function describeBlock(block: Block): {
       detail = `(${Number(p.x1 ?? 500)}, ${Number(p.y1 ?? 1500)}) → (${Number(p.x2 ?? 500)}, ${Number(p.y2 ?? 600)}) · ${Number(p.duration ?? 450)} ms`;
       break;
     case "launchApp":
-      detail = p.packageName ? `启动 ${String(p.packageName)}` : p.appName ? `启动「${String(p.appName)}」` : "未设置应用";
+      detail = p.packageName
+        ? `启动 ${String(p.packageName)}`
+        : p.appName
+          ? `启动「${String(p.appName)}」`
+          : "未设置应用";
       break;
     case "waitForElement": {
-      const target = p.id ? `id("${p.id}")` : p.desc ? `desc("${p.desc}")` : `text("${p.text || "签到"}")`;
+      const target = p.id
+        ? `id("${p.id}")`
+        : p.desc
+          ? `desc("${p.desc}")`
+          : `text("${p.text || "签到"}")`;
       detail = `等待 ${target} · 超时 ${Number(p.timeout ?? 5000)} ms`;
       break;
     }

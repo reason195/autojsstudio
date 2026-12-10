@@ -5,13 +5,7 @@ import { Pressable, StyleSheet, View, type StyleProp, type ViewStyle } from "rea
 import { AppText } from "@/components/ui/app-text";
 import { RADIUS, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 
-export type StatusBadgeTone =
-  | "online"
-  | "offline"
-  | "warn"
-  | "error"
-  | "accent"
-  | "neutral";
+export type StatusBadgeTone = "online" | "offline" | "warn" | "error" | "accent" | "neutral";
 
 export type StatusBadgeProps = {
   label: string;
@@ -23,10 +17,7 @@ export type StatusBadgeProps = {
   style?: StyleProp<ViewStyle>;
 };
 
-const TONE_MAP: Record<
-  StatusBadgeTone,
-  { fg: string; bg: string; border: string; dot: string }
-> = {
+const TONE_MAP: Record<StatusBadgeTone, { fg: string; bg: string; border: string; dot: string }> = {
   online: {
     fg: STUDIO_COLORS.accent,
     bg: STUDIO_COLORS.accentSoft,
@@ -101,10 +92,7 @@ export function StatusBadge({
         hitSlop={6}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel ?? label}
-        style={({ pressed }) => [
-          ...containerStyle,
-          pressed && s.pressed,
-        ]}
+        style={({ pressed }) => [...containerStyle, pressed && s.pressed]}
       >
         {inner}
       </Pressable>

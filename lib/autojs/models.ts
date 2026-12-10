@@ -1,12 +1,5 @@
 export type PluginState = "available" | "missing" | "unknown";
-export type PluginName =
-  | "ocr"
-  | "opencv"
-  | "barcode"
-  | "yolo"
-  | "flow"
-  | "mail"
-  | "docs";
+export type PluginName = "ocr" | "opencv" | "barcode" | "yolo" | "flow" | "mail" | "docs";
 export type DevicePlugins = Record<PluginName, PluginState>;
 
 export const AI_BLOCK_TYPES = [

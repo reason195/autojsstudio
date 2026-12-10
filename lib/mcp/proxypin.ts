@@ -111,15 +111,22 @@ function toFlow(value: unknown): ProxypinFlow | null {
     pickString(value, ["url", "requestUrl", "uri", "path"]) ??
     (request ? pickString(request, ["url", "uri", "path", "requestUrl"]) : undefined) ??
     (() => {
-      const host = pickString(value, ["host", "domain"]) ?? (request ? pickString(request, ["host", "domain"]) : undefined);
+      const host =
+        pickString(value, ["host", "domain"]) ??
+        (request ? pickString(request, ["host", "domain"]) : undefined);
       if (!host) return undefined;
-      const path = pickString(value, ["path", "urlPath"]) ?? (request ? pickString(request, ["path", "urlPath"]) : "") ?? "";
+      const path =
+        pickString(value, ["path", "urlPath"]) ??
+        (request ? pickString(request, ["path", "urlPath"]) : "") ??
+        "";
       return `${host}${path}`;
     })();
   if (!url) return null;
   return {
     id: pickString(value, ["id", "flowId", "requestId", "index"]),
-    method: pickString(value, ["method", "requestMethod"]) ?? (request ? pickString(request, ["method"]) : undefined),
+    method:
+      pickString(value, ["method", "requestMethod"]) ??
+      (request ? pickString(request, ["method"]) : undefined),
     url,
     status:
       pickString(value, ["status", "statusCode", "responseStatus", "code"]) ??
@@ -140,7 +147,14 @@ function findFlowArray(value: unknown, depth = 0): unknown[] | undefined {
     return parsed === value ? undefined : findFlowArray(parsed, depth + 1);
   }
   if (Array.isArray(value)) {
-    if (value.some((item) => isRecord(item) && (pickString(item, ["url", "requestUrl", "uri", "path"]) || pickString(item, ["id", "flowId"])))) {
+    if (
+      value.some(
+        (item) =>
+          isRecord(item) &&
+          (pickString(item, ["url", "requestUrl", "uri", "path"]) ||
+            pickString(item, ["id", "flowId"])),
+      )
+    ) {
       return value;
     }
     for (const item of value) {
@@ -150,7 +164,18 @@ function findFlowArray(value: unknown, depth = 0): unknown[] | undefined {
     return undefined;
   }
   if (!isRecord(value)) return undefined;
-  for (const key of ["flows", "histories", "data", "items", "list", "result", "requests", "content", "structuredContent", "text"]) {
+  for (const key of [
+    "flows",
+    "histories",
+    "data",
+    "items",
+    "list",
+    "result",
+    "requests",
+    "content",
+    "structuredContent",
+    "text",
+  ]) {
     if (Object.prototype.hasOwnProperty.call(value, key)) {
       const nested = findFlowArray(value[key], depth + 1);
       if (nested) return nested;
@@ -169,7 +194,8 @@ export function extractFlows(value: unknown): ProxypinFlow[] {
 export function extractHistories(value: unknown): ProxypinHistory[] {
   const parsed = typeof value === "string" ? parseMcpResult(value) : value;
   const list = findFlowArray(parsed) ?? (Array.isArray(parsed) ? parsed : undefined);
-  const records = list ?? (isRecord(parsed) && Array.isArray(parsed.histories) ? parsed.histories : []);
+  const records =
+    list ?? (isRecord(parsed) && Array.isArray(parsed.histories) ? parsed.histories : []);
   const seen = new Set<string>();
   const result: ProxypinHistory[] = [];
   for (const item of records) {
@@ -209,7 +235,10 @@ function normalizeHeaderEntries(rawHeaders: unknown): [string, string][] {
       const cleanKey = key.trim();
       if (!cleanKey) continue;
       if (Array.isArray(value)) {
-        const joined = value.map((item) => String(item ?? "")).filter(Boolean).join("; ");
+        const joined = value
+          .map((item) => String(item ?? ""))
+          .filter(Boolean)
+          .join("; ");
         entries.push([cleanKey, joined]);
       } else if (value !== undefined && value !== null) {
         entries.push([cleanKey, String(value)]);
@@ -312,13 +341,15 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
       const trimmed = body.trim();
       const looksJson =
         lowerCt.includes("application/json") ||
-        ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
-          (trimmed.startsWith("[") && trimmed.endsWith("]")));
+        (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"));
       if (looksJson) {
         try {
           const parsed: unknown = JSON.parse(trimmed);
           optionsLines.push(`  contentType: ${JSON.stringify(contentType || "application/json")},`);
-          optionsLines.push(`  body: JSON.stringify(${JSON.stringify(parsed, null, 2).replace(/\n/g, "\n  ")}),`);
+          optionsLines.push(
+            `  body: JSON.stringify(${JSON.stringify(parsed, null, 2).replace(/\n/g, "\n  ")}),`,
+          );
         } catch {
           if (contentType) optionsLines.push(`  contentType: ${JSON.stringify(contentType)},`);
           optionsLines.push(`  body: ${JSON.stringify(body)},`);
@@ -331,13 +362,13 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
       }
     } else {
       optionsLines.push(`  contentType: ${JSON.stringify(contentType || "application/json")},`);
-      optionsLines.push(`  body: JSON.stringify(${JSON.stringify(body, null, 2).replace(/\n/g, "\n  ")}),`);
+      optionsLines.push(
+        `  body: JSON.stringify(${JSON.stringify(body, null, 2).replace(/\n/g, "\n  ")}),`,
+      );
     }
   }
 
-  const comments: string[] = [
-    "// 由 ProxyPin 抓包生成的 AutoJs6 (Rhino) http.request 片段",
-  ];
+  const comments: string[] = ["// 由 ProxyPin 抓包生成的 AutoJs6 (Rhino) http.request 片段"];
   if (redactedHeaderNames.length > 0) {
     comments.push(
       `// 注意：敏感请求头（${redactedHeaderNames.join(", ")}）已自动脱敏，运行前请替换为有效凭证`,

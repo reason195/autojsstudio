@@ -48,13 +48,9 @@ function ScriptExportModalContent({
   const [status, setStatus] = useState("");
   const [statusTone, setStatusTone] = useState<ToastTone>("info");
 
-  const payload = useMemo(
-    () => buildExportScriptPayload(project, code),
-    [project, code],
-  );
+  const payload = useMemo(() => buildExportScriptPayload(project, code), [project, code]);
 
-  const activeScript =
-    viewMode === "annotated" ? payload.annotatedScript : payload.previewCode;
+  const activeScript = viewMode === "annotated" ? payload.annotatedScript : payload.previewCode;
   const activeLabel = viewMode === "annotated" ? "含标注脚本" : "纯代码";
   const lines = useMemo(() => activeScript.split("\n"), [activeScript]);
 
@@ -171,12 +167,7 @@ function ScriptExportModalContent({
         </View>
       }
     >
-      <View
-        style={[
-          s.noticeStrip,
-          hasErrors ? s.noticeStripError : s.noticeStripWarn,
-        ]}
-      >
+      <View style={[s.noticeStrip, hasErrors ? s.noticeStripError : s.noticeStripWarn]}>
         <Feather
           name={hasErrors ? "alert-circle" : "alert-triangle"}
           size={15}
@@ -200,9 +191,7 @@ function ScriptExportModalContent({
             accessibilityState={{ selected: viewMode === "annotated" }}
             style={[s.segmentBtn, viewMode === "annotated" && s.segmentBtnActive]}
           >
-            <AppText
-              style={[s.segmentText, viewMode === "annotated" && s.segmentTextActive]}
-            >
+            <AppText style={[s.segmentText, viewMode === "annotated" && s.segmentTextActive]}>
               含验证标注
             </AppText>
           </Pressable>
@@ -212,9 +201,7 @@ function ScriptExportModalContent({
             accessibilityState={{ selected: viewMode === "pure" }}
             style={[s.segmentBtn, viewMode === "pure" && s.segmentBtnActive]}
           >
-            <AppText
-              style={[s.segmentText, viewMode === "pure" && s.segmentTextActive]}
-            >
+            <AppText style={[s.segmentText, viewMode === "pure" && s.segmentTextActive]}>
               仅纯代码
             </AppText>
           </Pressable>
@@ -223,11 +210,7 @@ function ScriptExportModalContent({
       </View>
 
       <View style={s.codeFrame}>
-        <ScrollView
-          style={s.codeScroll}
-          contentContainerStyle={s.codeContent}
-          nestedScrollEnabled
-        >
+        <ScrollView style={s.codeScroll} contentContainerStyle={s.codeContent} nestedScrollEnabled>
           <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}>
             <View style={s.codeGrid}>
               <View style={s.gutter}>
@@ -246,11 +229,7 @@ function ScriptExportModalContent({
       </View>
 
       {status ? (
-        <ToastBanner
-          message={status}
-          tone={statusTone}
-          onDismiss={() => setStatus("")}
-        />
+        <ToastBanner message={status} tone={statusTone} onDismiss={() => setStatus("")} />
       ) : null}
     </SheetModal>
   );

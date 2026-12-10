@@ -49,9 +49,7 @@ export function SheetModal({
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const isCentered = width >= LAYOUT.sheetCenterBreakpoint;
-  const bottomInset = isCentered
-    ? SPACE.lg
-    : Math.max(insets.bottom + SPACE.md, SPACE.xl);
+  const bottomInset = isCentered ? SPACE.lg : Math.max(insets.bottom + SPACE.md, SPACE.xl);
 
   return (
     <Modal

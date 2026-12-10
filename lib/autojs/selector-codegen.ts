@@ -1,7 +1,16 @@
 import type { Block, BlockType } from "./models";
 import type { UiNode } from "../mcp/ui-tree";
 
-export type SelectorKey = "id" | "idMatches" | "text" | "textContains" | "desc" | "descContains" | "className" | "depth" | "indexInParent";
+export type SelectorKey =
+  | "id"
+  | "idMatches"
+  | "text"
+  | "textContains"
+  | "desc"
+  | "descContains"
+  | "className"
+  | "depth"
+  | "indexInParent";
 export type SelectorCond = { key: SelectorKey; value: string | number };
 export type SelectorSpec = SelectorCond[];
 
@@ -49,7 +58,10 @@ export function isVolatileText(s: string): boolean {
 }
 
 export function stableSnippet(raw: string, maxLen = 24): string {
-  const lines = raw.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+  const lines = raw
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   const chosen = lines.find((l) => l.length >= 2) ?? lines[0] ?? raw.trim();
   return chosen.slice(0, maxLen).trimEnd();
 }
@@ -88,7 +100,9 @@ export function matchLocal(spec: SelectorSpec, all: UiNode[]): UiNode[] {
 }
 
 export function selectorToExpr(spec: SelectorSpec): string {
-  return spec.map((c) => `${c.key}(${typeof c.value === "number" ? c.value : q(c.value)})`).join(".");
+  return spec
+    .map((c) => `${c.key}(${typeof c.value === "number" ? c.value : q(c.value)})`)
+    .join(".");
 }
 
 export function selectorToMcpJson(spec: SelectorSpec): Record<string, string | number> {
@@ -122,7 +136,8 @@ function center(node: UiNode): [number, number] {
   const b = node.bounds;
   const w = b.right - b.left;
   const h = b.bottom - b.top;
-  if (w > 0 && h > 0) return [Math.round((b.left + b.right) / 2), Math.round((b.top + b.bottom) / 2)];
+  if (w > 0 && h > 0)
+    return [Math.round((b.left + b.right) / 2), Math.round((b.top + b.bottom) / 2)];
   return node.center;
 }
 
@@ -143,14 +158,32 @@ export function boundsCandidate(node: UiNode): SelectorCandidate {
 /** Selector candidates for a node, sorted by stability score (desc). */
 export function proposeSelectors(target: UiNode, all: UiNode[]): SelectorCandidate[] {
   const compass = clickableCompass(target, all);
-  const drafts: { spec: SelectorSpec; label: string; strategy: SelectorStrategy; base: number; warnings: string[] }[] = [];
+  const drafts: {
+    spec: SelectorSpec;
+    label: string;
+    strategy: SelectorStrategy;
+    base: number;
+    warnings: string[];
+  }[] = [];
   const cls: SelectorCond = { key: "className", value: target.className };
 
   if (target.id) {
     const opaque = OPAQUE_ID_RE.test(shortId(target.id));
-    drafts.push({ spec: [{ key: "id", value: target.id }], label: "ID", strategy: "id", base: opaque ? 85 : 100, warnings: opaque ? ["ID 疑似混淆/动态生成"] : [] });
+    drafts.push({
+      spec: [{ key: "id", value: target.id }],
+      label: "ID",
+      strategy: "id",
+      base: opaque ? 85 : 100,
+      warnings: opaque ? ["ID 疑似混淆/动态生成"] : [],
+    });
     if (target.id.includes("/")) {
-      drafts.push({ spec: [{ key: "idMatches", value: `.*/${escapeRegex(shortId(target.id))}` }], label: "ID 正则", strategy: "id", base: (opaque ? 85 : 100) - 8, warnings: [] });
+      drafts.push({
+        spec: [{ key: "idMatches", value: `.*/${escapeRegex(shortId(target.id))}` }],
+        label: "ID 正则",
+        strategy: "id",
+        base: (opaque ? 85 : 100) - 8,
+        warnings: [],
+      });
     }
   }
   const addTextLike = (raw: string, kind: "text" | "desc") => {
@@ -162,21 +195,46 @@ export function proposeSelectors(target: UiNode, all: UiNode[]): SelectorCandida
     const label = kind === "text" ? "文本" : "描述";
     if (!long) {
       if (kind === "text" && target.className) {
-        drafts.push({ spec: [{ key: "text", value: raw }, cls], label: "文本 + 类名", strategy: "text", base: 90 - pen, warnings: warn });
+        drafts.push({
+          spec: [{ key: "text", value: raw }, cls],
+          label: "文本 + 类名",
+          strategy: "text",
+          base: 90 - pen,
+          warnings: warn,
+        });
       }
-      drafts.push({ spec: [{ key: kind, value: raw }], label, strategy: kind, base: (kind === "text" ? 88 : 86) - pen, warnings: warn });
+      drafts.push({
+        spec: [{ key: kind, value: raw }],
+        label,
+        strategy: kind,
+        base: (kind === "text" ? 88 : 86) - pen,
+        warnings: warn,
+      });
     }
     const snip = stableSnippet(raw);
     if (snip && (long || snip !== raw)) {
-      drafts.push({ spec: [{ key: kind === "text" ? "textContains" : "descContains", value: snip }], label: `${label}包含`, strategy: "contains", base: 84 - pen, warnings: warn });
+      drafts.push({
+        spec: [{ key: kind === "text" ? "textContains" : "descContains", value: snip }],
+        label: `${label}包含`,
+        strategy: "contains",
+        base: 84 - pen,
+        warnings: warn,
+      });
     }
   };
   addTextLike(target.text, "text");
   addTextLike(target.desc, "desc");
   if (target.className) {
     const structure: SelectorSpec = [cls, { key: "depth", value: target.depth }];
-    if (target.indexInParent >= 0) structure.push({ key: "indexInParent", value: target.indexInParent });
-    drafts.push({ spec: structure, label: "结构（类名+深度+序号）", strategy: "structure", base: 55, warnings: ["结构定位易受布局改版影响"] });
+    if (target.indexInParent >= 0)
+      structure.push({ key: "indexInParent", value: target.indexInParent });
+    drafts.push({
+      spec: structure,
+      label: "结构（类名+深度+序号）",
+      strategy: "structure",
+      base: 55,
+      warnings: ["结构定位易受布局改版影响"],
+    });
   }
 
   const out: SelectorCandidate[] = [];
@@ -186,7 +244,12 @@ export function proposeSelectors(target: UiNode, all: UiNode[]): SelectorCandida
     let score = d.base;
     const warnings = [...d.warnings];
     let count = matchLocal(spec, all).length;
-    if (count > 1 && d.strategy !== "structure" && target.className && !spec.some((c) => c.key === "className")) {
+    if (
+      count > 1 &&
+      d.strategy !== "structure" &&
+      target.className &&
+      !spec.some((c) => c.key === "className")
+    ) {
       spec = [...spec, cls];
       score -= 5;
       count = matchLocal(spec, all).length;
@@ -208,14 +271,26 @@ export function proposeSelectors(target: UiNode, all: UiNode[]): SelectorCandida
     if (seen.has(expr)) continue;
     seen.add(expr);
     if (score < 60) warnings.push("稳定性较低");
-    out.push({ spec, expr, label: d.label, strategy: d.strategy, compass: compass || undefined, localCount: count, score: Math.max(0, Math.min(100, score)), warnings });
+    out.push({
+      spec,
+      expr,
+      label: d.label,
+      strategy: d.strategy,
+      compass: compass || undefined,
+      localCount: count,
+      score: Math.max(0, Math.min(100, score)),
+      warnings,
+    });
   }
   out.push(boundsCandidate(target));
   return out.sort((a, b) => b.score - a.score);
 }
 
 /** Apply device ui_find count; device result wins for uniqueness. */
-export function withDeviceCount(c: SelectorCandidate, deviceCount: number | null): SelectorCandidate {
+export function withDeviceCount(
+  c: SelectorCandidate,
+  deviceCount: number | null,
+): SelectorCandidate {
   if (deviceCount === null || c.strategy === "bounds") return c;
   const next = { ...c, deviceCount, warnings: [...c.warnings] };
   if (deviceCount !== 1 && c.localCount === 1) {
@@ -240,7 +315,11 @@ function swipeOf(node?: UiNode, backward = false): [number, number, number, numb
   return backward ? [x, y2, x, y1] : [x, y1, x, y2];
 }
 
-export function generateActionCode(c: SelectorCandidate, action: InspectorAction, opts: ActionOptions = {}): string {
+export function generateActionCode(
+  c: SelectorCandidate,
+  action: InspectorAction,
+  opts: ActionOptions = {},
+): string {
   const t = Math.max(0, Math.round(opts.timeout ?? 3000));
   if (action === "clickPoint" || c.strategy === "bounds" || !c.spec.length) {
     if (action === "swipe" || action === "scrollForward" || action === "scrollBackward") {
@@ -264,7 +343,10 @@ export function generateActionCode(c: SelectorCandidate, action: InspectorAction
     return `var w = ${sel}.findOne(${wt});\nif (!w) toastLog(${q("未找到控件：" + sel)});`;
   }
   if (action === "exists") return `if (${sel}.exists()) {\n  // TODO\n}`;
-  const target = c.compass && (action === "click" || action === "longClick") ? `w.compass(${q(c.compass)})` : "w";
+  const target =
+    c.compass && (action === "click" || action === "longClick")
+      ? `w.compass(${q(c.compass)})`
+      : "w";
   let call: string;
   switch (action) {
     case "click":
@@ -289,14 +371,21 @@ export function generateActionCode(c: SelectorCandidate, action: InspectorAction
   return `var w = ${sel}.findOne(${t});\nvar k = w && ${target};\nif (k) k.${call};`;
 }
 
-function singleSimple(c: SelectorCandidate): { key: "id" | "text" | "desc"; value: string } | undefined {
+function singleSimple(
+  c: SelectorCandidate,
+): { key: "id" | "text" | "desc"; value: string } | undefined {
   if (c.compass || c.spec.length !== 1) return undefined;
   const [s] = c.spec;
-  if ((s.key === "id" || s.key === "text" || s.key === "desc") && typeof s.value === "string") return { key: s.key, value: s.value };
+  if ((s.key === "id" || s.key === "text" || s.key === "desc") && typeof s.value === "string")
+    return { key: s.key, value: s.value };
   return undefined;
 }
 
-export function toBlock(c: SelectorCandidate, action: InspectorAction, opts: ActionOptions = {}): { type: BlockType; params: NonNullable<Block["params"]> } {
+export function toBlock(
+  c: SelectorCandidate,
+  action: InspectorAction,
+  opts: ActionOptions = {},
+): { type: BlockType; params: NonNullable<Block["params"]> } {
   const timeout = Math.max(0, Math.round(opts.timeout ?? (action === "waitFor" ? 5000 : 3000)));
   if (action === "clickPoint" || (c.strategy === "bounds" && action === "click")) {
     const [x, y] = pointOf(c, opts.node);
@@ -307,8 +396,11 @@ export function toBlock(c: SelectorCandidate, action: InspectorAction, opts: Act
     return { type: "swipe", params: { x1, y1, x2, y2, duration: 450 } };
   }
   const simple = singleSimple(c);
-  if (simple && action === "click") return { type: "clickSelector", params: { [simple.key]: simple.value, timeout } };
-  if (simple && action === "waitFor") return { type: "waitForElement", params: { [simple.key]: simple.value, timeout } };
-  if (simple && simple.key === "id" && action === "setText") return { type: "inputText", params: { id: simple.value, text: opts.text ?? "", timeout } };
+  if (simple && action === "click")
+    return { type: "clickSelector", params: { [simple.key]: simple.value, timeout } };
+  if (simple && action === "waitFor")
+    return { type: "waitForElement", params: { [simple.key]: simple.value, timeout } };
+  if (simple && simple.key === "id" && action === "setText")
+    return { type: "inputText", params: { id: simple.value, text: opts.text ?? "", timeout } };
   return { type: "rawJs", params: { code: generateActionCode(c, action, { ...opts, timeout }) } };
 }

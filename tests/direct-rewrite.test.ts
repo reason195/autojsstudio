@@ -136,10 +136,7 @@ describe("direct AI project rewrite", () => {
       }),
     ).rejects.toThrow(/拒绝了 API Key/);
 
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("too large", { status: 413 })),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("too large", { status: 413 })));
     await expect(
       rewriteProjectWithUserConfig({
         prompt: "增加步骤",

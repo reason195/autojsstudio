@@ -23,15 +23,48 @@ const tool = (name: string, props: Record<string, unknown> = {}): McpTool => ({
 });
 
 const flat = [
-  { depth: 0, index: 0, className: "android.widget.FrameLayout", bounds: { left: 0, top: 0, right: 1080, bottom: 2340 } },
-  { depth: 1, index: 0, className: "android.widget.LinearLayout", clickable: true, bounds: { left: 0, top: 100, right: 1080, bottom: 300 } },
-  { depth: 2, index: 0, className: "android.widget.TextView", text: "签到", bounds: { left: 40, top: 120, right: 240, bottom: 200 } },
-  { depth: 1, index: 1, className: "android.widget.Button", resourceId: "com.x:id/ok", contentDescription: "确定", bounds: { left: 0, top: 400, right: 500, bottom: 500 } },
+  {
+    depth: 0,
+    index: 0,
+    className: "android.widget.FrameLayout",
+    bounds: { left: 0, top: 0, right: 1080, bottom: 2340 },
+  },
+  {
+    depth: 1,
+    index: 0,
+    className: "android.widget.LinearLayout",
+    clickable: true,
+    bounds: { left: 0, top: 100, right: 1080, bottom: 300 },
+  },
+  {
+    depth: 2,
+    index: 0,
+    className: "android.widget.TextView",
+    text: "签到",
+    bounds: { left: 40, top: 120, right: 240, bottom: 200 },
+  },
+  {
+    depth: 1,
+    index: 1,
+    className: "android.widget.Button",
+    resourceId: "com.x:id/ok",
+    contentDescription: "确定",
+    bounds: { left: 0, top: 400, right: 500, bottom: 500 },
+  },
 ];
 
-function session(tools: McpTool[], impl: (name: string, args: Record<string, unknown>) => unknown): McpSession {
+function session(
+  tools: McpTool[],
+  impl: (name: string, args: Record<string, unknown>) => unknown,
+): McpSession {
   const callTool = vi.fn(async (t: McpTool, args: Record<string, unknown>) => impl(t.name, args));
-  return { client: { callTool } as unknown as McpSession["client"], tools, mode: "modern", protocolVersion: "x", endpoint: "http://127.0.0.1/mcp" };
+  return {
+    client: { callTool } as unknown as McpSession["client"],
+    tools,
+    mode: "modern",
+    protocolVersion: "x",
+    endpoint: "http://127.0.0.1/mcp",
+  };
 }
 
 describe("ui-tree parsing", () => {
@@ -41,7 +74,12 @@ describe("ui-tree parsing", () => {
     expect(n.desc).toBe("确定");
     expect(n.center).toEqual([250, 450]);
     expect(n.enabled).toBe(true);
-    expect(normalizeUiNode({ bounds: "[1,2][3,4]" }, 0).bounds).toEqual({ left: 1, top: 2, right: 3, bottom: 4 });
+    expect(normalizeUiNode({ bounds: "[1,2][3,4]" }, 0).bounds).toEqual({
+      left: 1,
+      top: 2,
+      right: 3,
+      bottom: 4,
+    });
   });
 
   it("links parents by depth", () => {
@@ -51,12 +89,24 @@ describe("ui-tree parsing", () => {
   });
 
   it("parses flat structuredContent, recursive children and embedded text JSON", () => {
-    const a = parseUiDumpResult({ structuredContent: { nodes: flat, screen: { width: 1080, height: 2340 } } });
+    const a = parseUiDumpResult({
+      structuredContent: { nodes: flat, screen: { width: 1080, height: 2340 } },
+    });
     expect(a.nodes).toHaveLength(4);
     expect(a.screen).toEqual({ width: 1080, height: 2340 });
-    const rec = { className: "Root", bounds: { left: 0, top: 0, right: 720, bottom: 1280 }, children: [{ className: "A", children: [{ className: "B", text: "hi" }] }] };
-    const b = parseUiDumpResult({ content: [{ type: "text", text: JSON.stringify({ root: rec }) }] });
-    expect(b.nodes.map((n) => [n.className, n.depth, n.parentIndex])).toEqual([["Root", 0, -1], ["A", 1, 0], ["B", 2, 1]]);
+    const rec = {
+      className: "Root",
+      bounds: { left: 0, top: 0, right: 720, bottom: 1280 },
+      children: [{ className: "A", children: [{ className: "B", text: "hi" }] }],
+    };
+    const b = parseUiDumpResult({
+      content: [{ type: "text", text: JSON.stringify({ root: rec }) }],
+    });
+    expect(b.nodes.map((n) => [n.className, n.depth, n.parentIndex])).toEqual([
+      ["Root", 0, -1],
+      ["A", 1, 0],
+      ["B", 2, 1],
+    ]);
     expect(b.screen.width).toBe(720);
     expect(b.signature).toMatch(/#3:/);
   });
@@ -74,7 +124,13 @@ describe("ui-tree parsing", () => {
     const raw = parseUiautomatorXml(xml);
     expect(raw).toHaveLength(2);
     const r = parseUiDumpResult(xml);
-    expect(r.nodes[1]).toMatchObject({ text: "a&b", id: "x:id/e", editable: true, depth: 1, parentIndex: 0 });
+    expect(r.nodes[1]).toMatchObject({
+      text: "a&b",
+      id: "x:id/e",
+      editable: true,
+      depth: 1,
+      parentIndex: 0,
+    });
   });
 
   it("throws PARSE / ACCESSIBILITY_OFF errors", () => {
@@ -104,7 +160,10 @@ describe("ui-tree parsing", () => {
   });
 
   it("parses screenshot image content", () => {
-    const s = parseScreenshotResult({ content: [{ type: "image", data: "AAAA", mimeType: "image/jpeg" }], structuredContent: { width: 1080, height: 2340 } });
+    const s = parseScreenshotResult({
+      content: [{ type: "image", data: "AAAA", mimeType: "image/jpeg" }],
+      structuredContent: { width: 1080, height: 2340 },
+    });
     expect(s).toEqual({ uri: "data:image/jpeg;base64,AAAA", width: 1080, height: 2340 });
     expect(parseScreenshotResult({ content: [] })).toBeUndefined();
   });
@@ -112,18 +171,26 @@ describe("ui-tree parsing", () => {
 
 describe("readUiTree I/O", () => {
   it("reports capabilities", () => {
-    expect(canReadUiTree([tool("ui_dump"), tool("screen_capture")])).toEqual({ dump: true, script: false, screenshot: true });
+    expect(canReadUiTree([tool("ui_dump"), tool("screen_capture")])).toEqual({
+      dump: true,
+      script: false,
+      screenshot: true,
+    });
   });
 
   it("prefers ui_dump and attaches screenshot", async () => {
-    const s = session([tool("ui_dump"), tool("screen_capture"), tool("script_run", { code: {} })], (name, args) => {
-      if (name === "ui_dump") {
-        expect(args).toMatchObject({ format: "json", maxNodes: 400, visibleOnly: true });
-        return { structuredContent: { nodes: flat } };
-      }
-      if (name === "screen_capture") return { content: [{ type: "image", data: "QQ==", mimeType: "image/png" }] };
-      throw new Error("unexpected");
-    });
+    const s = session(
+      [tool("ui_dump"), tool("screen_capture"), tool("script_run", { code: {} })],
+      (name, args) => {
+        if (name === "ui_dump") {
+          expect(args).toMatchObject({ format: "json", maxNodes: 400, visibleOnly: true });
+          return { structuredContent: { nodes: flat } };
+        }
+        if (name === "screen_capture")
+          return { content: [{ type: "image", data: "QQ==", mimeType: "image/png" }] };
+        throw new Error("unexpected");
+      },
+    );
     const snap = await readUiTree(s);
     expect(snap.source).toBe("ui_dump");
     expect(snap.screenshot?.uri).toContain("base64,QQ==");
@@ -134,7 +201,9 @@ describe("readUiTree I/O", () => {
     const s = session([tool("ui_dump"), tool("script_run", { code: {} })], (name, args) => {
       if (name === "ui_dump") return { isError: true, content: [{ type: "text", text: "boom" }] };
       expect(String(args.code)).toContain("auto.root");
-      return { content: [{ type: "text", text: `__UITREE__${JSON.stringify({ nodes: flat })}__END__` }] };
+      return {
+        content: [{ type: "text", text: `__UITREE__${JSON.stringify({ nodes: flat })}__END__` }],
+      };
     });
     const snap = await readUiTree(s, { withScreenshot: false });
     expect(snap.source).toBe("script");
@@ -146,10 +215,24 @@ describe("readUiTree I/O", () => {
     const s = session([tool("script_run", { code: {} })], (_n, args) => {
       const code = String(args.code);
       calls.push(code.includes("uiautomator") ? "ua" : "script");
-      if (code.includes("uiautomator")) return { content: [{ type: "text", text: `__UITREE__${JSON.stringify({ xml: '<hierarchy><node class="A" bounds="[0,0][10,10]"/></hierarchy>' })}__END__` }] };
-      return { content: [{ type: "text", text: `__UITREE__{"error":"accessibility root unavailable"}__END__` }] };
+      if (code.includes("uiautomator"))
+        return {
+          content: [
+            {
+              type: "text",
+              text: `__UITREE__${JSON.stringify({ xml: '<hierarchy><node class="A" bounds="[0,0][10,10]"/></hierarchy>' })}__END__`,
+            },
+          ],
+        };
+      return {
+        content: [
+          { type: "text", text: `__UITREE__{"error":"accessibility root unavailable"}__END__` },
+        ],
+      };
     });
-    await expect(readUiTree(s, { withScreenshot: false })).rejects.toMatchObject({ code: "ACCESSIBILITY_OFF" });
+    await expect(readUiTree(s, { withScreenshot: false })).rejects.toMatchObject({
+      code: "ACCESSIBILITY_OFF",
+    });
     expect(calls).toEqual(["script"]);
     const snap = await readUiTree(s, { withScreenshot: false, allowUiautomator: true });
     expect(snap.source).toBe("uiautomator");
@@ -158,12 +241,19 @@ describe("readUiTree I/O", () => {
   it("errors with NO_TOOL and TIMEOUT", async () => {
     await expect(readUiTree(session([], () => ({})))).rejects.toMatchObject({ code: "NO_TOOL" });
     const slow = session([tool("ui_dump")], () => new Promise(() => undefined));
-    await expect(readUiTree(slow, { timeoutMs: 20, withScreenshot: false })).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(readUiTree(slow, { timeoutMs: 20, withScreenshot: false })).rejects.toMatchObject({
+      code: "TIMEOUT",
+    });
   });
 
   it("counts selector matches via ui_find", async () => {
     const s = session([tool("ui_find")], () => ({ structuredContent: { count: 2 } }));
     expect(await countSelectorMatches(s, { text: "签到" })).toBe(2);
-    expect(await countSelectorMatches(session([], () => ({})), { text: "x" })).toBeNull();
+    expect(
+      await countSelectorMatches(
+        session([], () => ({})),
+        { text: "x" },
+      ),
+    ).toBeNull();
   });
 });

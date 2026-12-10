@@ -54,19 +54,15 @@ function handleMessage(event: MessageEvent<unknown>): void {
 /** Subscribe to safe-area updates from an embedding preview container. */
 export function subscribeSafeAreaInsets(callback: SafeAreaCallback): () => void {
   safeAreaCallback = callback;
-  if (Platform.OS === "web" && isInIframe()) {
+  if (isInIframe()) {
     window.addEventListener("message", handleMessage);
   }
   return () => {
     if (safeAreaCallback === callback) {
       safeAreaCallback = null;
     }
-    if (Platform.OS === "web" && isInIframe()) {
+    if (isInIframe()) {
       window.removeEventListener("message", handleMessage);
     }
   };
-}
-
-export function isRunningInPreviewIframe(): boolean {
-  return Platform.OS === "web" && isInIframe();
 }

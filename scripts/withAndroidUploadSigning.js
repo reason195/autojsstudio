@@ -1,7 +1,6 @@
 const { withAppBuildGradle } = require("expo/config-plugins");
 
-const SIGNING_BLOCK_MARKER =
-  "// AutoJs6 Mobile Studio Play upload-key signing (CI only)";
+const SIGNING_BLOCK_MARKER = "// AutoJs6 Mobile Studio Play upload-key signing (CI only)";
 
 const SIGNING_BLOCK = `
 ${SIGNING_BLOCK_MARKER}

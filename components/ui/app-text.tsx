@@ -1,10 +1,5 @@
 import type { ComponentProps } from "react";
-import {
-  Platform,
-  StyleSheet,
-  Text as RNText,
-  TextInput as RNTextInput,
-} from "react-native";
+import { Platform, StyleSheet, Text as RNText, TextInput as RNTextInput } from "react-native";
 
 /**
  * Drop-in replacements for RN `Text` / `TextInput`.

@@ -1,12 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -157,8 +151,7 @@ export function WritePanel({
   const totalBlocks = useMemo(() => countProjectBlocks(project), [project]);
   const codeLines = useMemo(() => code.split("\n"), [code]);
 
-  const activeDiff =
-    lastAiDiff && lastAiDiff.projectId === project.id ? lastAiDiff : null;
+  const activeDiff = lastAiDiff && lastAiDiff.projectId === project.id ? lastAiDiff : null;
 
   const diffItems = useMemo(() => {
     if (!activeDiff) return [];
@@ -213,9 +206,7 @@ export function WritePanel({
       />
 
       <View style={s.promptFoot}>
-        <AppText style={s.promptNote}>
-          经结构校验后应用，不触发设备执行。
-        </AppText>
+        <AppText style={s.promptNote}>经结构校验后应用，不触发设备执行。</AppText>
         <View style={s.promptActions}>
           {canUndoAi ? (
             <StudioButton
@@ -243,10 +234,8 @@ export function WritePanel({
 
   const renderDiffCard = () => {
     if (!activeDiff) return null;
-    const delta =
-      activeDiff.diff.afterTotalCount - activeDiff.diff.beforeTotalCount;
-    const deltaLabel =
-      delta > 0 ? `+${delta} 块` : delta < 0 ? `${delta} 块` : "块数不变";
+    const delta = activeDiff.diff.afterTotalCount - activeDiff.diff.beforeTotalCount;
+    const deltaLabel = delta > 0 ? `+${delta} 块` : delta < 0 ? `${delta} 块` : "块数不变";
 
     return (
       <StudioCard
@@ -276,13 +265,10 @@ export function WritePanel({
                     : item.kind === "modified"
                       ? STUDIO_COLORS.cyan
                       : STUDIO_COLORS.danger;
-                const prefix =
-                  item.kind === "added" ? "+" : item.kind === "modified" ? "~" : "-";
+                const prefix = item.kind === "added" ? "+" : item.kind === "modified" ? "~" : "-";
                 return (
                   <View key={`${item.kind}-${idx}`} style={s.diffRow}>
-                    <AppText style={[s.diffPrefix, { color: badgeColor }]}>
-                      {prefix}
-                    </AppText>
+                    <AppText style={[s.diffPrefix, { color: badgeColor }]}>{prefix}</AppText>
                     <View style={s.diffTextWrap}>
                       <AppText style={s.diffLabel} numberOfLines={1}>
                         {item.label}
@@ -295,9 +281,7 @@ export function WritePanel({
                 );
               })}
               {diffItems.length > 8 ? (
-                <AppText style={s.mutedText}>
-                  另有 {diffItems.length - 8} 项变更…
-                </AppText>
+                <AppText style={s.mutedText}>另有 {diffItems.length - 8} 项变更…</AppText>
               ) : null}
             </View>
           )
@@ -358,12 +342,7 @@ export function WritePanel({
                   pressed && s.blockRowPressed,
                 ]}
               >
-                <View
-                  style={[
-                    s.blockIndex,
-                    { backgroundColor: cat.bg, borderColor: cat.border },
-                  ]}
-                >
+                <View style={[s.blockIndex, { backgroundColor: cat.bg, borderColor: cat.border }]}>
                   <AppText style={[s.blockIndexText, { color: cat.color }]}>
                     {String(index + 1).padStart(2, "0")}
                   </AppText>
@@ -374,27 +353,19 @@ export function WritePanel({
                       {info.title}
                     </AppText>
                     {!info.editable ? (
-                      <AppText style={[s.readonlyTag, { color: cat.color }]}>
-                        只读
-                      </AppText>
+                      <AppText style={[s.readonlyTag, { color: cat.color }]}>只读</AppText>
                     ) : null}
                   </View>
                   <AppText style={s.blockDetail} numberOfLines={1}>
                     {info.detail}
                   </AppText>
                 </View>
-                <Feather
-                  name="chevron-right"
-                  size={16}
-                  color={STUDIO_COLORS.textMuted}
-                />
+                <Feather name="chevron-right" size={16} color={STUDIO_COLORS.textMuted} />
               </Pressable>
             );
           })}
           <View style={s.blocksFoot}>
-            <AppText style={s.mutedText}>
-              点击任意积木直达参数编辑与代码高亮
-            </AppText>
+            <AppText style={s.mutedText}>点击任意积木直达参数编辑与代码高亮</AppText>
             <StudioButton
               label={`完整编辑器（${totalBlocks}）`}
               variant="ghost"
@@ -453,11 +424,7 @@ export function WritePanel({
           contentContainerStyle={s.codeScrollContent}
           nestedScrollEnabled
         >
-          <ScrollView
-            horizontal
-            nestedScrollEnabled
-            showsHorizontalScrollIndicator={false}
-          >
+          <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}>
             <View style={s.codeGrid}>
               <View style={s.gutter}>
                 {codeLines.map((_line, index) => (
@@ -517,9 +484,7 @@ export function WritePanel({
           style={[
             s.runResultBox,
             {
-              borderLeftColor: deviceRunResult.ok
-                ? STUDIO_COLORS.accent
-                : STUDIO_COLORS.danger,
+              borderLeftColor: deviceRunResult.ok ? STUDIO_COLORS.accent : STUDIO_COLORS.danger,
             },
           ]}
         >
@@ -528,9 +493,7 @@ export function WritePanel({
               style={[
                 s.runResultTitle,
                 {
-                  color: deviceRunResult.ok
-                    ? STUDIO_COLORS.accent
-                    : STUDIO_COLORS.danger,
+                  color: deviceRunResult.ok ? STUDIO_COLORS.accent : STUDIO_COLORS.danger,
                 },
               ]}
             >
@@ -559,12 +522,7 @@ export function WritePanel({
           title="检测到本地项目存储异常（未自动覆盖）"
           subtitle="打开项目库以从上次有效备份恢复或手动重置。"
           right={
-            <StudioButton
-              label="打开项目库"
-              variant="danger"
-              size="sm"
-              onPress={onOpenLibrary}
-            />
+            <StudioButton label="打开项目库" variant="danger" size="sm" onPress={onOpenLibrary} />
           }
         >
           <AppText style={s.mutedText}>{corruptedError}</AppText>
@@ -595,11 +553,7 @@ export function WritePanel({
           </View>
 
           <View style={s.wideRight}>
-            <StudioCard
-              eyebrow="LIVE SCRIPT"
-              title="实时代码与真机运行"
-              subtitle={project.runtime}
-            >
+            <StudioCard eyebrow="LIVE SCRIPT" title="实时代码与真机运行" subtitle={project.runtime}>
               {renderCodePreview()}
             </StudioCard>
           </View>
@@ -627,25 +581,17 @@ export function WritePanel({
                 onPress={() => setNarrowTab("blocks")}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: narrowTab === "blocks" }}
-                style={[
-                  s.segmentBtn,
-                  narrowTab === "blocks" && s.segmentBtnActive,
-                ]}
+                style={[s.segmentBtn, narrowTab === "blocks" && s.segmentBtnActive]}
               >
                 <Feather
                   name="layers"
                   size={14}
                   color={
-                    narrowTab === "blocks"
-                      ? STUDIO_COLORS.accent
-                      : STUDIO_COLORS.textSecondary
+                    narrowTab === "blocks" ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary
                   }
                 />
                 <AppText
-                  style={[
-                    s.segmentText,
-                    narrowTab === "blocks" && s.segmentTextActive,
-                  ]}
+                  style={[s.segmentText, narrowTab === "blocks" && s.segmentTextActive]}
                   numberOfLines={1}
                 >
                   流程积木（{project.root.length}）
@@ -655,25 +601,15 @@ export function WritePanel({
                 onPress={() => setNarrowTab("code")}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: narrowTab === "code" }}
-                style={[
-                  s.segmentBtn,
-                  narrowTab === "code" && s.segmentBtnActive,
-                ]}
+                style={[s.segmentBtn, narrowTab === "code" && s.segmentBtnActive]}
               >
                 <Feather
                   name="code"
                   size={14}
-                  color={
-                    narrowTab === "code"
-                      ? STUDIO_COLORS.accent
-                      : STUDIO_COLORS.textSecondary
-                  }
+                  color={narrowTab === "code" ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                 />
                 <AppText
-                  style={[
-                    s.segmentText,
-                    narrowTab === "code" && s.segmentTextActive,
-                  ]}
+                  style={[s.segmentText, narrowTab === "code" && s.segmentTextActive]}
                   numberOfLines={1}
                 >
                   JS 代码（{codeLines.length}）

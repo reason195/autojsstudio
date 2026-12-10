@@ -24,10 +24,7 @@ export type ProjectDiffSummary = {
   afterTypes: string[];
 };
 
-export function summarizeProjectDiff(
-  before: Project,
-  after: Project,
-): ProjectDiffSummary {
+export function summarizeProjectDiff(before: Project, after: Project): ProjectDiffSummary {
   return {
     beforeRootCount: before.root.length,
     afterRootCount: after.root.length,

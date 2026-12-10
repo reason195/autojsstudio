@@ -26,14 +26,7 @@ const pluginMessages: Record<PluginName, string> = {
   mail: "邮件模块由独立插件提供",
   docs: "Docs API 需要对应插件或设备能力",
 };
-const modulePlugins = new Set<PluginName>([
-  "ocr",
-  "barcode",
-  "yolo",
-  "flow",
-  "mail",
-  "docs",
-]);
+const modulePlugins = new Set<PluginName>(["ocr", "barcode", "yolo", "flow", "mail", "docs"]);
 
 function isNode(value: unknown): value is JsNode {
   return (
@@ -58,11 +51,7 @@ function childNodes(node: JsNode): JsNode[] {
   return children;
 }
 
-function walk(
-  node: JsNode,
-  visit: (node: JsNode) => void,
-  parents?: ParentMap,
-): void {
+function walk(node: JsNode, visit: (node: JsNode) => void, parents?: ParentMap): void {
   visit(node);
   for (const child of childNodes(node)) {
     parents?.set(child, node);
@@ -81,16 +70,12 @@ function identifier(node: unknown): JsNode | undefined {
 function staticPropertyName(node: JsNode): string | undefined {
   if (node.computed) {
     const property = node.property;
-    return isNode(property) &&
-      property.type === "Literal" &&
-      typeof property.value === "string"
+    return isNode(property) && property.type === "Literal" && typeof property.value === "string"
       ? property.value
       : undefined;
   }
   const property = node.property;
-  return isNode(property) && property.type === "Identifier"
-    ? String(property.name)
-    : undefined;
+  return isNode(property) && property.type === "Identifier" ? String(property.name) : undefined;
 }
 
 function rootIdentifier(node: unknown): JsNode | undefined {
@@ -107,11 +92,9 @@ function readIdentifierName(node: JsNode | undefined): string | undefined {
 }
 
 function functionLike(node: JsNode): boolean {
-  return [
-    "FunctionDeclaration",
-    "FunctionExpression",
-    "ArrowFunctionExpression",
-  ].includes(node.type);
+  return ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(
+    node.type,
+  );
 }
 
 function loopLike(node: JsNode): boolean {
@@ -128,8 +111,7 @@ function isCall(node: JsNode, name: string): boolean {
   if (node.type !== "CallExpression") return false;
   const callee = node.callee;
   if (!isNode(callee)) return false;
-  if (callee.type === "Identifier")
-    return name === "sleep" && callee.name === name;
+  if (callee.type === "Identifier") return name === "sleep" && callee.name === name;
   return (
     callee.type === "MemberExpression" &&
     name === "sleep" &&
@@ -213,29 +195,20 @@ function loopFlow(node: JsNode): LoopFlow {
     return flow;
   }
   if (node.type === "IfStatement") {
-    const consequent = isNode(node.consequent)
-      ? loopFlow(node.consequent)
-      : fallsThroughFlow;
-    const alternate = isNode(node.alternate)
-      ? loopFlow(node.alternate)
-      : fallsThroughFlow;
+    const consequent = isNode(node.consequent) ? loopFlow(node.consequent) : fallsThroughFlow;
+    const alternate = isNode(node.alternate) ? loopFlow(node.alternate) : fallsThroughFlow;
     return mergeLoopFlows(consequent, alternate);
   }
   if (node.type === "TryStatement") {
     const tried = isNode(node.block) ? loopFlow(node.block) : fallsThroughFlow;
     const caught =
-      isNode(node.handler) && isNode(node.handler.body)
-        ? loopFlow(node.handler.body)
-        : undefined;
+      isNode(node.handler) && isNode(node.handler.body) ? loopFlow(node.handler.body) : undefined;
     const bodyFlow = caught ? mergeLoopFlows(tried, caught) : tried;
     if (!isNode(node.finalizer)) return bodyFlow;
     const finalFlow = loopFlow(node.finalizer);
     return {
-      exitsLoop:
-        finalFlow.exitsLoop || (finalFlow.fallsThrough && bodyFlow.exitsLoop),
-      continuesLoop:
-        finalFlow.continuesLoop ||
-        (finalFlow.fallsThrough && bodyFlow.continuesLoop),
+      exitsLoop: finalFlow.exitsLoop || (finalFlow.fallsThrough && bodyFlow.exitsLoop),
+      continuesLoop: finalFlow.continuesLoop || (finalFlow.fallsThrough && bodyFlow.continuesLoop),
       fallsThrough: finalFlow.fallsThrough && bodyFlow.fallsThrough,
     };
   }
@@ -255,20 +228,11 @@ function writesIdentifier(node: JsNode, name: string): boolean {
   let found = false;
   walk(node, (current) => {
     if (found) return;
-    if (
-      current.type === "AssignmentExpression" &&
-      identifier(current.left)?.name === name
-    )
+    if (current.type === "AssignmentExpression" && identifier(current.left)?.name === name)
       found = true;
-    else if (
-      current.type === "UpdateExpression" &&
-      identifier(current.argument)?.name === name
-    )
+    else if (current.type === "UpdateExpression" && identifier(current.argument)?.name === name)
       found = true;
-    else if (
-      current.type === "ForInStatement" ||
-      current.type === "ForOfStatement"
-    ) {
+    else if (current.type === "ForInStatement" || current.type === "ForOfStatement") {
       if (identifier(current.left)?.name === name) found = true;
     }
   });
@@ -296,8 +260,7 @@ function isProvablyBoundedFor(node: JsNode): boolean {
   const left = identifier(node.test.left);
   const right = node.test.right;
   if (left?.name !== name.name || !isSafeIntegerLiteral(right)) return false;
-  if (isNode(node.body) && writesIdentifier(node.body, String(name.name)))
-    return false;
+  if (isNode(node.body) && writesIdentifier(node.body, String(name.name))) return false;
   if (!isNode(node.update)) return false;
   if (node.update.type === "UpdateExpression") {
     const target = identifier(node.update.argument);
@@ -317,10 +280,8 @@ function isProvablyBoundedFor(node: JsNode): boolean {
       target?.name === name.name &&
       isSafeIntegerLiteral(node.update.right) &&
       Number(node.update.right.value) > 0 &&
-      ((["<", "<="].includes(String(node.test.operator)) &&
-        node.update.operator === "+=") ||
-        ([">", ">="].includes(String(node.test.operator)) &&
-          node.update.operator === "-="))
+      ((["<", "<="].includes(String(node.test.operator)) && node.update.operator === "+=") ||
+        ([">", ">="].includes(String(node.test.operator)) && node.update.operator === "-="))
     );
   }
   return false;
@@ -336,9 +297,7 @@ function isProvablyFiniteLoop(node: JsNode): boolean {
     const elements = node.right.elements;
     return (
       Array.isArray(elements) &&
-      elements.every(
-        (element) => !isNode(element) || element.type !== "SpreadElement",
-      )
+      elements.every((element) => !isNode(element) || element.type !== "SpreadElement")
     );
   }
   return false;
@@ -353,12 +312,7 @@ function hasGuaranteedLoopExit(node: JsNode): boolean {
 
 function statementTerminatesList(node: JsNode): boolean {
   if (
-    [
-      "ReturnStatement",
-      "ThrowStatement",
-      "BreakStatement",
-      "ContinueStatement",
-    ].includes(node.type)
+    ["ReturnStatement", "ThrowStatement", "BreakStatement", "ContinueStatement"].includes(node.type)
   )
     return true;
   if (node.type === "BlockStatement" && Array.isArray(node.body))
@@ -371,23 +325,18 @@ function statementTerminatesList(node: JsNode): boolean {
       statementTerminatesList(node.alternate)
     );
   if (node.type === "TryStatement") {
-    if (isNode(node.finalizer) && statementTerminatesList(node.finalizer))
-      return true;
+    if (isNode(node.finalizer) && statementTerminatesList(node.finalizer)) return true;
     if (isNode(node.block) && statementTerminatesList(node.block))
       return (
         !isNode(node.handler) ||
-        (isNode(node.handler.body) &&
-          statementTerminatesList(node.handler.body))
+        (isNode(node.handler.body) && statementTerminatesList(node.handler.body))
       );
   }
   return false;
 }
 
 function listStatements(node: JsNode): JsNode[] | undefined {
-  if (
-    (node.type === "Program" || node.type === "BlockStatement") &&
-    Array.isArray(node.body)
-  )
+  if ((node.type === "Program" || node.type === "BlockStatement") && Array.isArray(node.body))
     return node.body as JsNode[];
   if (node.type === "SwitchCase" && Array.isArray(node.consequent))
     return node.consequent as JsNode[];
@@ -395,8 +344,7 @@ function listStatements(node: JsNode): JsNode[] | undefined {
 }
 
 function isImageAllocation(node: unknown): boolean {
-  if (!isNode(node) || node.type !== "CallExpression" || !isNode(node.callee))
-    return false;
+  if (!isNode(node) || node.type !== "CallExpression" || !isNode(node.callee)) return false;
   return (
     node.callee.type === "MemberExpression" &&
     readIdentifierName(rootIdentifier(node.callee)) === "images" &&
@@ -404,11 +352,7 @@ function isImageAllocation(node: unknown): boolean {
   );
 }
 
-function isReleaseCall(
-  node: JsNode,
-  name: string,
-  refStarts: Set<number>,
-): boolean {
+function isReleaseCall(node: JsNode, name: string, refStarts: Set<number>): boolean {
   if (
     node.type !== "CallExpression" ||
     !isNode(node.callee) ||
@@ -430,11 +374,7 @@ function isReleaseCall(
   );
 }
 
-function statementEnsuresRelease(
-  node: JsNode,
-  name: string,
-  refs: Set<number>,
-): boolean {
+function statementEnsuresRelease(node: JsNode, name: string, refs: Set<number>): boolean {
   if (node.type === "ExpressionStatement" && isNode(node.expression))
     return isReleaseCall(node.expression, name, refs);
   if (node.type === "BlockStatement" && Array.isArray(node.body))
@@ -447,14 +387,12 @@ function statementEnsuresRelease(
       statementEnsuresRelease(node.alternate, name, refs)
     );
   if (node.type === "TryStatement") {
-    if (isNode(node.finalizer))
-      return statementEnsuresRelease(node.finalizer, name, refs);
+    if (isNode(node.finalizer)) return statementEnsuresRelease(node.finalizer, name, refs);
     return (
       isNode(node.block) &&
       statementEnsuresRelease(node.block, name, refs) &&
       (!isNode(node.handler) ||
-        (isNode(node.handler.body) &&
-          statementEnsuresRelease(node.handler.body, name, refs)))
+        (isNode(node.handler.body) && statementEnsuresRelease(node.handler.body, name, refs)))
     );
   }
   if (node.type === "LabeledStatement" && isNode(node.body))
@@ -464,23 +402,14 @@ function statementEnsuresRelease(
 
 function hasAbruptExit(node: JsNode): boolean {
   if (
-    [
-      "ReturnStatement",
-      "ThrowStatement",
-      "BreakStatement",
-      "ContinueStatement",
-    ].includes(node.type)
+    ["ReturnStatement", "ThrowStatement", "BreakStatement", "ContinueStatement"].includes(node.type)
   )
     return true;
   if (functionLike(node)) return false;
   return childNodes(node).some(hasAbruptExit);
 }
 
-function blockEnsuresRelease(
-  statements: JsNode[],
-  name: string,
-  refs: Set<number>,
-): boolean {
+function blockEnsuresRelease(statements: JsNode[], name: string, refs: Set<number>): boolean {
   for (const statement of statements) {
     if (statementEnsuresRelease(statement, name, refs)) return true;
     if (hasAbruptExit(statement)) return false;
@@ -488,9 +417,7 @@ function blockEnsuresRelease(
   return false;
 }
 
-type ScopeVariable = ReturnType<
-  typeof analyze
->["scopes"][number]["variables"][number];
+type ScopeVariable = ReturnType<typeof analyze>["scopes"][number]["variables"][number];
 
 type StatementContext = {
   container: JsNode;
@@ -498,17 +425,10 @@ type StatementContext = {
   index: number;
 };
 
-function statementContext(
-  node: JsNode,
-  parents: ParentMap,
-): StatementContext | undefined {
+function statementContext(node: JsNode, parents: ParentMap): StatementContext | undefined {
   let child = node;
   let parent = parents.get(child);
-  while (
-    parent &&
-    parent.type !== "BlockStatement" &&
-    parent.type !== "Program"
-  ) {
+  while (parent && parent.type !== "BlockStatement" && parent.type !== "Program") {
     child = parent;
     parent = parents.get(child);
   }
@@ -530,12 +450,7 @@ function imageMayBeOverwrittenBeforeCleanup(
   const allocationContext = statementContext(allocation, parents);
   for (const reference of variable.references) {
     const write = reference.identifier;
-    if (
-      !reference.isWrite() ||
-      write.start === id.start ||
-      write.start <= allocation.end
-    )
-      continue;
+    if (!reference.isWrite() || write.start === id.start || write.start <= allocation.end) continue;
     const writeContext = statementContext(write as unknown as JsNode, parents);
     if (
       !allocationContext ||
@@ -545,10 +460,7 @@ function imageMayBeOverwrittenBeforeCleanup(
       return true;
     if (allocationContext.index === writeContext.index) return true;
     if (writeContext.index < allocationContext.index) continue;
-    const between = allocationContext.body.slice(
-      allocationContext.index + 1,
-      writeContext.index,
-    );
+    const between = allocationContext.body.slice(allocationContext.index + 1, writeContext.index);
     if (!blockEnsuresRelease(between, name, refs)) return true;
   }
   return false;
@@ -563,11 +475,7 @@ function allocatedImageHasCleanup(
   let child = declarator;
   let parent = parents.get(child);
   while (parent) {
-    if (
-      parent.type === "TryStatement" &&
-      parent.block === child &&
-      isNode(parent.finalizer)
-    )
+    if (parent.type === "TryStatement" && parent.block === child && isNode(parent.finalizer))
       if (statementEnsuresRelease(parent.finalizer, name, refs)) return true;
     child = parent;
     parent = parents.get(child);
@@ -579,10 +487,7 @@ function allocatedImageHasCleanup(
   return Boolean(ctx && blockEnsuresRelease(ctx.body.slice(ctx.index + 1), name, refs));
 }
 
-export function diagnoseScript(
-  source: string,
-  plugins: DevicePlugins,
-): Diagnostic[] {
+export function diagnoseScript(source: string, plugins: DevicePlugins): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   let ast: JsNode;
   try {
@@ -629,14 +534,12 @@ export function diagnoseScript(
   const nodes: JsNode[] = [];
   walk(ast, (node) => nodes.push(node), parents);
 
-  const variables =
-    scopeManager?.scopes.flatMap((scope) => scope.variables) ?? [];
+  const variables = scopeManager?.scopes.flatMap((scope) => scope.variables) ?? [];
   for (const variable of variables) {
     const isConst = variable.defs.some(
       (definition) =>
         definition.type === "Variable" &&
-        (definition.parent?.kind === "const" ||
-          definition.node?.parent?.kind === "const"),
+        (definition.parent?.kind === "const" || definition.node?.parent?.kind === "const"),
     );
     if (!isConst) continue;
     for (const reference of variable.references) {
@@ -654,17 +557,9 @@ export function diagnoseScript(
 
   for (const reference of scopeManager?.globalScope.through ?? []) {
     const name = reference.identifier.name;
-    if (
-      autoJsGlobals.has(name) ||
-      (!reference.isRead() && !reference.isWrite())
-    )
-      continue;
+    if (autoJsGlobals.has(name) || (!reference.isRead() && !reference.isWrite())) continue;
     const parent = parents.get(reference.identifier as unknown as JsNode);
-    if (
-      reference.isRead() &&
-      parent?.type === "UnaryExpression" &&
-      parent.operator === "typeof"
-    )
+    if (reference.isRead() && parent?.type === "UnaryExpression" && parent.operator === "typeof")
       continue;
     if (reference.isWrite()) {
       diagnostics.push({
@@ -697,17 +592,12 @@ export function diagnoseScript(
     const name = String(root.name);
     if (
       name === "images" &&
-      [
-        "findColor",
-        "findMultiColors",
-        "findImage",
-        "matchTemplate",
-        "clip",
-      ].includes(String(staticPropertyName(node)))
+      ["findColor", "findMultiColors", "findImage", "matchTemplate", "clip"].includes(
+        String(staticPropertyName(node)),
+      )
     )
       pluginUse.set("opencv", node);
-    if (modulePlugins.has(name as PluginName))
-      pluginUse.set(name as PluginName, node);
+    if (modulePlugins.has(name as PluginName)) pluginUse.set(name as PluginName, node);
   }
   for (const [plugin, node] of pluginUse) {
     if (plugins[plugin] === "missing") {
@@ -734,8 +624,7 @@ export function diagnoseScript(
     const isInfinite =
       node.type === "WhileStatement" || node.type === "DoWhileStatement"
         ? isAlwaysTruthy(node.test)
-        : node.type === "ForStatement" &&
-          (node.test == null || isAlwaysTruthy(node.test));
+        : node.type === "ForStatement" && (node.test == null || isAlwaysTruthy(node.test));
     const exits = hasGuaranteedLoopExit(node);
     if (isInfinite && !exits) {
       diagnostics.push({
@@ -752,8 +641,7 @@ export function diagnoseScript(
         severity: "WARN",
         code: "LOOP_GUARD",
         line: lineOf(node, source),
-        message:
-          "未能证明循环有有限上限、阻塞等待或必经退出路径，可能忙等或长期占用脚本线程。",
+        message: "未能证明循环有有限上限、阻塞等待或必经退出路径，可能忙等或长期占用脚本线程。",
         fix: "为 for 循环设置明确上限，或增加 AutoJs6 sleep/await 与可验证的退出条件。",
       });
     }
@@ -779,9 +667,7 @@ export function diagnoseScript(
 
   const imageDeclarations = nodes.filter(
     (node) =>
-      (node.type === "VariableDeclarator" &&
-        isImageAllocation(node.init) &&
-        identifier(node.id)) ||
+      (node.type === "VariableDeclarator" && isImageAllocation(node.init) && identifier(node.id)) ||
       (node.type === "AssignmentExpression" &&
         node.operator === "=" &&
         isImageAllocation(node.right) &&
@@ -789,26 +675,17 @@ export function diagnoseScript(
   );
   for (const declaration of imageDeclarations) {
     const id = identifier(
-      declaration.type === "VariableDeclarator"
-        ? declaration.id
-        : declaration.left,
+      declaration.type === "VariableDeclarator" ? declaration.id : declaration.left,
     )!;
     const name = String(id.name);
     const variable = variables.find(
       (item) =>
         item.defs.some(
-          (definition) =>
-            definition.type === "Variable" &&
-            definition.name?.start === id.start,
-        ) ||
-        item.references.some(
-          (reference) => reference.identifier.start === id.start,
-        ),
+          (definition) => definition.type === "Variable" && definition.name?.start === id.start,
+        ) || item.references.some((reference) => reference.identifier.start === id.start),
     );
     const referenceStarts = new Set(
-      variable?.references.map((reference) => reference.identifier.start) ?? [
-        id.start,
-      ],
+      variable?.references.map((reference) => reference.identifier.start) ?? [id.start],
     );
     const overwritten = imageMayBeOverwrittenBeforeCleanup(
       declaration,
@@ -818,12 +695,7 @@ export function diagnoseScript(
       referenceStarts,
       parents,
     );
-    const missingCleanup = !allocatedImageHasCleanup(
-      declaration,
-      name,
-      referenceStarts,
-      parents,
-    );
+    const missingCleanup = !allocatedImageHasCleanup(declaration, name, referenceStarts, parents);
     if (overwritten || missingCleanup) {
       diagnostics.push({
         severity: "WARN",

@@ -1,12 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
@@ -167,9 +161,7 @@ function BlockParamsModal({
             <AppText style={s.fieldLabel}>{field.label}</AppText>
             <AppTextInput
               value={draft[field.key] ?? ""}
-              onChangeText={(value) =>
-                setDraft((prev) => ({ ...prev, [field.key]: value }))
-              }
+              onChangeText={(value) => setDraft((prev) => ({ ...prev, [field.key]: value }))}
               keyboardType={field.kind === "number" ? "numeric" : "default"}
               autoCapitalize="none"
               autoCorrect={false}
@@ -316,14 +308,8 @@ export function BlockEditorSection({
     }
   }, [project, path]);
 
-  const currentBlocks = useMemo(
-    () => getBlocksAtPath(project, safePath),
-    [project, safePath],
-  );
-  const breadcrumbs = useMemo(
-    () => getPathBreadcrumbs(project, safePath),
-    [project, safePath],
-  );
+  const currentBlocks = useMemo(() => getBlocksAtPath(project, safePath), [project, safePath]);
+  const breadcrumbs = useMemo(() => getPathBreadcrumbs(project, safePath), [project, safePath]);
   const totalBlocks = useMemo(() => countProjectBlocks(project), [project]);
   const editingBlock = useMemo(
     () => currentBlocks.find((b) => b.id === editingBlockId) ?? null,
@@ -340,8 +326,7 @@ export function BlockEditorSection({
   );
 
   const codeLines = useMemo(() => code.split("\n"), [code]);
-  const activeRange =
-    selectedBlockId && blockRanges ? blockRanges[selectedBlockId] : undefined;
+  const activeRange = selectedBlockId && blockRanges ? blockRanges[selectedBlockId] : undefined;
 
   const handleSelectBlock = (blockId: string | null) => {
     setSelectedBlockId(blockId);
@@ -351,8 +336,7 @@ export function BlockEditorSection({
   const addBlock = (type: EditableBlockType, insertIndex?: number) => {
     const next = addBlockAtPath(project, safePath, type, insertIndex);
     const nextList = getBlocksAtPath(next, safePath);
-    const added =
-      insertIndex === undefined ? nextList[nextList.length - 1] : nextList[insertIndex];
+    const added = insertIndex === undefined ? nextList[nextList.length - 1] : nextList[insertIndex];
     if (added) handleSelectBlock(added.id);
     onChangeProject(next, `已添加 ${getBlockMetadata(type).title}`);
   };
@@ -433,10 +417,7 @@ export function BlockEditorSection({
                   size={12}
                   color={isLast ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted}
                 />
-                <AppText
-                  style={[s.crumbText, isLast && s.crumbTextActive]}
-                  numberOfLines={1}
-                >
+                <AppText style={[s.crumbText, isLast && s.crumbTextActive]} numberOfLines={1}>
                   {crumb.label}
                 </AppText>
               </Pressable>
@@ -476,10 +457,7 @@ export function BlockEditorSection({
                     accessibilityLabel={`${info.title}，点击选中或编辑参数`}
                   >
                     <View
-                      style={[
-                        s.blockIndex,
-                        { backgroundColor: tone.bg, borderColor: tone.border },
-                      ]}
+                      style={[s.blockIndex, { backgroundColor: tone.bg, borderColor: tone.border }]}
                     >
                       <AppText style={[s.blockIndexText, { color: tone.color }]}>
                         {String(index + 1).padStart(2, "0")}
@@ -513,16 +491,10 @@ export function BlockEditorSection({
                       {info.slots.map((slot) => (
                         <Pressable
                           key={slot}
-                          onPress={() =>
-                            setPath([...safePath, { blockId: block.id, slot }])
-                          }
+                          onPress={() => setPath([...safePath, { blockId: block.id, slot }])}
                           style={({ pressed }) => [s.slotBtn, pressed && s.slotBtnPressed]}
                         >
-                          <Feather
-                            name="corner-down-right"
-                            size={13}
-                            color={STUDIO_COLORS.warn}
-                          />
+                          <Feather name="corner-down-right" size={13} color={STUDIO_COLORS.warn} />
                           <AppText style={s.slotBtnText}>
                             进入 {slot}（{block[slot]?.length ?? 0}）
                           </AppText>
@@ -562,9 +534,7 @@ export function BlockEditorSection({
                         size="sm"
                         icon="plus-circle"
                         label="下方插入"
-                        onPress={() =>
-                          setInsertTarget({ index: index + 1, title: info.title })
-                        }
+                        onPress={() => setInsertTarget({ index: index + 1, title: info.title })}
                       />
                     </View>
                     <StudioButton
@@ -643,30 +613,22 @@ export function BlockEditorSection({
         }
       >
         <View style={s.codeBox}>
-          <ScrollView
-            style={[s.codeScroll, isWide && s.codeScrollWide]}
-            nestedScrollEnabled
-          >
+          <ScrollView style={[s.codeScroll, isWide && s.codeScrollWide]} nestedScrollEnabled>
             <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false}>
               <View style={s.codeLinesWrap}>
                 {codeLines.map((line, idx) => {
                   const lineNum = idx + 1;
                   const highlighted = Boolean(
                     activeRange &&
-                      lineNum >= activeRange.startLine &&
-                      lineNum <= activeRange.endLine,
+                    lineNum >= activeRange.startLine &&
+                    lineNum <= activeRange.endLine,
                   );
                   return (
                     <View
                       key={lineNum}
                       style={[s.codeLineRow, highlighted && s.codeLineRowHighlighted]}
                     >
-                      <AppText
-                        style={[
-                          s.lineNumber,
-                          highlighted && s.lineNumberHighlighted,
-                        ]}
-                      >
+                      <AppText style={[s.lineNumber, highlighted && s.lineNumberHighlighted]}>
                         {String(lineNum).padStart(2, " ")}
                       </AppText>
                       <AppText
@@ -684,12 +646,7 @@ export function BlockEditorSection({
         </View>
 
         {deviceRunResult ? (
-          <View
-            style={[
-              s.runResultCard,
-              deviceRunResult.ok ? s.runResultOk : s.runResultError,
-            ]}
-          >
+          <View style={[s.runResultCard, deviceRunResult.ok ? s.runResultOk : s.runResultError]}>
             <View style={s.runResultHead}>
               <StatusBadge
                 tone={deviceRunResult.ok ? "online" : "error"}
@@ -722,12 +679,7 @@ export function BlockEditorSection({
           block={editingBlock}
           onClose={() => setEditingBlockId(null)}
           onSave={(params) => {
-            const next = updateBlockParamsAtPath(
-              project,
-              safePath,
-              editingBlock.id,
-              params,
-            );
+            const next = updateBlockParamsAtPath(project, safePath, editingBlock.id, params);
             onChangeProject(next, "积木参数已更新。");
             setEditingBlockId(null);
           }}

@@ -28,4 +28,3 @@ if (fs.existsSync(envPath)) {
     }
   });
 }
-

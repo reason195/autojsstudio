@@ -1,29 +1,14 @@
 import { Feather } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
-import {
-  MONO_FONT,
-  RADIUS,
-  SPACE,
-  STUDIO_COLORS,
-  TYPO,
-} from "@/constants/studio-theme";
-import {
-  getTestProviders,
-  type TestMcpProvider,
-} from "@/lib/dev/test-providers";
+import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
+import { getTestProviders, type TestMcpProvider } from "@/lib/dev/test-providers";
 import {
   loadBridgeHistory,
   rememberBridgeEndpoint,
@@ -194,12 +179,32 @@ function extractFormDraft(
 function InlineAlert({ message, tone }: { message: string; tone: StatusTone }) {
   const palette =
     tone === "error"
-      ? { fg: STUDIO_COLORS.danger, bg: STUDIO_COLORS.dangerSoft, border: STUDIO_COLORS.dangerBorder, icon: "alert-circle" as const }
+      ? {
+          fg: STUDIO_COLORS.danger,
+          bg: STUDIO_COLORS.dangerSoft,
+          border: STUDIO_COLORS.dangerBorder,
+          icon: "alert-circle" as const,
+        }
       : tone === "warn"
-        ? { fg: STUDIO_COLORS.warn, bg: STUDIO_COLORS.warnSoft, border: STUDIO_COLORS.warnBorder, icon: "alert-triangle" as const }
+        ? {
+            fg: STUDIO_COLORS.warn,
+            bg: STUDIO_COLORS.warnSoft,
+            border: STUDIO_COLORS.warnBorder,
+            icon: "alert-triangle" as const,
+          }
         : tone === "ok"
-          ? { fg: STUDIO_COLORS.accent, bg: STUDIO_COLORS.accentSoft, border: STUDIO_COLORS.borderAccent, icon: "check-circle" as const }
-          : { fg: STUDIO_COLORS.textSecondary, bg: STUDIO_COLORS.surfaceElevated, border: STUDIO_COLORS.border, icon: "info" as const };
+          ? {
+              fg: STUDIO_COLORS.accent,
+              bg: STUDIO_COLORS.accentSoft,
+              border: STUDIO_COLORS.borderAccent,
+              icon: "check-circle" as const,
+            }
+          : {
+              fg: STUDIO_COLORS.textSecondary,
+              bg: STUDIO_COLORS.surfaceElevated,
+              border: STUDIO_COLORS.border,
+              icon: "info" as const,
+            };
 
   return (
     <View style={[s.alertBox, { backgroundColor: palette.bg, borderColor: palette.border }]}>
@@ -262,7 +267,10 @@ export function McpBridgePanel({
   );
 
   const schemaAnalysis = useMemo(
-    () => (selectedTool ? extractSimpleSchemaFields(selectedTool) : { fields: [], hasComplexFields: false }),
+    () =>
+      selectedTool
+        ? extractSimpleSchemaFields(selectedTool)
+        : { fields: [], hasComplexFields: false },
     [selectedTool],
   );
 
@@ -393,8 +401,7 @@ export function McpBridgePanel({
         outcome = await attempt(preferredMode, preferredVersion);
       } catch (error) {
         const legacyPossible =
-          error instanceof McpClientError &&
-          (error.legacyCompatible || preferredMode === "modern");
+          error instanceof McpClientError && (error.legacyCompatible || preferredMode === "modern");
         if (!legacyPossible) throw error;
         outcome = await attempt("legacy", LEGACY_MCP_PROTOCOL);
       }
@@ -618,12 +625,7 @@ export function McpBridgePanel({
     setStatus("");
     setLastResult(null);
     try {
-      const result = await activeClient.callTool(
-        selectedTool,
-        parsed,
-        activeMode,
-        activeVersion,
-      );
+      const result = await activeClient.callTool(selectedTool, parsed, activeMode, activeVersion);
       if (!mountedRef.current || connectSeqRef.current !== seq) return;
       setLastResult(result);
       const hasError = isRecordResultError(result);
@@ -706,10 +708,7 @@ export function McpBridgePanel({
               {history.map((item) => {
                 const isCurrent = item === endpoint.trim().replace(/\/$/, "");
                 return (
-                  <View
-                    key={item}
-                    style={[s.historyChip, isCurrent && s.historyChipActive]}
-                  >
+                  <View key={item} style={[s.historyChip, isCurrent && s.historyChipActive]}>
                     <Pressable
                       onPress={() => applyHistoryEndpoint(item)}
                       style={s.historyChipMain}
@@ -880,9 +879,7 @@ export function McpBridgePanel({
                               true: STUDIO_COLORS.borderAccent,
                             }}
                             thumbColor={
-                              formDraft[field.name]
-                                ? STUDIO_COLORS.accent
-                                : STUDIO_COLORS.textMuted
+                              formDraft[field.name] ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted
                             }
                           />
                         </View>
@@ -891,7 +888,8 @@ export function McpBridgePanel({
                           label={`${field.name}${field.required ? " *" : ""}`}
                           title={`选择 ${field.name}`}
                           value={
-                            typeof formDraft[field.name] === "string" && formDraft[field.name] !== ""
+                            typeof formDraft[field.name] === "string" &&
+                            formDraft[field.name] !== ""
                               ? String(formDraft[field.name])
                               : undefined
                           }
@@ -914,7 +912,11 @@ export function McpBridgePanel({
                             <AppText style={s.fieldDesc}>{field.description}</AppText>
                           ) : null}
                           <AppTextInput
-                            value={typeof formDraft[field.name] === "string" ? String(formDraft[field.name]) : ""}
+                            value={
+                              typeof formDraft[field.name] === "string"
+                                ? String(formDraft[field.name])
+                                : ""
+                            }
                             onChangeText={(val) => updateFormField(field.name, val)}
                             keyboardType={
                               field.type === "number" || field.type === "integer"

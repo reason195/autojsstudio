@@ -147,7 +147,8 @@ describe("MCP agent", () => {
   it("keeps standard JSON Schema and drops MCP annotations", () => {
     const converted = toOpenAiTools([tool]);
     expect(converted).toHaveLength(1);
-    const parameters = (converted[0] as { function: { parameters: Record<string, unknown> } }).function.parameters;
+    const parameters = (converted[0] as { function: { parameters: Record<string, unknown> } })
+      .function.parameters;
     const properties = parameters.properties as Record<string, Record<string, unknown>>;
     expect(properties.note.type).toBe("string");
     expect(properties.note["x-mcp-header"]).toBeUndefined();
@@ -225,11 +226,15 @@ describe("MCP agent", () => {
     });
 
     expect(turn2.finalText).toBe("已结合上一轮上下文回答。");
-    const lastRequestBody = JSON.parse(
-      String(fetchMock.mock.calls[2][1].body),
-    ) as { messages: McpAgentMessage[] };
-    expect(lastRequestBody.messages.some((m) => m.role === "user" && m.content === "检查设备")).toBe(true);
-    expect(lastRequestBody.messages.some((m) => m.role === "assistant" && m.content === "第一轮完成。")).toBe(true);
+    const lastRequestBody = JSON.parse(String(fetchMock.mock.calls[2][1].body)) as {
+      messages: McpAgentMessage[];
+    };
+    expect(
+      lastRequestBody.messages.some((m) => m.role === "user" && m.content === "检查设备"),
+    ).toBe(true);
+    expect(
+      lastRequestBody.messages.some((m) => m.role === "assistant" && m.content === "第一轮完成。"),
+    ).toBe(true);
     expect(lastRequestBody.messages.at(-1)).toEqual({ role: "user", content: "继续说明" });
 
     // Direct compactAgentHistory strips system messages cleanly

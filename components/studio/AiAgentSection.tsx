@@ -1,31 +1,13 @@
 import { Feather } from "@expo/vector-icons";
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentRef,
-} from "react";
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Switch,
-  View,
-} from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
-import {
-  RADIUS,
-  SPACE,
-  STUDIO_COLORS,
-  TYPO,
-} from "@/constants/studio-theme";
+import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import { FALLBACK_MODELS, fetchAvailableModels } from "@/lib/autojs/ai-models";
 import {
   getAiServiceCredentials,
@@ -98,11 +80,7 @@ function ToolEventCard({ call }: { call: AgentToolCallLog }) {
         ? STUDIO_COLORS.dangerBorder
         : STUDIO_COLORS.warnBorder;
   const iconName =
-    call.status === "ok"
-      ? "check-circle"
-      : call.status === "error"
-        ? "alert-circle"
-        : "loader";
+    call.status === "ok" ? "check-circle" : call.status === "error" ? "alert-circle" : "loader";
 
   return (
     <View style={[s.toolCard, { borderColor: border }]}>
@@ -114,30 +92,14 @@ function ToolEventCard({ call }: { call: AgentToolCallLog }) {
           </AppText>
         </View>
         <StatusBadge
-          label={
-            call.status === "running"
-              ? "执行中"
-              : call.status === "ok"
-                ? "完成"
-                : "失败"
-          }
-          tone={
-            call.status === "ok"
-              ? "online"
-              : call.status === "error"
-                ? "error"
-                : "warn"
-          }
+          label={call.status === "running" ? "执行中" : call.status === "ok" ? "完成" : "失败"}
+          tone={call.status === "ok" ? "online" : call.status === "error" ? "error" : "warn"}
         />
       </View>
-      <AppText style={s.codeBlock}>
-        {shortJson(call.arguments ?? call.argumentsText, 700)}
-      </AppText>
+      <AppText style={s.codeBlock}>{shortJson(call.arguments ?? call.argumentsText, 700)}</AppText>
       {call.resultText ? (
         <AppText style={s.toolResult}>
-          {call.resultText.length > 900
-            ? `${call.resultText.slice(0, 900)}\n…`
-            : call.resultText}
+          {call.resultText.length > 900 ? `${call.resultText.slice(0, 900)}\n…` : call.resultText}
         </AppText>
       ) : null}
       {call.error ? <AppText style={s.errorText}>{call.error}</AppText> : null}
@@ -172,10 +134,7 @@ export function AiAgentSection({
   const transcriptRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   const profile = profiles.find((item) => item.id === profileId) ?? profiles[0];
-  const turnCount = useMemo(
-    () => history.filter((item) => item.role === "user").length,
-    [history],
-  );
+  const turnCount = useMemo(() => history.filter((item) => item.role === "user").length, [history]);
 
   const applyIndex = useCallback((index: AiServiceIndex) => {
     const defaultChanged = index.defaultProfileId !== lastDefaultRef.current;
@@ -184,7 +143,7 @@ export function AiAgentSection({
     setProfileId((previous) =>
       !defaultChanged && index.profiles.some((item) => item.id === previous)
         ? previous
-        : index.defaultProfileId ?? index.profiles[0]?.id ?? "",
+        : (index.defaultProfileId ?? index.profiles[0]?.id ?? ""),
     );
   }, []);
 
@@ -212,9 +171,7 @@ export function AiAgentSection({
   const modelOptions = useMemo(() => {
     const fetched = modelsFor === profile?.id ? models : [];
     const current = profile?.model ?? "";
-    const all = current
-      ? [current, ...fetched.filter((item) => item !== current)]
-      : fetched;
+    const all = current ? [current, ...fetched.filter((item) => item !== current)] : fetched;
     return all.map((item) => ({ value: item, label: item, mono: true }));
   }, [models, modelsFor, profile?.id, profile?.model]);
 
@@ -225,9 +182,7 @@ export function AiAgentSection({
     setLoadingModels(true);
     setModelNotice("");
     try {
-      const credentials = await getAiServiceCredentials(target.id).catch(
-        () => null,
-      );
+      const credentials = await getAiServiceCredentials(target.id).catch(() => null);
       const result = await fetchAvailableModels({
         baseUrl: target.baseUrl,
         provider: target.provider,
@@ -257,9 +212,7 @@ export function AiAgentSection({
     if (!value || value === profile.model) return;
     const targetId = profile.id;
     setProfiles((previous) =>
-      previous.map((item) =>
-        item.id === targetId ? { ...item, model: value } : item,
-      ),
+      previous.map((item) => (item.id === targetId ? { ...item, model: value } : item)),
     );
     try {
       await updateAiServiceModel(targetId, value);
@@ -332,9 +285,7 @@ export function AiAgentSection({
         setError(caught.message);
         onOpenAiSettings();
       } else {
-        setError(
-          caught instanceof Error ? caught.message : "无法读取 AI 服务配置。",
-        );
+        setError(caught instanceof Error ? caught.message : "无法读取 AI 服务配置。");
       }
       return;
     }
@@ -373,8 +324,7 @@ export function AiAgentSection({
       ) {
         appendEvent({ type: "notice", message: "已停止 AI 工具执行。" });
       } else {
-        const message =
-          caught instanceof Error ? caught.message : "AI 执行失败。";
+        const message = caught instanceof Error ? caught.message : "AI 执行失败。";
         setError(message);
         appendEvent({ type: "error", message });
       }
@@ -436,18 +386,13 @@ export function AiAgentSection({
           onPress={() => setConfigExpanded((prev) => !prev)}
           accessibilityRole="button"
           accessibilityLabel={configExpanded ? "收起助手配置" : "展开助手配置"}
-          style={({ pressed }) => [
-            s.configSummaryRow,
-            pressed && s.configSummaryPressed,
-          ]}
+          style={({ pressed }) => [s.configSummaryRow, pressed && s.configSummaryPressed]}
         >
           <View style={s.configSummaryLeft}>
             <Feather name="cpu" size={15} color={STUDIO_COLORS.accent} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <AppText style={s.configTitle} numberOfLines={1}>
-                {profile
-                  ? `${profile.name} · ${profile.model}`
-                  : "未配置 AI 服务（点击设置）"}
+                {profile ? `${profile.name} · ${profile.model}` : "未配置 AI 服务（点击设置）"}
               </AppText>
               <AppText style={s.configSub} numberOfLines={1}>
                 {session
@@ -525,12 +470,7 @@ export function AiAgentSection({
                       onPress={() => setMaxRounds(step)}
                       style={[s.roundChip, active && s.roundChipActive]}
                     >
-                      <AppText
-                        style={[
-                          s.roundChipText,
-                          active && s.roundChipTextActive,
-                        ]}
-                      >
+                      <AppText style={[s.roundChipText, active && s.roundChipTextActive]}>
                         {step}
                       </AppText>
                     </Pressable>
@@ -553,9 +493,7 @@ export function AiAgentSection({
                   false: STUDIO_COLORS.surfaceHover,
                   true: STUDIO_COLORS.borderAccent,
                 }}
-                thumbColor={
-                  autoExecute ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted
-                }
+                thumbColor={autoExecute ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted}
               />
             </View>
 
@@ -598,17 +536,11 @@ export function AiAgentSection({
           nestedScrollEnabled
           style={s.transcript}
           contentContainerStyle={s.transcriptContent}
-          onContentSizeChange={() =>
-            transcriptRef.current?.scrollToEnd({ animated: true })
-          }
+          onContentSizeChange={() => transcriptRef.current?.scrollToEnd({ animated: true })}
         >
           {events.length === 0 ? (
             <View style={s.emptyBox}>
-              <Feather
-                name="terminal"
-                size={20}
-                color={STUDIO_COLORS.textMuted}
-              />
+              <Feather name="terminal" size={20} color={STUDIO_COLORS.textMuted} />
               <AppText style={s.emptyTitle}>等待指令</AppText>
               <AppText style={s.emptyDesc}>
                 支持多轮连续追问；可点下方快捷芯片快速只读探查当前设备状态与界面控件。
@@ -633,32 +565,19 @@ export function AiAgentSection({
                 );
               }
               if (event.type === "tool") {
-                return (
-                  <ToolEventCard
-                    key={`tool-${event.call.id}`}
-                    call={event.call}
-                  />
-                );
+                return <ToolEventCard key={`tool-${event.call.id}`} call={event.call} />;
               }
               if (event.type === "notice") {
                 return (
                   <View key={`notice-${index}`} style={s.noticeRow}>
-                    <Feather
-                      name="info"
-                      size={14}
-                      color={STUDIO_COLORS.warn}
-                    />
+                    <Feather name="info" size={14} color={STUDIO_COLORS.warn} />
                     <AppText style={s.noticeText}>{event.message}</AppText>
                   </View>
                 );
               }
               return (
                 <View key={`error-${index}`} style={s.noticeRow}>
-                  <Feather
-                    name="alert-triangle"
-                    size={14}
-                    color={STUDIO_COLORS.danger}
-                  />
+                  <Feather name="alert-triangle" size={14} color={STUDIO_COLORS.danger} />
                   <AppText style={s.errorText}>{event.message}</AppText>
                 </View>
               );
@@ -681,11 +600,7 @@ export function AiAgentSection({
                 running && s.disabled,
               ]}
             >
-              <Feather
-                name="zap"
-                size={12}
-                color={STUDIO_COLORS.cyan}
-              />
+              <Feather name="zap" size={12} color={STUDIO_COLORS.cyan} />
               <AppText style={s.quickChipText}>{chip.label}</AppText>
             </Pressable>
           ))}
@@ -697,9 +612,7 @@ export function AiAgentSection({
           multiline
           editable={!running}
           placeholder={
-            turnCount > 0
-              ? "继续追问或下达下一步设备操作…"
-              : "描述要让 AI 在设备上执行的任务…"
+            turnCount > 0 ? "继续追问或下达下一步设备操作…" : "描述要让 AI 在设备上执行的任务…"
           }
           placeholderTextColor={STUDIO_COLORS.textMuted}
           style={s.input}

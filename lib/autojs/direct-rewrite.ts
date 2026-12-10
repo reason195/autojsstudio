@@ -5,10 +5,7 @@ import {
   type AiProject,
 } from "./ai-schema";
 import { getDefaultAiServiceCredentials } from "./ai-service-store";
-import {
-  extractTextContent,
-  postOpenAiChatCompletion,
-} from "./openai-client";
+import { extractTextContent, postOpenAiChatCompletion } from "./openai-client";
 
 const MAX_PROJECT_JSON_CHARS = 18_000;
 const REQUEST_TIMEOUT_MS = 45_000;

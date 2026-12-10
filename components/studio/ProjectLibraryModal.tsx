@@ -143,11 +143,7 @@ function ProjectLibraryModalContent({
       ) : null}
 
       {localError ? (
-        <ToastBanner
-          message={localError}
-          tone="warn"
-          onDismiss={() => setLocalError("")}
-        />
+        <ToastBanner message={localError} tone="warn" onDismiss={() => setLocalError("")} />
       ) : null}
 
       <StudioCard tone="elevated" title="新建项目">
@@ -186,10 +182,7 @@ function ProjectLibraryModalContent({
           const totalBlocks = countProjectBlocks(item);
 
           return (
-            <View
-              key={item.id}
-              style={[s.projectCard, active && s.projectCardActive]}
-            >
+            <View key={item.id} style={[s.projectCard, active && s.projectCardActive]}>
               <View style={s.projectHead}>
                 <Pressable
                   onPress={() => {

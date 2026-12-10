@@ -24,9 +24,9 @@ describe("ProxyPin MCP helpers", () => {
   });
 
   it("parses MCP content text and structuredContent", () => {
-    expect(
-      parseMcpResult({ content: [{ type: "text", text: '{"ok":true}' }] }),
-    ).toEqual({ ok: true });
+    expect(parseMcpResult({ content: [{ type: "text", text: '{"ok":true}' }] })).toEqual({
+      ok: true,
+    });
     expect(parseMcpResult({ structuredContent: { ok: false } })).toEqual({ ok: false });
     expect(parseMcpResult({ content: [{ type: "text", text: "plain" }] })).toBe("plain");
   });

@@ -52,7 +52,9 @@ export function sanitizeBridgeEndpointForHistory(raw: string): string | null {
   return parsed.toString().replace(/\/$/, "");
 }
 
-async function resolveStorage(storage?: BridgeHistoryStorage): Promise<BridgeHistoryStorage | null> {
+async function resolveStorage(
+  storage?: BridgeHistoryStorage,
+): Promise<BridgeHistoryStorage | null> {
   if (storage) return storage;
   try {
     const mod = await import("@react-native-async-storage/async-storage");
@@ -62,9 +64,7 @@ async function resolveStorage(storage?: BridgeHistoryStorage): Promise<BridgeHis
   }
 }
 
-export async function loadBridgeHistory(
-  storage?: BridgeHistoryStorage,
-): Promise<string[]> {
+export async function loadBridgeHistory(storage?: BridgeHistoryStorage): Promise<string[]> {
   try {
     const resolved = await resolveStorage(storage);
     if (!resolved) return [];

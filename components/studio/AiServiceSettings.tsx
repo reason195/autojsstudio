@@ -9,12 +9,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
 import { ToastBanner, type ToastTone } from "@/components/ui/toast-banner";
-import {
-  RADIUS,
-  SPACE,
-  STUDIO_COLORS,
-  TYPO,
-} from "@/constants/studio-theme";
+import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import { FALLBACK_MODELS, fetchAvailableModels } from "@/lib/autojs/ai-models";
 import {
   deleteAiService,
@@ -64,9 +59,7 @@ export default function AiServiceSettings({
   const [notice, setNotice] = useState(
     isWeb ? "网页预览不保存 API Key；请在 Android/iOS 原生应用中配置。" : "",
   );
-  const [noticeTone, setNoticeTone] = useState<ToastTone>(
-    isWeb ? "warn" : "info",
-  );
+  const [noticeTone, setNoticeTone] = useState<ToastTone>(isWeb ? "warn" : "info");
 
   const mountedRef = useRef(true);
 
@@ -88,10 +81,7 @@ export default function AiServiceSettings({
         if (mountedRef.current) setIndex(saved);
       })
       .catch(() => {
-        say(
-          "系统安全存储不可用；为保护密钥，本页不会降级保存到普通存储。",
-          "error",
-        );
+        say("系统安全存储不可用；为保护密钥，本页不会降级保存到普通存储。", "error");
       });
     return () => {
       mountedRef.current = false;
@@ -152,12 +142,7 @@ export default function AiServiceSettings({
       onSaved?.(result.profile);
       onConfigChanged?.(result.index);
     } catch (error) {
-      say(
-        error instanceof Error
-          ? error.message
-          : "保存失败，请检查配置和系统安全存储。",
-        "error",
-      );
+      say(error instanceof Error ? error.message : "保存失败，请检查配置和系统安全存储。", "error");
     } finally {
       if (mountedRef.current) setSaving(false);
     }
@@ -172,8 +157,7 @@ export default function AiServiceSettings({
     say("正在测试连接（超时 12 秒）…", "info");
     try {
       const key =
-        apiKey.trim() ||
-        (selected ? (await readAiServiceApiKey(selected.id)) ?? "" : "");
+        apiKey.trim() || (selected ? ((await readAiServiceApiKey(selected.id)) ?? "") : "");
       await testAiEndpointConnection({
         baseUrl,
         provider,
@@ -183,9 +167,7 @@ export default function AiServiceSettings({
       say("连接测试成功。", "success");
     } catch (error) {
       say(
-        error instanceof Error
-          ? error.message
-          : "连接失败，请检查网络、Key 和服务商接口。",
+        error instanceof Error ? error.message : "连接失败，请检查网络、Key 和服务商接口。",
         "error",
       );
     } finally {
@@ -203,8 +185,7 @@ export default function AiServiceSettings({
     try {
       const base = normalizeAiBaseUrl(baseUrl, provider);
       const key =
-        apiKey.trim() ||
-        (selected ? (await readAiServiceApiKey(selected.id)) ?? "" : "");
+        apiKey.trim() || (selected ? ((await readAiServiceApiKey(selected.id)) ?? "") : "");
       const result = await fetchAvailableModels({
         baseUrl: base,
         provider,
@@ -219,10 +200,7 @@ export default function AiServiceSettings({
     } catch (error) {
       if (!mountedRef.current) return;
       setModels(FALLBACK_MODELS);
-      say(
-        error instanceof Error ? error.message : "无法读取模型列表。",
-        "error",
-      );
+      say(error instanceof Error ? error.message : "无法读取模型列表。", "error");
     } finally {
       if (mountedRef.current) setLoadingModels(false);
     }
@@ -310,24 +288,13 @@ export default function AiServiceSettings({
               const isEditing = selected?.id === profile.id;
               const confirmingDelete = confirmDeleteId === profile.id;
               return (
-                <View
-                  key={profile.id}
-                  style={[
-                    s.profileCard,
-                    isEditing && s.profileCardActive,
-                  ]}
-                >
-                  <Pressable
-                    onPress={() => editProfile(profile)}
-                    style={s.profileInfo}
-                  >
+                <View key={profile.id} style={[s.profileCard, isEditing && s.profileCardActive]}>
+                  <Pressable onPress={() => editProfile(profile)} style={s.profileInfo}>
                     <View style={s.profileTop}>
                       <AppText style={s.profileName} numberOfLines={1}>
                         {profile.name}
                       </AppText>
-                      {isDefault ? (
-                        <StatusBadge label="默认" tone="online" />
-                      ) : null}
+                      {isDefault ? <StatusBadge label="默认" tone="online" /> : null}
                     </View>
                     <AppText style={s.profileModel} numberOfLines={1}>
                       {profile.model}
@@ -402,18 +369,9 @@ export default function AiServiceSettings({
                 <Feather
                   name="cloud"
                   size={14}
-                  color={
-                    !localProvider
-                      ? STUDIO_COLORS.accent
-                      : STUDIO_COLORS.textSecondary
-                  }
+                  color={!localProvider ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                 />
-                <AppText
-                  style={[
-                    s.segmentText,
-                    !localProvider && s.segmentTextActive,
-                  ]}
-                >
+                <AppText style={[s.segmentText, !localProvider && s.segmentTextActive]}>
                   云端兼容接口
                 </AppText>
               </Pressable>
@@ -424,15 +382,9 @@ export default function AiServiceSettings({
                 <Feather
                   name="server"
                   size={14}
-                  color={
-                    localProvider
-                      ? STUDIO_COLORS.accent
-                      : STUDIO_COLORS.textSecondary
-                  }
+                  color={localProvider ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                 />
-                <AppText
-                  style={[s.segmentText, localProvider && s.segmentTextActive]}
-                >
+                <AppText style={[s.segmentText, localProvider && s.segmentTextActive]}>
                   本地 / 局域网
                 </AppText>
               </Pressable>
@@ -448,9 +400,7 @@ export default function AiServiceSettings({
               autoCorrect={false}
               keyboardType="url"
               placeholder={
-                localProvider
-                  ? "http://192.168.1.20:11434/v1"
-                  : "https://api.example.com/v1"
+                localProvider ? "http://192.168.1.20:11434/v1" : "https://api.example.com/v1"
               }
               placeholderTextColor={STUDIO_COLORS.textMuted}
               style={s.input}
@@ -464,9 +414,11 @@ export default function AiServiceSettings({
             label="模型名称"
             title="选择模型"
             value={model.trim() || undefined}
-            options={Array.from(
-              new Set([model.trim(), ...models].filter(Boolean)),
-            ).map((item) => ({ value: item, label: item, mono: true }))}
+            options={Array.from(new Set([model.trim(), ...models].filter(Boolean))).map((item) => ({
+              value: item,
+              label: item,
+              mono: true,
+            }))}
             allowCustom
             mono
             loading={loadingModels}
@@ -476,9 +428,7 @@ export default function AiServiceSettings({
           />
 
           <View style={s.field}>
-            <AppText style={s.label}>
-              API Key{localProvider ? "（可选）" : ""}
-            </AppText>
+            <AppText style={s.label}>API Key{localProvider ? "（可选）" : ""}</AppText>
             <View style={s.keyRow}>
               <AppTextInput
                 value={apiKey}
@@ -491,9 +441,7 @@ export default function AiServiceSettings({
                 autoCorrect={false}
                 autoComplete="off"
                 textContentType="none"
-                placeholder={
-                  selected ? "已保存；留空表示不变" : "粘贴你的 API Key"
-                }
+                placeholder={selected ? "已保存；留空表示不变" : "粘贴你的 API Key"}
                 placeholderTextColor={STUDIO_COLORS.textMuted}
                 style={[s.input, { flex: 1 }]}
               />
@@ -517,9 +465,7 @@ export default function AiServiceSettings({
                   false: STUDIO_COLORS.surfaceHover,
                   true: STUDIO_COLORS.borderAccent,
                 }}
-                thumbColor={
-                  clearKey ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted
-                }
+                thumbColor={clearKey ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted}
               />
             </View>
           ) : null}
@@ -548,11 +494,7 @@ export default function AiServiceSettings({
           </View>
 
           {notice ? (
-            <ToastBanner
-              message={notice}
-              tone={noticeTone}
-              onDismiss={() => setNotice("")}
-            />
+            <ToastBanner message={notice} tone={noticeTone} onDismiss={() => setNotice("")} />
           ) : null}
         </StudioCard>
       </KeyboardAwareScrollView>

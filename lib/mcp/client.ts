@@ -35,7 +35,12 @@ export class McpClientError extends Error {
 
   constructor(
     message: string,
-    options: { status?: number; rpcCode?: number; supportedVersions?: string[]; legacyCompatible?: boolean } = {},
+    options: {
+      status?: number;
+      rpcCode?: number;
+      supportedVersions?: string[];
+      legacyCompatible?: boolean;
+    } = {},
   ) {
     super(message);
     this.name = "McpClientError";
@@ -53,8 +58,16 @@ export function validateMcpEndpoint(input: string): string {
   } catch {
     throw new McpClientError("请输入完整的 http:// 或 https:// MCP Bridge 地址。");
   }
-  if (!(["http:", "https:"].includes(parsed.protocol)) || !parsed.hostname || parsed.username || parsed.password || parsed.hash) {
-    throw new McpClientError("Bridge 地址必须是有效的 HTTP(S) endpoint，且不能在 URL 中嵌入账号、密码或片段。");
+  if (
+    !["http:", "https:"].includes(parsed.protocol) ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.hash
+  ) {
+    throw new McpClientError(
+      "Bridge 地址必须是有效的 HTTP(S) endpoint，且不能在 URL 中嵌入账号、密码或片段。",
+    );
   }
   return parsed.toString().replace(/\/$/, "");
 }
@@ -85,7 +98,10 @@ function isHttpToken(value: string): boolean {
   return /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(value);
 }
 
-function inspectHeaderExtensions(schema: unknown): { descriptors: ParamHeaderDescriptor[]; error?: string } {
+function inspectHeaderExtensions(schema: unknown): {
+  descriptors: ParamHeaderDescriptor[];
+  error?: string;
+} {
   const descriptors: ParamHeaderDescriptor[] = [];
   const names = new Set<string>();
   let error: string | undefined;
@@ -96,18 +112,25 @@ function inspectHeaderExtensions(schema: unknown): { descriptors: ParamHeaderDes
       const headerName = node["x-mcp-header"];
       const valueType = node.type;
       if (!staticallyReachable) error = "x-mcp-header is not reachable through object properties";
-      else if (typeof headerName !== "string" || !isHttpToken(headerName)) error = "invalid x-mcp-header field name";
-      else if (!["string", "integer", "boolean"].includes(String(valueType))) error = "x-mcp-header supports only string, integer, or boolean fields";
+      else if (typeof headerName !== "string" || !isHttpToken(headerName))
+        error = "invalid x-mcp-header field name";
+      else if (!["string", "integer", "boolean"].includes(String(valueType)))
+        error = "x-mcp-header supports only string, integer, or boolean fields";
       else if (names.has(headerName.toLowerCase())) error = "duplicate x-mcp-header field name";
       else {
         names.add(headerName.toLowerCase());
-        descriptors.push({ path, headerName, valueType: valueType as ParamHeaderDescriptor["valueType"] });
+        descriptors.push({
+          path,
+          headerName,
+          valueType: valueType as ParamHeaderDescriptor["valueType"],
+        });
       }
     }
 
     const properties = node.properties;
     if (isRecord(properties)) {
-      for (const [key, value] of Object.entries(properties)) visit(value, [...path, key], staticallyReachable);
+      for (const [key, value] of Object.entries(properties))
+        visit(value, [...path, key], staticallyReachable);
     }
     for (const [key, value] of Object.entries(node)) {
       if (key === "properties" || key === "x-mcp-header") continue;
@@ -124,7 +147,13 @@ function inspectHeaderExtensions(schema: unknown): { descriptors: ParamHeaderDes
 }
 
 export function validateToolDefinition(value: unknown): value is McpTool {
-  if (!isRecord(value) || typeof value.name !== "string" || !value.name.trim() || !isRecord(value.inputSchema)) return false;
+  if (
+    !isRecord(value) ||
+    typeof value.name !== "string" ||
+    !value.name.trim() ||
+    !isRecord(value.inputSchema)
+  )
+    return false;
   const inspected = inspectHeaderExtensions(value.inputSchema);
   if (inspected.error) return false;
   return value.description === undefined || typeof value.description === "string";
@@ -159,7 +188,8 @@ export function encodeMcpHeaderValue(value: string): string {
 function getOwnPath(value: unknown, path: string[]): unknown {
   let current: unknown = value;
   for (const segment of path) {
-    if (!isRecord(current) || !Object.prototype.hasOwnProperty.call(current, segment)) return undefined;
+    if (!isRecord(current) || !Object.prototype.hasOwnProperty.call(current, segment))
+      return undefined;
     current = current[segment];
   }
   return current;
@@ -174,9 +204,18 @@ export function getMcpParameterHeaders(tool: McpTool, args: JsonRecord): Record<
     if (value === undefined || value === null) continue;
     let text: string;
     if (descriptor.valueType === "string" && typeof value === "string") text = value;
-    else if (descriptor.valueType === "integer" && typeof value === "number" && Number.isSafeInteger(value)) text = String(value);
-    else if (descriptor.valueType === "boolean" && typeof value === "boolean") text = value ? "true" : "false";
-    else throw new McpClientError(`参数 ${descriptor.path.join(".")} 与 x-mcp-header schema 类型不匹配。`);
+    else if (
+      descriptor.valueType === "integer" &&
+      typeof value === "number" &&
+      Number.isSafeInteger(value)
+    )
+      text = String(value);
+    else if (descriptor.valueType === "boolean" && typeof value === "boolean")
+      text = value ? "true" : "false";
+    else
+      throw new McpClientError(
+        `参数 ${descriptor.path.join(".")} 与 x-mcp-header schema 类型不匹配。`,
+      );
     result[`Mcp-Param-${descriptor.headerName}`] = encodeMcpHeaderValue(text);
   }
   return result;
@@ -202,7 +241,10 @@ function parseSseMessages(text: string): unknown[] {
 
 function parseResponsePayload(text: string, contentType: string): unknown[] {
   if (!text.trim()) return [];
-  if (contentType.toLowerCase().includes("text/event-stream") || /^\s*(?:id|event|data):/m.test(text)) {
+  if (
+    contentType.toLowerCase().includes("text/event-stream") ||
+    /^\s*(?:id|event|data):/m.test(text)
+  ) {
     return parseSseMessages(text);
   }
   try {
@@ -247,8 +289,11 @@ function getToolList(result: unknown): McpTool[] {
   const tools: McpTool[] = [];
   for (const candidate of result.tools) {
     if (!validateToolDefinition(candidate)) {
-      const name = isRecord(candidate) && typeof candidate.name === "string" ? candidate.name : "(unknown)";
-      console.warn(`MCP tool excluded because its definition or x-mcp-header schema is invalid: ${name}`);
+      const name =
+        isRecord(candidate) && typeof candidate.name === "string" ? candidate.name : "(unknown)";
+      console.warn(
+        `MCP tool excluded because its definition or x-mcp-header schema is invalid: ${name}`,
+      );
       continue;
     }
     tools.push(candidate);
@@ -265,7 +310,12 @@ export class McpClient {
   private legacySessionId?: string;
   private legacyProtocolVersion?: string;
 
-  constructor(options: { endpoint: string; bearerToken?: string; timeoutMs?: number; fetcher?: typeof fetch }) {
+  constructor(options: {
+    endpoint: string;
+    bearerToken?: string;
+    timeoutMs?: number;
+    fetcher?: typeof fetch;
+  }) {
     this.endpoint = validateMcpEndpoint(options.endpoint);
     this.bearerToken = options.bearerToken?.trim() || undefined;
     this.timeoutMs = Math.max(1_000, Math.min(options.timeoutMs ?? 15_000, 60_000));
@@ -307,7 +357,11 @@ export class McpClient {
       text = await response.text();
     } catch (error) {
       const timedOut = controller.signal.aborted;
-      throw new McpClientError(timedOut ? "MCP Bridge 请求超时。" : `无法连接 MCP Bridge：${error instanceof Error ? error.message : "网络错误"}`);
+      throw new McpClientError(
+        timedOut
+          ? "MCP Bridge 请求超时。"
+          : `无法连接 MCP Bridge：${error instanceof Error ? error.message : "网络错误"}`,
+      );
     } finally {
       clearTimeout(timer);
     }
@@ -325,7 +379,8 @@ export class McpClient {
       const modernError = Boolean(errorInfo);
       const versions = message ? supportedVersionsFrom(message) : undefined;
       throw new McpClientError(
-        errorInfo?.message ?? `MCP Bridge HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`,
+        errorInfo?.message ??
+          `MCP Bridge HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`,
         {
           status: response.status,
           rpcCode: errorInfo?.code,
@@ -368,11 +423,15 @@ export class McpClient {
         requestBodies: [{ title: "POST tools/list", body: JSON.stringify(body, null, 2) }],
       };
     }
-    const initialize = legacyEnvelope("initialize", {
-      protocolVersion: LEGACY_MCP_PROTOCOL,
-      capabilities: {},
-      clientInfo: CLIENT_INFO,
-    }, this.requestId + 1);
+    const initialize = legacyEnvelope(
+      "initialize",
+      {
+        protocolVersion: LEGACY_MCP_PROTOCOL,
+        capabilities: {},
+        clientInfo: CLIENT_INFO,
+      },
+      this.requestId + 1,
+    );
     const initialized = { jsonrpc: "2.0", method: "notifications/initialized" };
     const list = legacyEnvelope("tools/list", {}, this.requestId + 2);
     return {
@@ -387,9 +446,18 @@ export class McpClient {
         "MCP-Session-Id": "(若服务端返回则后续请求携带)",
       },
       requestBodies: [
-        { title: "1. initialize（不带版本/会话 header）", body: JSON.stringify(initialize, null, 2) },
-        { title: "2. notifications/initialized（initialize 成功后）", body: JSON.stringify(initialized, null, 2) },
-        { title: "3. tools/list（使用协商版本及可选 session ID）", body: JSON.stringify(list, null, 2) },
+        {
+          title: "1. initialize（不带版本/会话 header）",
+          body: JSON.stringify(initialize, null, 2),
+        },
+        {
+          title: "2. notifications/initialized（initialize 成功后）",
+          body: JSON.stringify(initialized, null, 2),
+        },
+        {
+          title: "3. tools/list（使用协商版本及可选 session ID）",
+          body: JSON.stringify(list, null, 2),
+        },
       ],
     };
   }
@@ -408,7 +476,9 @@ export class McpClient {
         true,
       );
       const id = this.nextId();
-      const headers: Record<string, string> = { "MCP-Protocol-Version": this.legacyProtocolVersion! };
+      const headers: Record<string, string> = {
+        "MCP-Protocol-Version": this.legacyProtocolVersion!,
+      };
       if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
       const response = await this.post(legacyEnvelope("tools/list", {}, id), headers, id);
       return getToolList(response.result);
@@ -430,11 +500,15 @@ export class McpClient {
   private async initializeLegacy(): Promise<void> {
     if (this.legacyProtocolVersion) return;
     const id = this.nextId();
-    const body = legacyEnvelope("initialize", {
-      protocolVersion: LEGACY_MCP_PROTOCOL,
-      capabilities: {},
-      clientInfo: CLIENT_INFO,
-    }, id);
+    const body = legacyEnvelope(
+      "initialize",
+      {
+        protocolVersion: LEGACY_MCP_PROTOCOL,
+        capabilities: {},
+        clientInfo: CLIENT_INFO,
+      },
+      id,
+    );
     const response = await this.post(body, {}, id);
     if (!isRecord(response.result) || typeof response.result.protocolVersion !== "string") {
       throw new McpClientError("Legacy initialize 响应缺少协商的 protocolVersion。");
@@ -460,16 +534,23 @@ export class McpClient {
       "Content-Type": "application/json",
       ...(this.bearerToken ? { Authorization: "Bearer [已配置，隐藏]" } : {}),
     };
-    const body = mode === "modern"
-      ? buildModernRequest("tools/call", { name: tool.name, arguments: args }, protocolVersion, id)
-      : legacyEnvelope("tools/call", { name: tool.name, arguments: args }, id);
+    const body =
+      mode === "modern"
+        ? buildModernRequest(
+            "tools/call",
+            { name: tool.name, arguments: args },
+            protocolVersion,
+            id,
+          )
+        : legacyEnvelope("tools/call", { name: tool.name, arguments: args }, id);
     if (mode === "modern") {
       headers["MCP-Protocol-Version"] = protocolVersion;
       headers["Mcp-Method"] = "tools/call";
       headers["Mcp-Name"] = encodeMcpHeaderValue(tool.name);
       Object.assign(headers, getMcpParameterHeaders(tool, args));
     } else {
-      if (!this.legacyProtocolVersion) throw new McpClientError("旧版 Bridge 尚未通过初始化流程，请先确认并发现工具。");
+      if (!this.legacyProtocolVersion)
+        throw new McpClientError("旧版 Bridge 尚未通过初始化流程，请先确认并发现工具。");
       headers["MCP-Protocol-Version"] = this.legacyProtocolVersion;
       if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
     }
@@ -493,13 +574,19 @@ export class McpClient {
     const headers: Record<string, string> = {};
     let body: JsonRecord;
     if (mode === "modern") {
-      body = buildModernRequest("tools/call", { name: tool.name, arguments: args }, protocolVersion, id);
+      body = buildModernRequest(
+        "tools/call",
+        { name: tool.name, arguments: args },
+        protocolVersion,
+        id,
+      );
       headers["MCP-Protocol-Version"] = protocolVersion;
       headers["Mcp-Method"] = "tools/call";
       headers["Mcp-Name"] = encodeMcpHeaderValue(tool.name);
       Object.assign(headers, getMcpParameterHeaders(tool, args));
     } else {
-      if (!this.legacyProtocolVersion) throw new McpClientError("Legacy session 尚未初始化；请先通过确认流程发现工具。");
+      if (!this.legacyProtocolVersion)
+        throw new McpClientError("Legacy session 尚未初始化；请先通过确认流程发现工具。");
       body = legacyEnvelope("tools/call", { name: tool.name, arguments: args }, id);
       headers["MCP-Protocol-Version"] = this.legacyProtocolVersion;
       if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
@@ -555,7 +642,9 @@ export function isScriptExecutionTool(toolName: string): boolean {
 }
 
 export function isWriteLikeTool(toolName: string): boolean {
-  return /(?:write|save|delete|remove|update|create|move|install|run|exec|execute|send|tap|click|swipe)/i.test(toolName);
+  return /(?:write|save|delete|remove|update|create|move|install|run|exec|execute|send|tap|click|swipe)/i.test(
+    toolName,
+  );
 }
 
 function findStringByKey(value: unknown, keyPattern: RegExp): string | undefined {
@@ -590,14 +679,18 @@ export function findRunnableScriptTool(tools: McpTool[]): McpTool | null {
 
   const isFileTool = (name: string) => /file|path/i.test(name);
   const directPreferred = candidates.find(
-    (tool) => !isFileTool(tool.name) && /^(?:script_run|run_script|exec_script|execute_script|script_exec)$/i.test(tool.name),
+    (tool) =>
+      !isFileTool(tool.name) &&
+      /^(?:script_run|run_script|exec_script|execute_script|script_exec)$/i.test(tool.name),
   );
   if (directPreferred) return directPreferred;
 
   const anyDirect = candidates.find((tool) => !isFileTool(tool.name));
   if (anyDirect) return anyDirect;
 
-  const filePreferred = candidates.find((tool) => /^(?:script_run_file|run_script_file)$/i.test(tool.name));
+  const filePreferred = candidates.find((tool) =>
+    /^(?:script_run_file|run_script_file)$/i.test(tool.name),
+  );
   return filePreferred ?? candidates[0] ?? null;
 }
 
@@ -664,11 +757,9 @@ export function buildScriptRunArguments(
 
   const fileTool = /file|path/i.test(tool.name);
   const codeKey =
-    findSchemaPropertyKey(properties, SCRIPT_BODY_KEY_PATTERNS) ??
-    (fileTool ? "script" : "code");
+    findSchemaPropertyKey(properties, SCRIPT_BODY_KEY_PATTERNS) ?? (fileTool ? "script" : "code");
   const pathKey =
-    findSchemaPropertyKey(properties, SCRIPT_PATH_KEY_PATTERNS) ??
-    (fileTool ? "path" : undefined);
+    findSchemaPropertyKey(properties, SCRIPT_PATH_KEY_PATTERNS) ?? (fileTool ? "path" : undefined);
 
   result[codeKey] = code;
   if (pathKey) {
@@ -705,7 +796,12 @@ function isScalar(value: unknown): value is string | number | boolean {
 
 function resolveSimpleFieldType(rawType: unknown): Exclude<SimpleSchemaFieldType, "enum"> | null {
   if (typeof rawType === "string") {
-    if (rawType === "string" || rawType === "number" || rawType === "integer" || rawType === "boolean") {
+    if (
+      rawType === "string" ||
+      rawType === "number" ||
+      rawType === "integer" ||
+      rawType === "boolean"
+    ) {
       return rawType;
     }
     return null;
@@ -785,7 +881,8 @@ export function extractSimpleSchemaFields(tool: McpTool): SimpleSchemaAnalysis {
     const defaultValue =
       isScalar(rawField.default) &&
       ((resolvedType === "string" && typeof rawField.default === "string") ||
-        ((resolvedType === "number" || resolvedType === "integer") && typeof rawField.default === "number") ||
+        ((resolvedType === "number" || resolvedType === "integer") &&
+          typeof rawField.default === "number") ||
         (resolvedType === "boolean" && typeof rawField.default === "boolean"))
         ? rawField.default
         : undefined;
@@ -822,7 +919,9 @@ export function prepareToolAction(
   if (isScriptExecutionTool(tool.name)) {
     const details = getScriptExecutionDetails(snapshot);
     if (!details.path || !details.script) {
-      throw new McpClientError("脚本运行工具必须在调用参数中包含目标路径和完整脚本文本；缺少任一项时不允许调用。");
+      throw new McpClientError(
+        "脚本运行工具必须在调用参数中包含目标路径和完整脚本文本；缺少任一项时不允许调用。",
+      );
     }
   }
   let state: "pending" | "confirmed" | "cancelled" = "pending";
@@ -831,7 +930,8 @@ export function prepareToolAction(
     tool,
     args: snapshot,
     confirm: async () => {
-      if (state !== "pending") throw new McpClientError("此 MCP 确认已使用或取消，请重新发起调用。");
+      if (state !== "pending")
+        throw new McpClientError("此 MCP 确认已使用或取消，请重新发起调用。");
       state = "confirmed";
       return client.callTool(tool, snapshot, mode, protocolVersion);
     },

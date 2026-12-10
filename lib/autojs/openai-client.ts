@@ -15,10 +15,7 @@ export type OpenAiChatRequest = OpenAiEndpointConfig & {
   draftUnchanged?: boolean;
 };
 
-export function buildAiHeaders(
-  apiKey?: string,
-  contentTypeJson = true,
-): Record<string, string> {
+export function buildAiHeaders(apiKey?: string, contentTypeJson = true): Record<string, string> {
   const headers: Record<string, string> = {};
   if (contentTypeJson) headers["Content-Type"] = "application/json";
   const trimmed = apiKey?.trim();
@@ -33,8 +30,7 @@ export function buildAiHeaders(
 export function extractTextContent(value: unknown): string {
   const content =
     isRecord(value) && Array.isArray(value.choices)
-      ? (value.choices[0] as { message?: { content?: unknown } } | undefined)
-          ?.message?.content
+      ? (value.choices[0] as { message?: { content?: unknown } } | undefined)?.message?.content
       : value;
 
   if (typeof content === "string") return content;
@@ -52,10 +48,7 @@ export function extractTextContent(value: unknown): string {
   return "";
 }
 
-export function mapAiHttpError(
-  status: number,
-  options?: { draftUnchanged?: boolean },
-): string {
+export function mapAiHttpError(status: number, options?: { draftUnchanged?: boolean }): string {
   const suffix = options?.draftUnchanged ? "，当前草稿未更改。" : "。";
   if (status === 401 || status === 403) {
     return "AI 服务拒绝了 API Key 或没有调用权限，请检查本机配置。";
@@ -144,9 +137,7 @@ export async function postOpenAiChatCompletion(
   }
 }
 
-export async function testAiEndpointConnection(
-  config: OpenAiEndpointConfig,
-): Promise<void> {
+export async function testAiEndpointConnection(config: OpenAiEndpointConfig): Promise<void> {
   const timeoutMs = config.timeoutMs ?? 12_000;
   const baseUrl = normalizeAiBaseUrl(config.baseUrl, config.provider);
   const controller = new AbortController();
@@ -162,9 +153,7 @@ export async function testAiEndpointConnection(
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(
-        `服务返回 HTTP ${response.status}；请核对地址、Key 和接口兼容性。`,
-      );
+      throw new Error(`服务返回 HTTP ${response.status}；请核对地址、Key 和接口兼容性。`);
     }
   } catch (error) {
     if (timedOut) {

@@ -39,9 +39,38 @@ function pluginForKey(key: string): PluginName | undefined {
 function normalizeState(value: unknown): Exclude<PluginState, "unknown"> | undefined {
   if (typeof value === "boolean") return value ? "available" : "missing";
   if (typeof value === "string") {
-    const state = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
-    if (["available", "installed", "ready", "enabled", "active", "present", "ok", "loaded", "true"].includes(state)) return "available";
-    if (["missing", "not_installed", "uninstalled", "disabled", "absent", "unavailable", "not_found", "none", "false"].includes(state)) return "missing";
+    const state = value
+      .trim()
+      .toLowerCase()
+      .replace(/[\s-]+/g, "_");
+    if (
+      [
+        "available",
+        "installed",
+        "ready",
+        "enabled",
+        "active",
+        "present",
+        "ok",
+        "loaded",
+        "true",
+      ].includes(state)
+    )
+      return "available";
+    if (
+      [
+        "missing",
+        "not_installed",
+        "uninstalled",
+        "disabled",
+        "absent",
+        "unavailable",
+        "not_found",
+        "none",
+        "false",
+      ].includes(state)
+    )
+      return "missing";
     return undefined;
   }
   if (isRecord(value)) {
@@ -112,10 +141,28 @@ export function parseDevicePluginStatuses(value: unknown): ParsedPluginStatuses 
     if (entryPlugin) {
       const state = normalizeState(node);
       // A plugin entry with no explicit status but a version is still installed.
-      statuses[entryPlugin] = state ?? (typeof node.version === "string" ? "available" : statuses[entryPlugin]);
+      statuses[entryPlugin] =
+        state ?? (typeof node.version === "string" ? "available" : statuses[entryPlugin]);
     }
 
-    for (const key of ["plugins", "families", "plugin", "pluginStatus", "pluginStatuses", "pluginInventory", "inventory", "extensions", "addons", "structuredContent", "content", "text", "data", "result", "device", "info"]) {
+    for (const key of [
+      "plugins",
+      "families",
+      "plugin",
+      "pluginStatus",
+      "pluginStatuses",
+      "pluginInventory",
+      "inventory",
+      "extensions",
+      "addons",
+      "structuredContent",
+      "content",
+      "text",
+      "data",
+      "result",
+      "device",
+      "info",
+    ]) {
       if (Object.prototype.hasOwnProperty.call(node, key)) visit(node[key], depth + 1);
     }
   };
@@ -181,7 +228,10 @@ function collectStrings(value: unknown, depth = 0): Record<string, unknown> {
     return parsed === undefined ? {} : collectStrings(parsed, depth + 1);
   }
   if (Array.isArray(value)) {
-    return value.reduce<Record<string, unknown>>((acc, item) => ({ ...acc, ...collectStrings(item, depth + 1) }), {});
+    return value.reduce<Record<string, unknown>>(
+      (acc, item) => ({ ...acc, ...collectStrings(item, depth + 1) }),
+      {},
+    );
   }
   if (!isRecord(value)) return {};
   let result: Record<string, unknown> = { ...value };

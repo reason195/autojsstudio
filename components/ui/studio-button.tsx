@@ -113,9 +113,7 @@ export function StudioButton({
             </AppText>
           ) : null}
           {children}
-          {iconRight ? (
-            <Feather name={iconRight} size={iconSize} color={palette.fg} />
-          ) : null}
+          {iconRight ? <Feather name={iconRight} size={iconSize} color={palette.fg} /> : null}
         </>
       )}
     </Pressable>

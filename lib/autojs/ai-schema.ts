@@ -107,7 +107,10 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
 
       if (block.type === "if" || block.type === "whileGuard") {
         const condition = params.condition;
-        if (condition !== undefined && (typeof condition !== "string" || !isSafeCondition(condition))) {
+        if (
+          condition !== undefined &&
+          (typeof condition !== "string" || !isSafeCondition(condition))
+        ) {
           ctx.addIssue({
             code: "custom",
             path: ["params", "condition"],
@@ -117,26 +120,63 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
       }
 
       if (block.type === "forOf") {
-        if (params.item !== undefined && (typeof params.item !== "string" || !jsIdentifier.test(params.item))) {
-          ctx.addIssue({ code: "custom", path: ["params", "item"], message: "Loop item must be a simple JavaScript identifier" });
+        if (
+          params.item !== undefined &&
+          (typeof params.item !== "string" || !jsIdentifier.test(params.item))
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "item"],
+            message: "Loop item must be a simple JavaScript identifier",
+          });
         }
-        if (params.list !== undefined && (typeof params.list !== "string" || !isSafeListExpression(params.list))) {
-          ctx.addIssue({ code: "custom", path: ["params", "list"], message: "Loop list must be an identifier or a JSON scalar array" });
+        if (
+          params.list !== undefined &&
+          (typeof params.list !== "string" || !isSafeListExpression(params.list))
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "list"],
+            message: "Loop list must be an identifier or a JSON scalar array",
+          });
         }
       }
 
-      if (block.type === "ocr" && params.engine !== undefined && !["mlkit", "paddle", "rapid"].includes(String(params.engine))) {
-        ctx.addIssue({ code: "custom", path: ["params", "engine"], message: "Unsupported OCR engine" });
+      if (
+        block.type === "ocr" &&
+        params.engine !== undefined &&
+        !["mlkit", "paddle", "rapid"].includes(String(params.engine))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["params", "engine"],
+          message: "Unsupported OCR engine",
+        });
       }
 
-      if (block.type === "launchApp" && params.packageName !== undefined &&
-          (typeof params.packageName !== "string" || !/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(params.packageName))) {
-        ctx.addIssue({ code: "custom", path: ["params", "packageName"], message: "packageName must be an Android package name" });
+      if (
+        block.type === "launchApp" &&
+        params.packageName !== undefined &&
+        (typeof params.packageName !== "string" ||
+          !/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(params.packageName))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["params", "packageName"],
+          message: "packageName must be an Android package name",
+        });
       }
 
-      if (block.type === "intent" && params.url !== undefined &&
-          (typeof params.url !== "string" || !/^https?:\/\//i.test(params.url))) {
-        ctx.addIssue({ code: "custom", path: ["params", "url"], message: "Intent URL must use http or https" });
+      if (
+        block.type === "intent" &&
+        params.url !== undefined &&
+        (typeof params.url !== "string" || !/^https?:\/\//i.test(params.url))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["params", "url"],
+          message: "Intent URL must use http or https",
+        });
       }
     }),
 );
@@ -168,10 +208,18 @@ export const aiProjectSchema = z
         const blockPath = [...path, index];
         count += 1;
         if (depth > 6) {
-          ctx.addIssue({ code: "custom", path: blockPath, message: "Block nesting exceeds the safe limit" });
+          ctx.addIssue({
+            code: "custom",
+            path: blockPath,
+            message: "Block nesting exceeds the safe limit",
+          });
         }
         if (ids.has(block.id)) {
-          ctx.addIssue({ code: "custom", path: [...blockPath, "id"], message: "Block IDs must be unique" });
+          ctx.addIssue({
+            code: "custom",
+            path: [...blockPath, "id"],
+            message: "Block IDs must be unique",
+          });
         }
         ids.add(block.id);
         visit(block.body ?? [], depth + 1, [...blockPath, "body"]);
@@ -180,13 +228,23 @@ export const aiProjectSchema = z
       }
     };
     visit(project.root, 1, ["root"]);
-    project.modules.forEach((module, index) => visit(module.blocks, 1, ["modules", index, "blocks"]));
+    project.modules.forEach((module, index) =>
+      visit(module.blocks, 1, ["modules", index, "blocks"]),
+    );
     if (count > 120) {
-      ctx.addIssue({ code: "custom", path: ["root"], message: "Project exceeds the 120-block limit" });
+      ctx.addIssue({
+        code: "custom",
+        path: ["root"],
+        message: "Project exceeds the 120-block limit",
+      });
     }
     for (const module of project.modules) {
       if (new Set(module.params ?? []).size !== (module.params ?? []).length) {
-        ctx.addIssue({ code: "custom", path: ["modules"], message: "Module parameters must be unique" });
+        ctx.addIssue({
+          code: "custom",
+          path: ["modules"],
+          message: "Module parameters must be unique",
+        });
       }
     }
   });
@@ -220,7 +278,9 @@ export function parseAiRewriteContent(text: string): AiRewriteResponse {
   }
   const result = aiRewriteResponseSchema.safeParse(parsed);
   if (!result.success) {
-    throw new Error(`AI 输出未通过 Block DSL 安全校验：${result.error.issues[0]?.message ?? "结构不匹配"}`);
+    throw new Error(
+      `AI 输出未通过 Block DSL 安全校验：${result.error.issues[0]?.message ?? "结构不匹配"}`,
+    );
   }
   return result.data;
 }

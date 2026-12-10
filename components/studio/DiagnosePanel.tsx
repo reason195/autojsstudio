@@ -60,10 +60,7 @@ function buildAiFixPrompt(diagnostics: Diagnostic[]): string {
     const fix = item.fix ? `（建议：${item.fix}）` : "";
     return `${idx + 1}. [${item.severity}/${item.code}@${loc}] ${item.message}${fix}`;
   });
-  return [
-    "请在不改变脚本核心业务目标的前提下，修复以下静态诊断问题：",
-    ...lines,
-  ].join("\n");
+  return ["请在不改变脚本核心业务目标的前提下，修复以下静态诊断问题：", ...lines].join("\n");
 }
 
 export function DiagnosePanel({
@@ -149,9 +146,7 @@ export function DiagnosePanel({
             const isPluginUnknown = item.code === "PLUGIN_UNKNOWN";
 
             const contextStart = item.line ? Math.max(1, item.line - 1) : 0;
-            const contextEnd = item.line
-              ? Math.min(codeLines.length, item.line + 1)
-              : 0;
+            const contextEnd = item.line ? Math.min(codeLines.length, item.line + 1) : 0;
             const snippetLines =
               item.line && contextStart <= contextEnd
                 ? codeLines.slice(contextStart - 1, contextEnd).map((text, offset) => ({
@@ -168,17 +163,10 @@ export function DiagnosePanel({
               >
                 <View style={s.diagHead}>
                   <View style={s.diagMeta}>
-                    <StatusBadge
-                      label={item.severity}
-                      tone={isError ? "error" : "warn"}
-                    />
-                    <AppText style={[s.diagCode, { color: accentColor }]}>
-                      {item.code}
-                    </AppText>
+                    <StatusBadge label={item.severity} tone={isError ? "error" : "warn"} />
+                    <AppText style={[s.diagCode, { color: accentColor }]}>{item.code}</AppText>
                   </View>
-                  {item.line ? (
-                    <AppText style={s.lineBadge}>L{item.line}</AppText>
-                  ) : null}
+                  {item.line ? <AppText style={s.lineBadge}>L{item.line}</AppText> : null}
                 </View>
 
                 <AppText style={s.diagMessage}>{item.message}</AppText>

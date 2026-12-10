@@ -61,10 +61,10 @@ export function DeviceOverviewSection({
 }: DeviceOverviewSectionProps) {
   const hasDeviceInfo = Boolean(
     deviceSummary.model ||
-      deviceSummary.android ||
-      deviceSummary.battery ||
-      deviceSummary.autoJs ||
-      deviceSummary.accessibility,
+    deviceSummary.android ||
+    deviceSummary.battery ||
+    deviceSummary.autoJs ||
+    deviceSummary.accessibility,
   );
 
   const rawSummaryItems: (SummaryChipItem | null)[] = [
@@ -81,9 +81,7 @@ export function DeviceOverviewSection({
           label: `${deviceSummary.battery}${deviceSummary.charging ? ` · ${deviceSummary.charging}` : ""}`,
         }
       : null,
-    deviceSummary.autoJs
-      ? { icon: "layers", label: `AutoJs6 ${deviceSummary.autoJs}` }
-      : null,
+    deviceSummary.autoJs ? { icon: "layers", label: `AutoJs6 ${deviceSummary.autoJs}` } : null,
     deviceSummary.accessibility
       ? { icon: "shield", label: `无障碍：${deviceSummary.accessibility}` }
       : null,

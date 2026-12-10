@@ -18,10 +18,7 @@ import {
   moveBlockAtPath,
   updateBlockParamsAtPath,
 } from "../lib/studio/block-editor";
-import {
-  buildExportScriptPayload,
-  getScriptFilename,
-} from "../lib/studio/export-script";
+import { buildExportScriptPayload, getScriptFilename } from "../lib/studio/export-script";
 import {
   PROJECT_LIBRARY_BACKUP_KEY,
   PROJECT_LIBRARY_STORAGE_KEY,
@@ -94,25 +91,18 @@ describe("local project library and persistence", () => {
     expect(reloaded.state.activeProjectId).toBe(createdBlank.project.id);
     expect(getActiveProject(reloaded.state).name).toBe("重命名后的流程");
     expect(getActiveProject(reloaded.state).root).toHaveLength(1);
-    const siblingCopy = reloaded.state.projects.find(
-      (p) => p.id === duplicated.project.id,
-    );
+    const siblingCopy = reloaded.state.projects.find((p) => p.id === duplicated.project.id);
     expect(siblingCopy?.root).toHaveLength(0);
 
-    const afterDelete = deleteProjectInLibrary(
-      reloaded.state,
-      createdBlank.project.id,
-    );
+    const afterDelete = deleteProjectInLibrary(reloaded.state, createdBlank.project.id);
     expect(afterDelete.projects).toHaveLength(reloaded.state.projects.length - 1);
-    expect(
-      afterDelete.projects.some((p) => p.id === createdBlank.project.id),
-    ).toBe(false);
+    expect(afterDelete.projects.some((p) => p.id === createdBlank.project.id)).toBe(false);
 
     // Cannot delete the sole remaining project
     const oneLeft = createInitialLibrary();
-    expect(() =>
-      deleteProjectInLibrary(oneLeft, oneLeft.activeProjectId),
-    ).toThrow(/至少保留一个项目/);
+    expect(() => deleteProjectInLibrary(oneLeft, oneLeft.activeProjectId)).toThrow(
+      /至少保留一个项目/,
+    );
   });
 
   it("migrates legacy v0 payloads and preserves corrupted storage without silent overwrite", async () => {
@@ -245,24 +235,12 @@ describe("typed block editor MVP and codegen consistency", () => {
     project = updateBlockParamsAtPath(project, [], ifBlock.id, {
       condition: "count > 0",
     });
-    project = addBlockAtPath(
-      project,
-      [{ blockId: ifBlock.id, slot: "body" }],
-      "sleep",
-    );
-    project = addBlockAtPath(
-      project,
-      [{ blockId: ifBlock.id, slot: "else" }],
-      "back",
-    );
+    project = addBlockAtPath(project, [{ blockId: ifBlock.id, slot: "body" }], "sleep");
+    project = addBlockAtPath(project, [{ blockId: ifBlock.id, slot: "else" }], "back");
 
     project = addBlockAtPath(project, [], "tryCatch");
     const tryBlock = project.root.find((b) => b.type === "tryCatch")!;
-    project = addBlockAtPath(
-      project,
-      [{ blockId: tryBlock.id, slot: "catch" }],
-      "home",
-    );
+    project = addBlockAtPath(project, [{ blockId: tryBlock.id, slot: "catch" }], "home");
 
     // Duplicating the container block must generate fresh IDs for nested children too
     project = duplicateBlockAtPath(project, [], ifBlock.id);
@@ -330,10 +308,7 @@ describe("script export and AI candidate review/undo", () => {
     const accepted = acceptAiCandidateReview(review);
     expect(accepted.updatedProject.root).toHaveLength(2);
 
-    const undone = applyAiUndoSnapshot(
-      accepted.updatedProject,
-      accepted.undoSnapshot,
-    );
+    const undone = applyAiUndoSnapshot(accepted.updatedProject, accepted.undoSnapshot);
     expect(undone.restoredProject?.root).toHaveLength(1);
     expect(undone.nextUndo).toBeNull();
 

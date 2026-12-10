@@ -1,12 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { useState } from "react";
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
@@ -14,13 +8,7 @@ import { SheetModal } from "@/components/ui/sheet-modal";
 import { StatusBadge, type StatusBadgeTone } from "@/components/ui/status-badge";
 import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
-import {
-  MONO_FONT,
-  RADIUS,
-  SPACE,
-  STUDIO_COLORS,
-  TYPO,
-} from "@/constants/studio-theme";
+import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import {
   extractFlows,
   extractHistories,
@@ -236,16 +224,10 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
     }
   };
 
-  const autoJsSnippet = detail
-    ? generateAutoJsHttpSnippet(detailPayload ?? detail)
-    : "";
+  const autoJsSnippet = detail ? generateAutoJsHttpSnippet(detailPayload ?? detail) : "";
 
   const activeDisplayText =
-    detailMode === "autojs"
-      ? autoJsSnippet
-      : detailMode === "action"
-        ? actionText
-        : detailText;
+    detailMode === "autojs" ? autoJsSnippet : detailMode === "action" ? actionText : detailText;
 
   const handleCopyCurrent = async () => {
     if (!activeDisplayText) return;

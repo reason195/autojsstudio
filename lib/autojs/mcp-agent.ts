@@ -2,11 +2,7 @@ import { isRecord } from "../shared/guards";
 import type { AiServiceProfile } from "./ai-types";
 import type { McpSession } from "../mcp/session";
 import type { McpTool } from "../mcp/client";
-import {
-  AiTimeoutError,
-  extractTextContent,
-  postOpenAiChatCompletion,
-} from "./openai-client";
+import { AiTimeoutError, extractTextContent, postOpenAiChatCompletion } from "./openai-client";
 
 type JsonObject = Record<string, unknown>;
 
@@ -152,8 +148,7 @@ function stripBinary(value: unknown, depth = 0): unknown {
 
 export function toolResultToText(result: unknown): string {
   const cleaned = stripBinary(result);
-  const text =
-    typeof cleaned === "string" ? cleaned : JSON.stringify(cleaned) ?? String(cleaned);
+  const text = typeof cleaned === "string" ? cleaned : (JSON.stringify(cleaned) ?? String(cleaned));
   return text.length > 12_000 ? `${text.slice(0, 12_000)}\n...[工具结果已截断]` : text;
 }
 
@@ -166,7 +161,11 @@ export function compactAgentHistory(messages: McpAgentMessage[]): McpAgentMessag
   const compacted = messages
     .filter((msg) => msg.role !== "system")
     .map((msg): McpAgentMessage => {
-      if (msg.role === "tool" && typeof msg.content === "string" && msg.content.length > HISTORY_TOOL_OUTPUT_LIMIT) {
+      if (
+        msg.role === "tool" &&
+        typeof msg.content === "string" &&
+        msg.content.length > HISTORY_TOOL_OUTPUT_LIMIT
+      ) {
         return {
           ...msg,
           content: `${msg.content.slice(0, HISTORY_TOOL_OUTPUT_LIMIT)}\n...[历史工具结果已精简]`,
@@ -233,7 +232,8 @@ export async function runMcpAgent(input: RunMcpAgentInput): Promise<RunMcpAgentR
   const prompt = input.prompt.trim();
   if (!prompt) throw new Error("请先描述要执行的设备任务。");
   if (prompt.length > 4_000) throw new Error("任务描述过长，请控制在 4000 个字符以内。");
-  if (!input.session.tools.length) throw new Error("MCP 还没有可用工具，请先在设备页完成工具发现。");
+  if (!input.session.tools.length)
+    throw new Error("MCP 还没有可用工具，请先在设备页完成工具发现。");
 
   const maxRounds = Math.max(1, Math.min(input.maxRounds ?? 10, 16));
   const maxToolCalls = Math.max(1, Math.min(input.maxToolCalls ?? 20, 40));

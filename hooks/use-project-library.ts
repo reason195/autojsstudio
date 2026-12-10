@@ -74,17 +74,13 @@ export type UseProjectLibraryResult = {
   rewriting: boolean;
   aiUndo: AiUndoSnapshot | null;
   lastAiDiff: AiRewriteDiffState | null;
-  rewriteWithAi: (
-    prompt: string,
-  ) => Promise<{ ok: boolean; needsAiSettings?: boolean }>;
+  rewriteWithAi: (prompt: string) => Promise<{ ok: boolean; needsAiSettings?: boolean }>;
   undoLastAiRewrite: () => void;
   dismissAiDiff: () => void;
 };
 
 export function useProjectLibrary(): UseProjectLibraryResult {
-  const [library, setLibrary] = useState<ProjectLibraryState>(() =>
-    createInitialLibrary(),
-  );
+  const [library, setLibrary] = useState<ProjectLibraryState>(() => createInitialLibrary());
   const [storageReady, setStorageReady] = useState(false);
   const [corruptedError, setCorruptedError] = useState<string | null>(null);
   const [hasBackup, setHasBackup] = useState(false);
@@ -193,9 +189,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
 
   const pushPastSnapshot = useCallback((snapshot: Project) => {
     const prev = historyRef.current;
-    const nextPast = [...prev.past, cloneProject(snapshot)].slice(
-      -MAX_HISTORY_STEPS,
-    );
+    const nextPast = [...prev.past, cloneProject(snapshot)].slice(-MAX_HISTORY_STEPS);
     const nextHistory: ProjectHistoryState = { past: nextPast, future: [] };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
@@ -228,10 +222,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     }
     const nextHistory: ProjectHistoryState = {
       past: currentHistory.past.slice(0, -1),
-      future: [cloneProject(active), ...currentHistory.future].slice(
-        0,
-        MAX_HISTORY_STEPS,
-      ),
+      future: [cloneProject(active), ...currentHistory.future].slice(0, MAX_HISTORY_STEPS),
     };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
@@ -250,9 +241,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
       return;
     }
     const nextHistory: ProjectHistoryState = {
-      past: [...currentHistory.past, cloneProject(active)].slice(
-        -MAX_HISTORY_STEPS,
-      ),
+      past: [...currentHistory.past, cloneProject(active)].slice(-MAX_HISTORY_STEPS),
       future: currentHistory.future.slice(1),
     };
     historyRef.current = nextHistory;
@@ -375,9 +364,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   }, [commitLibrary, setNotice]);
 
   const rewriteWithAi = useCallback(
-    async (
-      prompt: string,
-    ): Promise<{ ok: boolean; needsAiSettings?: boolean }> => {
+    async (prompt: string): Promise<{ ok: boolean; needsAiSettings?: boolean }> => {
       if (rewritingRef.current) {
         return { ok: false };
       }
@@ -393,9 +380,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
             ? startSnapshot
             : {
                 ...startSnapshot,
-                root: [
-                  { id: "wait-accessibility", type: "waitForAccessibility" },
-                ],
+                root: [{ id: "wait-accessibility", type: "waitForAccessibility" }],
               };
         const safeProject = aiProjectSchema.parse(seedForAi);
         const result = await rewriteProjectWithUserConfig({
@@ -414,18 +399,12 @@ export function useProjectLibrary(): UseProjectLibraryResult {
           return { ok: false };
         }
 
-        const review = createAiCandidateReview(
-          startSnapshot,
-          result.project,
-          result.summary,
-        );
+        const review = createAiCandidateReview(startSnapshot, result.project, result.summary);
         const { updatedProject, undoSnapshot } = acceptAiCandidateReview(review);
         const diff = summarizeProjectDiff(startSnapshot, updatedProject);
 
         pushPastSnapshot(startSnapshot);
-        commitLibrary((current) =>
-          updateProjectInLibrary(current, updatedProject),
-        );
+        commitLibrary((current) => updateProjectInLibrary(current, updatedProject));
         setAiUndo(undoSnapshot);
         setLastAiDiff({
           projectId: updatedProject.id,
@@ -442,9 +421,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
           return { ok: false, needsAiSettings: true };
         }
         setNotice(
-          error instanceof Error
-            ? error.message
-            : "AI 改写失败；当前项目未更改。",
+          error instanceof Error ? error.message : "AI 改写失败；当前项目未更改。",
           "error",
         );
         return { ok: false };

@@ -4,13 +4,7 @@ import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { AppText } from "@/components/ui/app-text";
 import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 
-export type StudioCardTone =
-  | "default"
-  | "elevated"
-  | "accent"
-  | "warn"
-  | "danger"
-  | "cyan";
+export type StudioCardTone = "default" | "elevated" | "accent" | "warn" | "danger" | "cyan";
 
 export type StudioCardProps = {
   children: ReactNode;

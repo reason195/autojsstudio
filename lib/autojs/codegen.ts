@@ -15,10 +15,8 @@ const ident = (value: unknown, fallback: string) => {
   const name = String(value || fallback).replace(/[^A-Za-z0-9_$]/g, "_");
   return /^[A-Za-z_$]/.test(name) ? name : `_${name}`;
 };
-const expr = (p: Block["params"], key: string, fallback: string) =>
-  String(p?.[key] ?? fallback);
-const num = (p: Block["params"], key: string, fallback: number) =>
-  Number(p?.[key] ?? fallback);
+const expr = (p: Block["params"], key: string, fallback: string) => String(p?.[key] ?? fallback);
+const num = (p: Block["params"], key: string, fallback: number) => Number(p?.[key] ?? fallback);
 const selectorOf = (p: Block["params"], fallbackText: string) =>
   p?.id ? `id(${q(p.id)})` : p?.desc ? `desc(${q(p.desc)})` : `text(${q(p?.text || fallbackText)})`;
 
@@ -75,10 +73,14 @@ function renderBlockLines(
     }
     case "launchApp": {
       if (p.packageName) {
-        lines.push(`${pad}if (!app.launch(${q(p.packageName)})) throw new Error(${q(`无法启动应用：${p.packageName}`)});`);
+        lines.push(
+          `${pad}if (!app.launch(${q(p.packageName)})) throw new Error(${q(`无法启动应用：${p.packageName}`)});`,
+        );
       } else {
         const appName = String(p.appName || "设置");
-        lines.push(`${pad}if (!app.launchApp(${q(appName)})) throw new Error(${q(`无法启动应用：${appName}`)});`);
+        lines.push(
+          `${pad}if (!app.launchApp(${q(appName)})) throw new Error(${q(`无法启动应用：${appName}`)});`,
+        );
       }
       break;
     }
@@ -114,9 +116,7 @@ function renderBlockLines(
       );
       break;
     case "ocr": {
-      const engine = ["mlkit", "paddle", "rapid"].includes(
-        expr(p, "engine", "rapid"),
-      )
+      const engine = ["mlkit", "paddle", "rapid"].includes(expr(p, "engine", "rapid"))
         ? expr(p, "engine", "rapid")
         : "rapid";
       pushText(

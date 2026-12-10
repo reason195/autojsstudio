@@ -73,17 +73,11 @@ export default function RootLayout() {
     return (
       <SafeAreaProvider initialMetrics={providerInitialMetrics}>
         <SafeAreaFrameContext.Provider value={frame}>
-          <SafeAreaInsetsContext.Provider value={insets}>
-            {content}
-          </SafeAreaInsetsContext.Provider>
+          <SafeAreaInsetsContext.Provider value={insets}>{content}</SafeAreaInsetsContext.Provider>
         </SafeAreaFrameContext.Provider>
       </SafeAreaProvider>
     );
   }
 
-  return (
-    <SafeAreaProvider initialMetrics={providerInitialMetrics}>
-      {content}
-    </SafeAreaProvider>
-  );
+  return <SafeAreaProvider initialMetrics={providerInitialMetrics}>{content}</SafeAreaProvider>;
 }

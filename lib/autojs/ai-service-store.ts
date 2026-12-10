@@ -66,7 +66,7 @@ async function readIndexUnsafe(): Promise<AiServiceIndex> {
       typeof parsed.defaultProfileId === "string" &&
       profiles.some((profile) => profile?.id === parsed.defaultProfileId)
         ? parsed.defaultProfileId
-        : profiles[0]?.id ?? null;
+        : (profiles[0]?.id ?? null);
     return { profiles, defaultProfileId };
   } catch {
     return EMPTY_INDEX;
@@ -87,7 +87,9 @@ export async function readAiServiceApiKey(profileId: string): Promise<string | n
   return SecureStore.getItemAsync(apiKeyStorageKey(profileId));
 }
 
-export async function getAiServiceCredentials(profileId: string): Promise<AiServiceCredentials | null> {
+export async function getAiServiceCredentials(
+  profileId: string,
+): Promise<AiServiceCredentials | null> {
   requireNativeSecureStore();
   const index = await readIndexUnsafe();
   const profile = index.profiles.find((item) => item.id === profileId);
@@ -130,7 +132,7 @@ export async function saveAiServiceProfile(input: {
 
   const newKey = input.apiKey?.trim() ?? "";
   const oldKey = existingProfile
-    ? (await SecureStore.getItemAsync(apiKeyStorageKey(id))) ?? ""
+    ? ((await SecureStore.getItemAsync(apiKeyStorageKey(id))) ?? "")
     : "";
   const resultingKey = input.clearStoredKey ? newKey : newKey || oldKey;
   if (input.provider === "openai-compatible" && !resultingKey) {
@@ -164,7 +166,10 @@ export async function saveAiServiceProfile(input: {
 }
 
 /** Change only the model of an existing service (API key untouched). */
-export async function updateAiServiceModel(profileId: string, model: string): Promise<AiServiceIndex> {
+export async function updateAiServiceModel(
+  profileId: string,
+  model: string,
+): Promise<AiServiceIndex> {
   requireNativeSecureStore();
   const value = model.trim();
   if (!value) throw new Error("请填写模型名称。");
@@ -174,7 +179,9 @@ export async function updateAiServiceModel(profileId: string, model: string): Pr
   }
   const next: AiServiceIndex = {
     ...index,
-    profiles: index.profiles.map((profile) => (profile.id === profileId ? { ...profile, model: value } : profile)),
+    profiles: index.profiles.map((profile) =>
+      profile.id === profileId ? { ...profile, model: value } : profile,
+    ),
   };
   await writeIndex(next);
   notifyAiServiceIndex(next);
@@ -203,9 +210,7 @@ export async function deleteAiService(profileId: string): Promise<AiServiceIndex
   const next: AiServiceIndex = {
     profiles,
     defaultProfileId:
-      index.defaultProfileId === profileId
-        ? profiles[0]?.id ?? null
-        : index.defaultProfileId,
+      index.defaultProfileId === profileId ? (profiles[0]?.id ?? null) : index.defaultProfileId,
   };
   await writeIndex(next);
   notifyAiServiceIndex(next);

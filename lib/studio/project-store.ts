@@ -115,13 +115,9 @@ export function createProjectInLibrary(
   const existingIds = new Set(state.projects.map((p) => p.id));
   const existingNames = new Set(state.projects.map((p) => p.name));
   const baseName =
-    options.name?.trim() ||
-    (options.kind === "sample" ? sampleProject.name : "空白自动化项目");
+    options.name?.trim() || (options.kind === "sample" ? sampleProject.name : "空白自动化项目");
   const name = uniqueProjectName(baseName, existingNames);
-  const id = uniqueProjectId(
-    options.kind === "sample" ? "checkin-flow" : "flow",
-    existingIds,
-  );
+  const id = uniqueProjectId(options.kind === "sample" ? "checkin-flow" : "flow", existingIds);
   const project: Project =
     options.kind === "sample"
       ? { ...cloneProject(sampleProject), id, name }
@@ -170,9 +166,7 @@ export function renameProjectInLibrary(
   }
   return {
     ...state,
-    projects: state.projects.map((p) =>
-      p.id === projectId ? { ...cloneProject(p), name } : p,
-    ),
+    projects: state.projects.map((p) => (p.id === projectId ? { ...cloneProject(p), name } : p)),
   };
 }
 
@@ -211,9 +205,7 @@ export function deleteProjectInLibrary(
   }
   const remaining = state.projects.filter((p) => p.id !== projectId);
   const nextActiveId =
-    state.activeProjectId === projectId
-      ? remaining[0].id
-      : state.activeProjectId;
+    state.activeProjectId === projectId ? remaining[0].id : state.activeProjectId;
   return {
     schemaVersion: PROJECT_STORE_SCHEMA_VERSION,
     activeProjectId: nextActiveId,
@@ -239,10 +231,7 @@ export function updateProjectInLibrary(
 }
 
 export function getActiveProject(state: ProjectLibraryState): Project {
-  return (
-    state.projects.find((p) => p.id === state.activeProjectId) ??
-    state.projects[0]
-  );
+  return state.projects.find((p) => p.id === state.activeProjectId) ?? state.projects[0];
 }
 
 function normalizeLegacyProject(raw: unknown, index: number): unknown {
@@ -250,7 +239,8 @@ function normalizeLegacyProject(raw: unknown, index: number): unknown {
   return {
     ...raw,
     id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `migrated-${index + 1}`,
-    name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : `迁移项目 ${index + 1}`,
+    name:
+      typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : `迁移项目 ${index + 1}`,
     targetVersion: raw.targetVersion ?? "6.8.0+",
     runtime: raw.runtime ?? "Rhino 2.0.0-SNAPSHOT",
     root: Array.isArray(raw.root) ? raw.root : [],
@@ -263,9 +253,7 @@ export function parseAndMigrateProjectLibrary(raw: string): ProjectLibraryState 
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new ProjectStoreCorruptedError(
-      "本地项目库数据不是有效 JSON，已停止覆盖以保护原存储。",
-    );
+    throw new ProjectStoreCorruptedError("本地项目库数据不是有效 JSON，已停止覆盖以保护原存储。");
   }
 
   // Legacy array of projects (v0)
@@ -276,9 +264,7 @@ export function parseAndMigrateProjectLibrary(raw: string): ProjectLibraryState 
       .max(100)
       .safeParse(parsed.map(normalizeLegacyProject));
     if (!migratedProjects.success) {
-      throw new ProjectStoreCorruptedError(
-        "旧版项目数组数据结构损坏，无法迁移。",
-      );
+      throw new ProjectStoreCorruptedError("旧版项目数组数据结构损坏，无法迁移。");
     }
     return {
       schemaVersion: PROJECT_STORE_SCHEMA_VERSION,
@@ -301,7 +287,7 @@ export function parseAndMigrateProjectLibrary(raw: string): ProjectLibraryState 
       activeProjectId:
         typeof parsed.activeProjectId === "string" && parsed.activeProjectId.trim()
           ? parsed.activeProjectId.trim()
-          : (rawProjects[0] as { id?: string } | undefined)?.id ?? "",
+          : ((rawProjects[0] as { id?: string } | undefined)?.id ?? ""),
       projects: rawProjects,
     };
     const migrated = projectLibraryV1Schema.safeParse(candidate);
@@ -314,9 +300,7 @@ export function parseAndMigrateProjectLibrary(raw: string): ProjectLibraryState 
   }
 
   if (typeof version !== "number" || !Number.isInteger(version)) {
-    throw new ProjectStoreCorruptedError(
-      "本地项目库 schemaVersion 无效，已停止写入以防数据丢失。",
-    );
+    throw new ProjectStoreCorruptedError("本地项目库 schemaVersion 无效，已停止写入以防数据丢失。");
   }
 
   if (version > PROJECT_STORE_SCHEMA_VERSION) {
@@ -326,9 +310,7 @@ export function parseAndMigrateProjectLibrary(raw: string): ProjectLibraryState 
   }
 
   if (version !== PROJECT_STORE_SCHEMA_VERSION) {
-    throw new ProjectStoreCorruptedError(
-      `不支持的本地项目库版本（v${version}）。`,
-    );
+    throw new ProjectStoreCorruptedError(`不支持的本地项目库版本（v${version}）。`);
   }
 
   const validated = projectLibraryV1Schema.safeParse(parsed);
@@ -341,9 +323,7 @@ export function parseAndMigrateProjectLibrary(raw: string): ProjectLibraryState 
   return ensureValidActiveProject(validated.data);
 }
 
-function ensureValidActiveProject(
-  state: ProjectLibraryState,
-): ProjectLibraryState {
+function ensureValidActiveProject(state: ProjectLibraryState): ProjectLibraryState {
   const hasActive = state.projects.some((p) => p.id === state.activeProjectId);
   if (hasActive) return state;
   return {
@@ -378,10 +358,7 @@ export async function loadProjectLibrary(
     const state = parseAndMigrateProjectLibrary(raw);
     return { state, hasBackup };
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "本地项目数据读取失败，已保护原存储。";
+    const message = error instanceof Error ? error.message : "本地项目数据读取失败，已保护原存储。";
     return {
       state: createInitialLibrary(),
       corruptedError: message,

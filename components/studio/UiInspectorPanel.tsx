@@ -121,7 +121,8 @@ export function UiInspectorPanel({
   // Session/endpoint changes are handled by the parent remounting via `key`.
 
   const caps = useMemo(
-    () => (session ? canReadUiTree(session.tools) : { dump: false, script: false, screenshot: false }),
+    () =>
+      session ? canReadUiTree(session.tools) : { dump: false, script: false, screenshot: false },
     [session],
   );
   const canRead = Boolean(session && (caps.dump || caps.script));
@@ -145,7 +146,8 @@ export function UiInspectorPanel({
       setDeviceCounts({});
       const initial = new Set<number>();
       next.nodes.forEach((n, i) => {
-        if (n.depth === DEFAULT_EXPAND_DEPTH - 1 && next.nodes[i + 1]?.parentIndex === i) initial.add(i);
+        if (n.depth === DEFAULT_EXPAND_DEPTH - 1 && next.nodes[i + 1]?.parentIndex === i)
+          initial.add(i);
       });
       setCollapsed(initial);
       onNotice?.(`已读取 ${next.nodes.length} 个控件（${next.source}）`, "success");
@@ -240,12 +242,15 @@ export function UiInspectorPanel({
     () => (pointNode ? ["clickPoint", "longClick"] : node ? availableActions(node) : []),
     [node, pointNode],
   );
-  const effectiveAction = actions.includes(action) ? action : actions[0] ?? "click";
+  const effectiveAction = actions.includes(action) ? action : (actions[0] ?? "click");
 
   const preview = useMemo(
     () =>
       activeCandidate
-        ? generateActionCode(activeCandidate, effectiveAction, { text: inputValue, node: actionNode })
+        ? generateActionCode(activeCandidate, effectiveAction, {
+            text: inputValue,
+            node: actionNode,
+          })
         : "",
     [activeCandidate, effectiveAction, inputValue, actionNode],
   );
@@ -261,7 +266,9 @@ export function UiInspectorPanel({
   const handleInsertBlock = () => {
     if (!activeCandidate) return;
     const stale = warnIfStale();
-    onInsertBlock(toBlock(activeCandidate, effectiveAction, { text: inputValue, node: actionNode }));
+    onInsertBlock(
+      toBlock(activeCandidate, effectiveAction, { text: inputValue, node: actionNode }),
+    );
     if (!stale) onNotice?.(`已插入积木：${ACTION_LABELS[effectiveAction]}`, "success");
   };
 
@@ -307,7 +314,8 @@ export function UiInspectorPanel({
     });
   };
 
-  const scale = snapshot && displayWidth > 0 ? displayWidth / Math.max(1, snapshot.screen.width) : 0;
+  const scale =
+    snapshot && displayWidth > 0 ? displayWidth / Math.max(1, snapshot.screen.width) : 0;
 
   const handleImagePress = (event: GestureResponderEvent) => {
     if (!snapshot || scale <= 0) return;
@@ -341,14 +349,22 @@ export function UiInspectorPanel({
   );
 
   return (
-    <StudioCard eyebrow="UI INSPECTOR" title="控件拾取器" subtitle="读取设备当前界面，点选控件生成选择器与动作代码" right={statusBadge}>
+    <StudioCard
+      eyebrow="UI INSPECTOR"
+      title="控件拾取器"
+      subtitle="读取设备当前界面，点选控件生成选择器与动作代码"
+      right={statusBadge}
+    >
       {!session ? (
         <View style={s.empty}>
           <Feather name="smartphone" size={20} color={STUDIO_COLORS.textMuted} />
           <AppText style={s.emptyText}>请先在上方连接 MCP Bridge 设备，再读取界面。</AppText>
         </View>
       ) : !canRead ? (
-        <ToastBanner tone="warn" message="当前设备未提供 ui_dump 或脚本执行工具，无法读取控件树。" />
+        <ToastBanner
+          tone="warn"
+          message="当前设备未提供 ui_dump 或脚本执行工具，无法读取控件树。"
+        />
       ) : null}
 
       {session && canRead ? (
@@ -371,7 +387,14 @@ export function UiInspectorPanel({
         </View>
       ) : null}
 
-      {error ? <ToastBanner tone="error" message={error} actionLabel="重试" onAction={() => void handleRefresh()} /> : null}
+      {error ? (
+        <ToastBanner
+          tone="error"
+          message={error}
+          actionLabel="重试"
+          onAction={() => void handleRefresh()}
+        />
+      ) : null}
 
       {snapshot ? (
         <View style={s.body}>
@@ -418,7 +441,10 @@ export function UiInspectorPanel({
                   {pointPick ? (
                     <View
                       pointerEvents="none"
-                      style={[s.pointDot, { left: pointPick[0] * scale - 6, top: pointPick[1] * scale - 6 }]}
+                      style={[
+                        s.pointDot,
+                        { left: pointPick[0] * scale - 6, top: pointPick[1] * scale - 6 },
+                      ]}
                     />
                   ) : null}
                 </Pressable>
@@ -442,13 +468,23 @@ export function UiInspectorPanel({
                 tone={onlyClickable ? "accent" : "neutral"}
                 onPress={() => setOnlyClickable((v) => !v)}
               />
-              <StatusBadge label="只看有文本" tone={onlyText ? "accent" : "neutral"} onPress={() => setOnlyText((v) => !v)} />
+              <StatusBadge
+                label="只看有文本"
+                tone={onlyText ? "accent" : "neutral"}
+                onPress={() => setOnlyText((v) => !v)}
+              />
               {node && node.parentIndex >= 0 ? (
-                <StatusBadge label="选父节点 ↑" icon="corner-left-up" onPress={() => selectNode(node.parentIndex)} />
+                <StatusBadge
+                  label="选父节点 ↑"
+                  icon="corner-left-up"
+                  onPress={() => selectNode(node.parentIndex)}
+                />
               ) : null}
             </View>
             <ScrollView style={s.tree} nestedScrollEnabled>
-              {rows.list.length === 0 ? <AppText style={s.caption}>没有匹配的控件。</AppText> : null}
+              {rows.list.length === 0 ? (
+                <AppText style={s.caption}>没有匹配的控件。</AppText>
+              ) : null}
               {rows.list.map((n) => {
                 const hasChildren = nodes[n.index + 1]?.parentIndex === n.index;
                 const active = n.index === selected;
@@ -456,7 +492,15 @@ export function UiInspectorPanel({
                   <Pressable
                     key={n.key}
                     onPress={() => selectNode(n.index)}
-                    style={[s.row, active && s.rowActive, { paddingLeft: rows.filtering ? SPACE.sm : SPACE.sm + Math.min(n.depth, 12) * 10 }]}
+                    style={[
+                      s.row,
+                      active && s.rowActive,
+                      {
+                        paddingLeft: rows.filtering
+                          ? SPACE.sm
+                          : SPACE.sm + Math.min(n.depth, 12) * 10,
+                      },
+                    ]}
                   >
                     {!rows.filtering && hasChildren ? (
                       <Pressable onPress={() => toggleCollapse(n.index)} hitSlop={6}>
@@ -491,7 +535,10 @@ export function UiInspectorPanel({
             ["text", node.text],
             ["desc", node.desc],
             ["class", node.className],
-            ["bounds", `[${node.bounds.left},${node.bounds.top}][${node.bounds.right},${node.bounds.bottom}]`],
+            [
+              "bounds",
+              `[${node.bounds.left},${node.bounds.top}][${node.bounds.right},${node.bounds.bottom}]`,
+            ],
             ["center", `${node.center[0]}, ${node.center[1]}`],
             [
               "flags",
@@ -520,7 +567,11 @@ export function UiInspectorPanel({
             const active = i === candidateIdx;
             const unique = (c.deviceCount ?? c.localCount) === 1;
             return (
-              <Pressable key={`${c.expr}-${i}`} onPress={() => setCandidateIdx(i)} style={[s.cand, active && s.candActive]}>
+              <Pressable
+                key={`${c.expr}-${i}`}
+                onPress={() => setCandidateIdx(i)}
+                style={[s.cand, active && s.candActive]}
+              >
                 <View style={s.candHead}>
                   <AppText style={s.code} numberOfLines={2}>
                     {c.expr}
@@ -529,9 +580,15 @@ export function UiInspectorPanel({
                   <StatusBadge label={String(c.score)} tone={c.score >= 60 ? "online" : "warn"} />
                 </View>
                 <View style={s.toolbar}>
-                  <StatusBadge label={`本地 ${c.localCount}`} tone={c.localCount === 1 ? "neutral" : "warn"} />
+                  <StatusBadge
+                    label={`本地 ${c.localCount}`}
+                    tone={c.localCount === 1 ? "neutral" : "warn"}
+                  />
                   {c.deviceCount !== undefined ? (
-                    <StatusBadge label={`设备 ${c.deviceCount}`} tone={c.deviceCount === 1 ? "online" : "warn"} />
+                    <StatusBadge
+                      label={`设备 ${c.deviceCount}`}
+                      tone={c.deviceCount === 1 ? "online" : "warn"}
+                    />
                   ) : null}
                   {!unique ? <StatusBadge label="不唯一" tone="error" /> : null}
                 </View>
@@ -545,7 +602,10 @@ export function UiInspectorPanel({
           })}
         </View>
       ) : pointPick ? (
-        <ToastBanner tone="info" message={`此处无控件，可以坐标 (${pointPick[0]}, ${pointPick[1]}) 插入 clickPoint。`} />
+        <ToastBanner
+          tone="info"
+          message={`此处无控件，可以坐标 (${pointPick[0]}, ${pointPick[1]}) 插入 clickPoint。`}
+        />
       ) : snapshot ? (
         <AppText style={s.caption}>点选截图或树列表中的控件查看属性。</AppText>
       ) : null}
@@ -578,7 +638,13 @@ export function UiInspectorPanel({
             </AppText>
           </View>
           <View style={s.toolbar}>
-            <StudioButton label="插入为积木" icon="plus-square" variant="primary" size="sm" onPress={handleInsertBlock} />
+            <StudioButton
+              label="插入为积木"
+              icon="plus-square"
+              variant="primary"
+              size="sm"
+              onPress={handleInsertBlock}
+            />
             {onInsertCode ? (
               <StudioButton label="插入代码" icon="code" size="sm" onPress={handleInsertCode} />
             ) : null}
@@ -605,7 +671,11 @@ const s = StyleSheet.create({
     borderColor: STUDIO_COLORS.border,
     backgroundColor: STUDIO_COLORS.codeBg,
   },
-  box: { position: "absolute", borderWidth: StyleSheet.hairlineWidth, borderColor: STUDIO_COLORS.cyanBorder },
+  box: {
+    position: "absolute",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: STUDIO_COLORS.cyanBorder,
+  },
   boxActive: {
     position: "absolute",
     borderWidth: 2,
@@ -639,7 +709,13 @@ const s = StyleSheet.create({
     borderRadius: RADIUS.md,
     backgroundColor: STUDIO_COLORS.codeBg,
   },
-  row: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6, paddingRight: SPACE.sm },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 6,
+    paddingRight: SPACE.sm,
+  },
   rowActive: { backgroundColor: STUDIO_COLORS.accentSoft },
   chevronSpace: { width: 12 },
   rowClass: { ...TYPO.code, color: STUDIO_COLORS.textSecondary, flexShrink: 0, maxWidth: 140 },
@@ -657,7 +733,10 @@ const s = StyleSheet.create({
     borderColor: STUDIO_COLORS.border,
     borderRadius: RADIUS.md,
   },
-  candActive: { borderColor: STUDIO_COLORS.borderAccent, backgroundColor: STUDIO_COLORS.accentSoft },
+  candActive: {
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
   candHead: { flexDirection: "row", alignItems: "center", gap: SPACE.sm },
   code: { ...TYPO.code, fontFamily: MONO_FONT, color: STUDIO_COLORS.codeText, flex: 1 },
   warnText: { ...TYPO.caption, color: STUDIO_COLORS.warn },

@@ -10,11 +10,12 @@ afterEach(() => {
 
 describe("model list discovery", () => {
   it("reads and sorts model ids from an OpenAI-compatible /models response", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ data: [{ id: "zeta" }, { id: "alpha" }, { id: "alpha" }] }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: [{ id: "zeta" }, { id: "alpha" }, { id: "alpha" }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
     ) as typeof fetch;
 
     const result = await fetchAvailableModels({
@@ -27,9 +28,7 @@ describe("model list discovery", () => {
   });
 
   it("falls back to common models when the endpoint fails", async () => {
-    globalThis.fetch = vi.fn(async () =>
-      new Response("nope", { status: 503 }),
-    ) as typeof fetch;
+    globalThis.fetch = vi.fn(async () => new Response("nope", { status: 503 })) as typeof fetch;
 
     const result = await fetchAvailableModels({
       baseUrl: "https://api.example.com/v1",
@@ -48,8 +47,8 @@ describe("model list discovery", () => {
       }),
     ).rejects.toThrow(/HTTPS/);
 
-    globalThis.fetch = vi.fn(async () =>
-      new Response(JSON.stringify({ data: [{ id: "local-model" }] }), { status: 200 }),
+    globalThis.fetch = vi.fn(
+      async () => new Response(JSON.stringify({ data: [{ id: "local-model" }] }), { status: 200 }),
     ) as typeof fetch;
     const local = await fetchAvailableModels({
       baseUrl: "http://192.168.1.12:3425/v1",

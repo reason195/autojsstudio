@@ -24,14 +24,32 @@ describe("autojs6 bridge plugin families", () => {
       },
     };
     const result = { content: [{ type: "text", text: JSON.stringify(info) }] };
-    expect(parseDevicePluginStatuses(result)).toEqual({ ocr: "available", barcode: "available", yolo: "missing" });
+    expect(parseDevicePluginStatuses(result)).toEqual({
+      ocr: "available",
+      barcode: "available",
+      yolo: "missing",
+    });
   });
 });
 
 describe("basic app automation blocks", () => {
   it("generates launch, wait, input, tap, toast and log code", () => {
-    let project: Project = { id: "basic", name: "basic", targetVersion: "6.8.0+", runtime: "Rhino 2.0.0-SNAPSHOT", root: [], modules: [] };
-    for (const type of ["launchApp", "waitForElement", "inputText", "clickPoint", "toast", "log"] as const) {
+    let project: Project = {
+      id: "basic",
+      name: "basic",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [],
+      modules: [],
+    };
+    for (const type of [
+      "launchApp",
+      "waitForElement",
+      "inputText",
+      "clickPoint",
+      "toast",
+      "log",
+    ] as const) {
       expect(LINEAR_EDITABLE_BLOCK_TYPES).toContain(type);
       project = addBlockAtPath(project, [], type);
     }

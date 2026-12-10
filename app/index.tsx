@@ -5,10 +5,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { AiAgentSection } from "@/components/studio/AiAgentSection";
 import AiServiceSettings from "@/components/studio/AiServiceSettings";
-import {
-  BlockEditorSection,
-  type DeviceRunResult,
-} from "@/components/studio/BlockEditorSection";
+import { BlockEditorSection, type DeviceRunResult } from "@/components/studio/BlockEditorSection";
 import { DeviceOverviewSection } from "@/components/studio/DeviceOverviewSection";
 import { DiagnosePanel } from "@/components/studio/DiagnosePanel";
 import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
@@ -18,10 +15,7 @@ import { ScriptExportModal } from "@/components/studio/ScriptExportModal";
 import { UiInspectorPanel } from "@/components/studio/UiInspectorPanel";
 import { WritePanel } from "@/components/studio/WritePanel";
 import { AppText } from "@/components/ui/app-text";
-import {
-  KeyboardAwareScrollView,
-  useKeyboardHeight,
-} from "@/components/ui/keyboard-aware";
+import { KeyboardAwareScrollView, useKeyboardHeight } from "@/components/ui/keyboard-aware";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StudioButton } from "@/components/ui/studio-button";
 import { ToastBanner } from "@/components/ui/toast-banner";
@@ -31,10 +25,7 @@ import { generateCodeWithMap } from "@/lib/autojs/codegen";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
 import { emptyPlugins, type Block, type BlockType, type DevicePlugins } from "@/lib/autojs/models";
 import { seedTestAiProviders } from "@/lib/dev/seed-test-ai";
-import {
-  buildScriptRunArguments,
-  findRunnableScriptTool,
-} from "@/lib/mcp/client";
+import { buildScriptRunArguments, findRunnableScriptTool } from "@/lib/mcp/client";
 import {
   parseDevicePluginStatuses,
   parseDeviceSummary,
@@ -130,16 +121,10 @@ export default function HomeScreen() {
   const runningOnDeviceRef = useRef(false);
 
   const scriptFilename = useMemo(() => getScriptFilename(project), [project]);
-  const { code, blockRanges } = useMemo(
-    () => generateCodeWithMap(project),
-    [project],
-  );
+  const { code, blockRanges } = useMemo(() => generateCodeWithMap(project), [project]);
 
   const needsDiagnostics =
-    panel === "write" ||
-    panel === "blocks" ||
-    panel === "diagnose" ||
-    exportVisible;
+    panel === "write" || panel === "blocks" || panel === "diagnose" || exportVisible;
 
   const diagnostics = useMemo(
     () => (needsDiagnostics ? diagnoseScript(code, plugins) : []),
@@ -225,11 +210,7 @@ export default function HomeScreen() {
     setRunningOnDevice(true);
     const startedAt = Date.now();
     try {
-      const args = buildScriptRunArguments(
-        runnableScriptTool,
-        code,
-        scriptFilename,
-      );
+      const args = buildScriptRunArguments(runnableScriptTool, code, scriptFilename);
       const result = await mcpSession.client.callTool(
         runnableScriptTool,
         args,
@@ -248,8 +229,7 @@ export default function HomeScreen() {
       );
     } catch (error) {
       const elapsedMs = Date.now() - startedAt;
-      const message =
-        error instanceof Error ? error.message : "设备脚本执行失败。";
+      const message = error instanceof Error ? error.message : "设备脚本执行失败。";
       setDeviceRunResult({ ok: false, text: message, elapsedMs });
       setNotice(message, "error");
     } finally {
@@ -261,7 +241,11 @@ export default function HomeScreen() {
   const handleInsertInspectorBlock = useCallback(
     (block: { type: BlockType; params: Block["params"] }) => {
       const id = generateUniqueBlockId(project, block.type);
-      const nextBlock: Block = { id, type: block.type, ...(block.params ? { params: block.params } : {}) };
+      const nextBlock: Block = {
+        id,
+        type: block.type,
+        ...(block.params ? { params: block.params } : {}),
+      };
       updateActiveProject({ ...project, root: [...project.root, nextBlock] });
     },
     [project, updateActiveProject],
@@ -320,11 +304,7 @@ export default function HomeScreen() {
 
       {notice ? (
         <View style={s.toastWrap}>
-          <ToastBanner
-            message={notice}
-            tone={noticeTone}
-            onDismiss={clearNotice}
-          />
+          <ToastBanner message={notice} tone={noticeTone} onDismiss={clearNotice} />
         </View>
       ) : null}
 
@@ -334,8 +314,7 @@ export default function HomeScreen() {
             {NAV_ITEMS.map((item) => {
               const active = panel === item.key;
               const showDiagBadge =
-                item.key === "diagnose" &&
-                (diagnosticErrorCount > 0 || diagnosticWarnCount > 0);
+                item.key === "diagnose" && (diagnosticErrorCount > 0 || diagnosticWarnCount > 0);
               return (
                 <Pressable
                   key={item.key}
@@ -353,9 +332,7 @@ export default function HomeScreen() {
                     <Feather
                       name={item.icon}
                       size={18}
-                      color={
-                        active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary
-                      }
+                      color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                     />
                     {showDiagBadge ? (
                       <View
@@ -363,18 +340,13 @@ export default function HomeScreen() {
                           s.badgeDot,
                           {
                             backgroundColor:
-                              diagnosticErrorCount > 0
-                                ? STUDIO_COLORS.danger
-                                : STUDIO_COLORS.warn,
+                              diagnosticErrorCount > 0 ? STUDIO_COLORS.danger : STUDIO_COLORS.warn,
                           },
                         ]}
                       />
                     ) : null}
                   </View>
-                  <AppText
-                    style={[s.railLabel, active && s.navLabelActive]}
-                    numberOfLines={1}
-                  >
+                  <AppText style={[s.railLabel, active && s.navLabelActive]} numberOfLines={1}>
                     {item.label}
                   </AppText>
                 </Pressable>
@@ -385,10 +357,7 @@ export default function HomeScreen() {
 
         <KeyboardAwareScrollView
           style={s.scroll}
-          contentContainerStyle={[
-            s.content,
-            isWide && s.contentWide,
-          ]}
+          contentContainerStyle={[s.content, isWide && s.contentWide]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
@@ -509,17 +478,11 @@ export default function HomeScreen() {
       </View>
 
       {!isWide && keyboardHeight === 0 ? (
-        <View
-          style={[
-            s.dock,
-            { paddingBottom: Math.max(8, insets.bottom + 6) },
-          ]}
-        >
+        <View style={[s.dock, { paddingBottom: Math.max(8, insets.bottom + 6) }]}>
           {NAV_ITEMS.map((item) => {
             const active = panel === item.key;
             const showDiagBadge =
-              item.key === "diagnose" &&
-              (diagnosticErrorCount > 0 || diagnosticWarnCount > 0);
+              item.key === "diagnose" && (diagnosticErrorCount > 0 || diagnosticWarnCount > 0);
             return (
               <Pressable
                 key={item.key}
@@ -529,18 +492,13 @@ export default function HomeScreen() {
                 style={s.dockItem}
               >
                 <View
-                  style={[
-                    s.dockIndicator,
-                    active && { backgroundColor: STUDIO_COLORS.accent },
-                  ]}
+                  style={[s.dockIndicator, active && { backgroundColor: STUDIO_COLORS.accent }]}
                 />
                 <View style={s.iconWrap}>
                   <Feather
                     name={item.icon}
                     size={18}
-                    color={
-                      active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary
-                    }
+                    color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                   />
                   {showDiagBadge ? (
                     <View
@@ -548,18 +506,13 @@ export default function HomeScreen() {
                         s.badgeDot,
                         {
                           backgroundColor:
-                            diagnosticErrorCount > 0
-                              ? STUDIO_COLORS.danger
-                              : STUDIO_COLORS.warn,
+                            diagnosticErrorCount > 0 ? STUDIO_COLORS.danger : STUDIO_COLORS.warn,
                         },
                       ]}
                     />
                   ) : null}
                 </View>
-                <AppText
-                  style={[s.dockLabel, active && s.navLabelActive]}
-                  numberOfLines={1}
-                >
+                <AppText style={[s.dockLabel, active && s.navLabelActive]} numberOfLines={1}>
                   {item.label}
                 </AppText>
               </Pressable>
@@ -574,19 +527,11 @@ export default function HomeScreen() {
         presentationStyle="fullScreen"
         onRequestClose={() => setAiSettingsVisible(false)}
       >
-        <SafeAreaView
-          style={s.modalSafe}
-          edges={["top", "bottom"]}
-        >
+        <SafeAreaView style={s.modalSafe} edges={["top", "bottom"]}>
           <AiServiceSettings
             onBack={() => setAiSettingsVisible(false)}
             onClose={() => setAiSettingsVisible(false)}
-            onSaved={() =>
-              setNotice(
-                "本机 AI 服务已保存；后续改写将直连所选服务。",
-                "success",
-              )
-            }
+            onSaved={() => setNotice("本机 AI 服务已保存；后续改写将直连所选服务。", "success")}
           />
         </SafeAreaView>
       </Modal>

@@ -1,12 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  Pressable,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, FlatList, Pressable, StyleSheet, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { SheetModal } from "@/components/ui/sheet-modal";
@@ -77,10 +71,7 @@ export function Select<T extends string>({
         )
       : options;
     if (allowCustom && q && !options.some((option) => option.value === q)) {
-      return [
-        { value: q as T, label: `使用“${q}”`, description: "自定义名称" },
-        ...base,
-      ];
+      return [{ value: q as T, label: `使用“${q}”`, description: "自定义名称" }, ...base];
     }
     return base;
   }, [options, query, allowCustom]);
@@ -134,12 +125,7 @@ export function Select<T extends string>({
         <Feather name="chevron-down" size={16} color={STUDIO_COLORS.accent} />
       </Pressable>
 
-      <SheetModal
-        visible={open}
-        onClose={close}
-        title={title ?? label ?? "选择"}
-        avoidKeyboard
-      >
+      <SheetModal visible={open} onClose={close} title={title ?? label ?? "选择"} avoidKeyboard>
         {showSearch ? (
           <View style={s.searchBox}>
             <Feather name="search" size={15} color={STUDIO_COLORS.textMuted} />
@@ -186,9 +172,7 @@ export function Select<T extends string>({
           contentContainerStyle={s.listContent}
           keyboardShouldPersistTaps="handled"
           nestedScrollEnabled
-          ListEmptyComponent={
-            loading ? undefined : <AppText style={s.empty}>{emptyText}</AppText>
-          }
+          ListEmptyComponent={loading ? undefined : <AppText style={s.empty}>{emptyText}</AppText>}
           renderItem={({ item }) => {
             const active = item.value === value;
             return (
@@ -219,9 +203,7 @@ export function Select<T extends string>({
                     </AppText>
                   ) : null}
                 </View>
-                {active ? (
-                  <Feather name="check" size={16} color={STUDIO_COLORS.accent} />
-                ) : null}
+                {active ? <Feather name="check" size={16} color={STUDIO_COLORS.accent} /> : null}
               </Pressable>
             );
           }}

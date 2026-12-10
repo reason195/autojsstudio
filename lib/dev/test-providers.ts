@@ -66,15 +66,3 @@ export function getTestProviders(): TestProviders | null {
     ),
   };
 }
-
-export function getDefaultTestMcp(): TestMcpProvider | null {
-  const providers = getTestProviders();
-  if (!providers?.mcp.length) return null;
-  return providers.mcp.find((item) => item.default) ?? providers.mcp[0];
-}
-
-export function getDefaultTestAi(): TestAiProvider | null {
-  const providers = getTestProviders();
-  if (!providers?.ai.length) return null;
-  return providers.ai.find((item) => item.default) ?? providers.ai[0];
-}

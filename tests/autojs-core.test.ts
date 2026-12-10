@@ -66,9 +66,7 @@ describe("AutoJs6 diagnostics", () => {
       "const count = 1;\ncount = 2;\nwhile (true) { work(); }",
       emptyPlugins,
     );
-    expect(
-      items.some((x) => x.code === "CONST_REASSIGN" && x.severity === "ERROR"),
-    ).toBe(true);
+    expect(items.some((x) => x.code === "CONST_REASSIGN" && x.severity === "ERROR")).toBe(true);
     expect(items.some((x) => x.code === "LOOP_GUARD")).toBe(true);
   });
   it("resolves nested lexical scopes and function parameters without shadowing false positives", () => {
@@ -98,33 +96,18 @@ describe("AutoJs6 diagnostics", () => {
       'const message = "mystery"; const item = { mystery: 1 }; item.value; typeof optionalGlobal; missingValue;',
       emptyPlugins,
     );
-    expect(items.filter((x) => x.code === "UNDEFINED_IDENTIFIER")).toHaveLength(
-      1,
-    );
-    expect(
-      items.find((x) => x.code === "UNDEFINED_IDENTIFIER")?.message,
-    ).toContain("missingValue");
+    expect(items.filter((x) => x.code === "UNDEFINED_IDENTIFIER")).toHaveLength(1);
+    expect(items.find((x) => x.code === "UNDEFINED_IDENTIFIER")?.message).toContain("missingValue");
   });
   it("recognizes bounded loops and distinguishes yielding from a proven exit", () => {
-    const bounded = diagnoseScript(
-      "for (let i = 0; i < 5; i++) work(i);",
-      emptyPlugins,
-    );
+    const bounded = diagnoseScript("for (let i = 0; i < 5; i++) work(i);", emptyPlugins);
     expect(bounded.some((x) => x.code === "LOOP_GUARD")).toBe(false);
-    const yieldingInfinite = diagnoseScript(
-      "while (true) { sleep(100); }",
-      emptyPlugins,
-    );
-    expect(yieldingInfinite.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(
-      true,
-    );
+    const yieldingInfinite = diagnoseScript("while (true) { sleep(100); }", emptyPlugins);
+    expect(yieldingInfinite.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
     expect(yieldingInfinite.some((x) => x.code === "LOOP_GUARD")).toBe(false);
   });
   it("detects literal-true for and do-while loops without proven exits", () => {
-    for (const source of [
-      "for (; true;) work();",
-      "do { work(); } while (1);",
-    ]) {
+    for (const source of ["for (; true;) work();", "do { work(); } while (1);"]) {
       const items = diagnoseScript(source, emptyPlugins);
       expect(items.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
     }
@@ -132,22 +115,13 @@ describe("AutoJs6 diagnostics", () => {
     expect(exiting.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(false);
   });
   it("does not treat a nested-loop break as an exit from an outer infinite loop", () => {
-    const items = diagnoseScript(
-      "while (true) { while (ready) { break; } }",
-      emptyPlugins,
-    );
+    const items = diagnoseScript("while (true) { while (ready) { break; } }", emptyPlugins);
     expect(items.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
   });
   it("keeps continue paths and loop-body counter resets from proving a loop safe", () => {
-    const continued = diagnoseScript(
-      "while (true) { if (ready) continue; break; }",
-      emptyPlugins,
-    );
+    const continued = diagnoseScript("while (true) { if (ready) continue; break; }", emptyPlugins);
     expect(continued.some((x) => x.code === "LOOP_NEVER_EXITS")).toBe(true);
-    const reset = diagnoseScript(
-      "for (let i = 0; i < 5; i++) { i = 0; }",
-      emptyPlugins,
-    );
+    const reset = diagnoseScript("for (let i = 0; i < 5; i++) { i = 0; }", emptyPlugins);
     expect(reset.some((x) => x.code === "LOOP_GUARD")).toBe(true);
   });
   it("accepts branches that all leave an infinite loop and reports unreachable code", () => {
@@ -169,28 +143,17 @@ describe("AutoJs6 diagnostics", () => {
       "// plugins\nocr.rapid.recognizeText(images.captureScreen());\nbarcode.detectAll();\ndocs.open('x');",
       emptyPlugins,
     );
-    expect(
-      items.filter((x) => x.code === "PLUGIN_UNKNOWN").length,
-    ).toBeGreaterThanOrEqual(2);
-    expect(
-      items.find((x) => x.code === "PLUGIN_UNKNOWN" && x.line === 2),
-    ).toBeTruthy();
-    expect(
-      items.some(
-        (x) => x.code === "PLUGIN_UNKNOWN" && x.message.includes("Docs API"),
-      ),
-    ).toBe(true);
+    expect(items.filter((x) => x.code === "PLUGIN_UNKNOWN").length).toBeGreaterThanOrEqual(2);
+    expect(items.find((x) => x.code === "PLUGIN_UNKNOWN" && x.line === 2)).toBeTruthy();
+    expect(items.some((x) => x.code === "PLUGIN_UNKNOWN" && x.message.includes("Docs API"))).toBe(
+      true,
+    );
   });
   it("does not treat a local variable named like an optional plugin as a device dependency", () => {
-    const items = diagnoseScript(
-      "const ocr = { run() {} }; ocr.run();",
-      emptyPlugins,
+    const items = diagnoseScript("const ocr = { run() {} }; ocr.run();", emptyPlugins);
+    expect(items.some((x) => x.code === "PLUGIN_UNKNOWN" || x.code === "PLUGIN_MISSING")).toBe(
+      false,
     );
-    expect(
-      items.some(
-        (x) => x.code === "PLUGIN_UNKNOWN" || x.code === "PLUGIN_MISSING",
-      ),
-    ).toBe(false);
   });
   it("accepts resource cleanup", () => {
     const items = diagnoseScript(
@@ -212,9 +175,7 @@ describe("AutoJs6 diagnostics", () => {
       emptyPlugins,
     );
     expect(items.filter((x) => x.code === "IMAGE_LEAK")).toHaveLength(1);
-    expect(items.find((x) => x.code === "IMAGE_LEAK")?.message).toContain(
-      "旧图像",
-    );
+    expect(items.find((x) => x.code === "IMAGE_LEAK")?.message).toContain("旧图像");
   });
   it("accepts unconditional normal-path recycle and rejects conditional branch cleanup", () => {
     const safe = diagnoseScript(

@@ -40,8 +40,5 @@ declare module "eslint-scope" {
     globalScope: Scope;
   }
 
-  export function analyze(
-    node: object,
-    options: Record<string, unknown>,
-  ): ScopeManager;
+  export function analyze(node: object, options: Record<string, unknown>): ScopeManager;
 }
