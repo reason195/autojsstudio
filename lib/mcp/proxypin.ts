@@ -201,9 +201,9 @@ const SKIPPED_REQUEST_HEADERS = new Set([
 const SENSITIVE_HEADER_PATTERN =
   /(?:^authorization$|^proxy-authorization$|^cookie$|^set-cookie$|token|api[-_]?key|secret|session|passwd|password)/i;
 
-function normalizeHeaderEntries(rawHeaders: unknown): Array<[string, string]> {
+function normalizeHeaderEntries(rawHeaders: unknown): [string, string][] {
   if (!rawHeaders) return [];
-  const entries: Array<[string, string]> = [];
+  const entries: [string, string][] = [];
   if (isRecord(rawHeaders)) {
     for (const [key, value] of Object.entries(rawHeaders)) {
       const cleanKey = key.trim();
@@ -228,7 +228,7 @@ function normalizeHeaderEntries(rawHeaders: unknown): Array<[string, string]> {
 function extractRequestParts(detail: ProxyPinFlowDetail | ProxypinFlow): {
   method: string;
   url: string;
-  headers: Array<[string, string]>;
+  headers: [string, string][];
   body: unknown;
 } {
   const root: Record<string, unknown> = isRecord(detail) ? detail : {};

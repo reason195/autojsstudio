@@ -96,13 +96,21 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   const [lastAiDiff, setLastAiDiff] = useState<AiRewriteDiffState | null>(null);
 
   const libraryRef = useRef(library);
-  libraryRef.current = library;
-
   const corruptedErrorRef = useRef(corruptedError);
-  corruptedErrorRef.current = corruptedError;
-
   const historyRef = useRef(history);
-  historyRef.current = history;
+
+  // Refs mirror state outside of render; every state write below also sets its ref.
+  useEffect(() => {
+    libraryRef.current = library;
+  }, [library]);
+
+  useEffect(() => {
+    corruptedErrorRef.current = corruptedError;
+  }, [corruptedError]);
+
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
 
   const projectRevisionRef = useRef(0);
   const rewritingRef = useRef(false);

@@ -524,8 +524,8 @@ export function getBlocksAtPath(project: Project, path: BlockListPath): Block[] 
 export function getPathBreadcrumbs(
   project: Project,
   path: BlockListPath,
-): Array<{ label: string; path: BlockListPath }> {
-  const crumbs: Array<{ label: string; path: BlockListPath }> = [
+): { label: string; path: BlockListPath }[] {
+  const crumbs: { label: string; path: BlockListPath }[] = [
     { label: "主流程", path: [] },
   ];
   let current = project.root;

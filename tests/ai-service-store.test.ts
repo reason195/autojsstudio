@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  deleteAiService,
+  getAiServiceCredentials,
+  getAiServiceIndex,
+  getDefaultAiServiceCredentials,
+  readAiServiceApiKey,
+  saveAiServiceProfile,
+  setDefaultAiService,
+  subscribeAiServiceIndex,
+  updateAiServiceModel,
+} from "../lib/autojs/ai-service-store";
+
 const state = vi.hoisted(() => ({
   os: "android" as "android" | "ios" | "web",
   store: new Map<string, string>(),
@@ -22,18 +34,6 @@ vi.mock("expo-secure-store", () => ({
     state.store.delete(key);
   }),
 }));
-
-import {
-  deleteAiService,
-  getAiServiceCredentials,
-  getAiServiceIndex,
-  getDefaultAiServiceCredentials,
-  readAiServiceApiKey,
-  saveAiServiceProfile,
-  setDefaultAiService,
-  subscribeAiServiceIndex,
-  updateAiServiceModel,
-} from "../lib/autojs/ai-service-store";
 
 beforeEach(() => {
   state.os = "android";

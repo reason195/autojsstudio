@@ -24,7 +24,7 @@ export type McpRequestPreview = {
   toolName?: string;
   parameterJson: string;
   headers: Record<string, string>;
-  requestBodies: Array<{ title: string; body: string }>;
+  requestBodies: { title: string; body: string }[];
 };
 
 export class McpClientError extends Error {
@@ -687,7 +687,7 @@ export type SimpleSchemaField = {
   description?: string;
   required: boolean;
   defaultValue?: string | number | boolean;
-  enumValues?: Array<string | number | boolean>;
+  enumValues?: (string | number | boolean)[];
 };
 
 export type SimpleSchemaAnalysis = {
@@ -752,7 +752,7 @@ export function extractSimpleSchemaFields(tool: McpTool): SimpleSchemaAnalysis {
 
     if (Array.isArray(rawField.enum) && rawField.enum.length > 0) {
       if (rawField.enum.every(isScalar)) {
-        const enumValues = rawField.enum as Array<string | number | boolean>;
+        const enumValues = rawField.enum as (string | number | boolean)[];
         fields.push({
           name,
           type: "enum",

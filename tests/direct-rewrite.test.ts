@@ -2,6 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AiServiceCredentials } from "../lib/autojs/ai-types";
 import type { Project } from "../lib/autojs/models";
 
+import {
+  AiServiceNotConfiguredError,
+  rewriteProjectWithUserConfig,
+} from "../lib/autojs/direct-rewrite";
+
 const mocks = vi.hoisted(() => ({
   getDefaultAiServiceCredentials: vi.fn<() => Promise<AiServiceCredentials | null>>(),
 }));
@@ -9,11 +14,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../lib/autojs/ai-service-store", () => ({
   getDefaultAiServiceCredentials: mocks.getDefaultAiServiceCredentials,
 }));
-
-import {
-  AiServiceNotConfiguredError,
-  rewriteProjectWithUserConfig,
-} from "../lib/autojs/direct-rewrite";
 
 const baseProject: Project = {
   id: "checkin-demo",

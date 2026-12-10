@@ -36,7 +36,7 @@ export function sanitizeBridgeEndpointForHistory(raw: string): string | null {
     return null;
   }
 
-  const keptParams: Array<[string, string]> = [];
+  const keptParams: [string, string][] = [];
   parsed.searchParams.forEach((value, key) => {
     if (SENSITIVE_QUERY_KEY_PATTERN.test(key) || SENSITIVE_QUERY_VALUE_PATTERN.test(value.trim())) {
       return;

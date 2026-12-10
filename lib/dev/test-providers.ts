@@ -35,7 +35,6 @@ function loadDevTestProviders(): TestProviders | null {
   }
   try {
     // Loaded conditionally so local credentials are not bundled into production builds unless explicitly opted in.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("./test-providers.local.json") as TestProviders;
   } catch {
     return null;
