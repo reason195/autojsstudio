@@ -59,6 +59,12 @@ export interface Project {
   modules: ProjectModule[];
 }
 
+export type DeviceRunResult = {
+  ok: boolean;
+  text: string;
+  elapsedMs?: number;
+};
+
 export interface Diagnostic {
   severity: "ERROR" | "WARN";
   code: string;

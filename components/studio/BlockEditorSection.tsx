@@ -2,31 +2,29 @@ import { Feather } from "@expo/vector-icons";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 
-import { AppText, AppTextInput } from "@/components/ui/app-text";
+import { AppText } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
 import { SheetModal } from "@/components/ui/sheet-modal";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { StudioButton, type FeatherIconName } from "@/components/ui/studio-button";
+import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
-import {
-  LAYOUT,
-  MONO_FONT,
-  RADIUS,
-  SPACE,
-  STUDIO_COLORS,
-  TYPO,
-  getBlockCategoryColor,
-} from "@/constants/studio-theme";
+import { LAYOUT, MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import type { BlockLineRange } from "@/lib/autojs/codegen";
-import type { Block, Project } from "@/lib/autojs/models";
+import { BlockCard } from "./BlockCard";
 import {
-  CONTROL_FLOW_EDITABLE_BLOCK_TYPES,
-  LINEAR_EDITABLE_BLOCK_TYPES,
+  ALL_BLOCK_OPTIONS,
+  BlockParamsModal,
+  InsertBlockModal,
+  QUICK_ADD_CHIPS,
+} from "./BlockEditorModals";
+import type { Block, DeviceRunResult, Project } from "@/lib/autojs/models";
+import {
   addBlockAtPath,
   countProjectBlocks,
   deleteBlockAtPath,
   describeBlock,
   duplicateBlockAtPath,
+  findBlockPath,
   getBlockMetadata,
   getBlocksAtPath,
   getPathBreadcrumbs,
@@ -35,12 +33,6 @@ import {
   type BlockListPath,
   type EditableBlockType,
 } from "@/lib/studio/block-editor";
-
-export type DeviceRunResult = {
-  ok: boolean;
-  text: string;
-  elapsedMs?: number;
-};
 
 export type BlockEditorSectionProps = {
   project: Project;
@@ -60,204 +52,6 @@ export type BlockEditorSectionProps = {
   deviceRunResult?: DeviceRunResult | null;
   hasErrorDiagnostics?: boolean;
 };
-
-const QUICK_ADD_CHIPS: readonly {
-  type: EditableBlockType;
-  label: string;
-  icon: FeatherIconName;
-}[] = [
-  { type: "clickSelector", label: "点击控件", icon: "mouse-pointer" },
-  { type: "sleep", label: "延时", icon: "clock" },
-  { type: "inputText", label: "输入", icon: "type" },
-  { type: "back", label: "返回", icon: "corner-up-left" },
-];
-
-const ALL_ADDABLE_TYPES: readonly EditableBlockType[] = [
-  ...LINEAR_EDITABLE_BLOCK_TYPES,
-  ...CONTROL_FLOW_EDITABLE_BLOCK_TYPES,
-];
-
-function findBlockPathInTree(
-  blocks: Block[],
-  targetId: string,
-  prefix: BlockListPath = [],
-): BlockListPath | null {
-  for (const block of blocks) {
-    if (block.id === targetId) return prefix;
-    for (const slot of ["body", "else", "catch"] as const) {
-      const children = block[slot];
-      if (!children?.length) continue;
-      const found = findBlockPathInTree(children, targetId, [
-        ...prefix,
-        { blockId: block.id, slot },
-      ]);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-function BlockParamsModal({
-  block,
-  onClose,
-  onSave,
-}: {
-  block: Block;
-  onClose: () => void;
-  onSave: (params: Record<string, string | number | boolean | undefined>) => void;
-}) {
-  const meta = getBlockMetadata(block.type);
-  const [draft, setDraft] = useState<Record<string, string>>(() => {
-    const initial: Record<string, string> = {};
-    for (const field of meta.fields) {
-      const value = block.params?.[field.key];
-      initial[field.key] = value === undefined ? "" : String(value);
-    }
-    return initial;
-  });
-
-  const handleSave = () => {
-    const nextParams: Record<string, string | number | undefined> = {};
-    for (const field of meta.fields) {
-      const raw = draft[field.key] ?? "";
-      if (field.kind === "number") {
-        if (raw.trim() !== "") {
-          const parsed = Number(raw);
-          if (Number.isFinite(parsed)) nextParams[field.key] = parsed;
-        }
-      } else {
-        nextParams[field.key] = raw;
-      }
-    }
-    onSave(nextParams);
-  };
-
-  return (
-    <SheetModal
-      visible
-      onClose={onClose}
-      eyebrow="BLOCK PARAMETERS"
-      title={meta.title}
-      subtitle={`ID: ${block.id} · ${block.type}`}
-      scrollable
-      footer={
-        <View style={s.modalFooter}>
-          <StudioButton variant="ghost" size="md" label="取消" onPress={onClose} />
-          <StudioButton
-            variant="primary"
-            size="md"
-            icon="check"
-            label="保存参数"
-            onPress={handleSave}
-          />
-        </View>
-      }
-    >
-      {meta.fields.length === 0 ? (
-        <AppText style={s.mutedText}>此积木没有可配置参数。</AppText>
-      ) : (
-        meta.fields.map((field) => (
-          <View key={field.key} style={s.fieldGroup}>
-            <AppText style={s.fieldLabel}>{field.label}</AppText>
-            <AppTextInput
-              value={draft[field.key] ?? ""}
-              onChangeText={(value) => setDraft((prev) => ({ ...prev, [field.key]: value }))}
-              keyboardType={field.kind === "number" ? "numeric" : "default"}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={field.placeholder}
-              placeholderTextColor={STUDIO_COLORS.textMuted}
-              style={s.input}
-            />
-          </View>
-        ))
-      )}
-    </SheetModal>
-  );
-}
-
-function InsertBlockModal({
-  insertAfterTitle,
-  onClose,
-  onPick,
-}: {
-  insertAfterTitle: string;
-  onClose: () => void;
-  onPick: (type: EditableBlockType) => void;
-}) {
-  const [query, setQuery] = useState("");
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return ALL_ADDABLE_TYPES;
-    return ALL_ADDABLE_TYPES.filter((type) => {
-      const meta = getBlockMetadata(type);
-      return (
-        type.toLowerCase().includes(q) ||
-        meta.title.toLowerCase().includes(q) ||
-        meta.subtitle.toLowerCase().includes(q)
-      );
-    });
-  }, [query]);
-
-  return (
-    <SheetModal
-      visible
-      onClose={onClose}
-      eyebrow="INSERT BLOCK"
-      title="在下方插入积木"
-      subtitle={`插入位置：「${insertAfterTitle}」之后`}
-      scrollable
-    >
-      <View style={s.quickRow}>
-        {QUICK_ADD_CHIPS.map((chip) => (
-          <StudioButton
-            key={chip.type}
-            variant="secondary"
-            size="sm"
-            icon={chip.icon}
-            label={chip.label}
-            onPress={() => onPick(chip.type)}
-          />
-        ))}
-      </View>
-
-      <AppTextInput
-        value={query}
-        onChangeText={setQuery}
-        placeholder="搜索全部 18 种积木…"
-        placeholderTextColor={STUDIO_COLORS.textMuted}
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={s.input}
-      />
-
-      <View style={s.insertList}>
-        {filtered.map((type) => {
-          const meta = getBlockMetadata(type);
-          const tone = getBlockCategoryColor(meta.category);
-          return (
-            <Pressable
-              key={type}
-              onPress={() => onPick(type)}
-              style={({ pressed }) => [s.insertOption, pressed && s.insertOptionPressed]}
-            >
-              <View style={[s.insertDot, { backgroundColor: tone.color }]} />
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <AppText style={s.insertTitle} numberOfLines={1}>
-                  {meta.title}
-                </AppText>
-                <AppText style={s.insertSub} numberOfLines={1}>
-                  {meta.subtitle}
-                </AppText>
-              </View>
-              <AppText style={s.insertTypeTag}>{type}</AppText>
-            </Pressable>
-          );
-        })}
-      </View>
-    </SheetModal>
-  );
-}
 
 export function BlockEditorSection({
   project,
@@ -291,7 +85,7 @@ export function BlockEditorSection({
   if (normalizedFocus !== lastFocusedProp) {
     setLastFocusedProp(normalizedFocus);
     if (normalizedFocus) {
-      const foundPath = findBlockPathInTree(project.root, normalizedFocus);
+      const foundPath = findBlockPath(project.root, normalizedFocus);
       if (foundPath) {
         setPath(foundPath);
       }
@@ -314,15 +108,6 @@ export function BlockEditorSection({
   const editingBlock = useMemo(
     () => currentBlocks.find((b) => b.id === editingBlockId) ?? null,
     [currentBlocks, editingBlockId],
-  );
-
-  const allBlockOptions = useMemo(
-    () =>
-      ALL_ADDABLE_TYPES.map((type) => {
-        const meta = getBlockMetadata(type);
-        return { value: type, label: meta.title, description: meta.subtitle };
-      }),
-    [],
   );
 
   const codeLines = useMemo(() => code.split("\n"), [code]);
@@ -436,116 +221,25 @@ export function BlockEditorSection({
           ) : (
             currentBlocks.map((block, index) => {
               const info = describeBlock(block);
-              const meta = getBlockMetadata(block.type);
-              const tone = getBlockCategoryColor(meta.category);
               const isSelected = selectedBlockId === block.id;
               const range = blockRanges?.[block.id];
 
               return (
-                <View
+                <BlockCard
                   key={block.id}
-                  style={[
-                    s.blockCard,
-                    { borderLeftColor: tone.color },
-                    isSelected && s.blockCardSelected,
-                  ]}
-                >
-                  <Pressable
-                    onPress={() => handleBlockBodyPress(block)}
-                    style={({ pressed }) => [s.blockMain, pressed && s.blockMainPressed]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${info.title}，点击选中或编辑参数`}
-                  >
-                    <View
-                      style={[s.blockIndex, { backgroundColor: tone.bg, borderColor: tone.border }]}
-                    >
-                      <AppText style={[s.blockIndexText, { color: tone.color }]}>
-                        {String(index + 1).padStart(2, "0")}
-                      </AppText>
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                      <View style={s.blockTitleRow}>
-                        <AppText style={s.blockTitle} numberOfLines={1}>
-                          {info.title}
-                        </AppText>
-                        {range ? (
-                          <AppText style={s.lineTag}>
-                            L{range.startLine}
-                            {range.endLine > range.startLine ? `-${range.endLine}` : ""}
-                          </AppText>
-                        ) : null}
-                      </View>
-                      <AppText style={s.blockDetail} numberOfLines={2}>
-                        {info.detail}
-                      </AppText>
-                    </View>
-                    <Feather
-                      name={meta.editable ? (meta.fields.length ? "sliders" : "check") : "lock"}
-                      size={15}
-                      color={isSelected ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted}
-                    />
-                  </Pressable>
-
-                  {info.slots.length > 0 ? (
-                    <View style={s.slotRow}>
-                      {info.slots.map((slot) => (
-                        <Pressable
-                          key={slot}
-                          onPress={() => setPath([...safePath, { blockId: block.id, slot }])}
-                          style={({ pressed }) => [s.slotBtn, pressed && s.slotBtnPressed]}
-                        >
-                          <Feather name="corner-down-right" size={13} color={STUDIO_COLORS.warn} />
-                          <AppText style={s.slotBtnText}>
-                            进入 {slot}（{block[slot]?.length ?? 0}）
-                          </AppText>
-                          <Feather name="chevron-right" size={13} color={STUDIO_COLORS.warn} />
-                        </Pressable>
-                      ))}
-                    </View>
-                  ) : null}
-
-                  <View style={s.actionBar}>
-                    <View style={s.actionGroupLeft}>
-                      <StudioButton
-                        variant="ghost"
-                        size="sm"
-                        icon="chevron-up"
-                        accessibilityLabel="上移积木"
-                        disabled={index === 0}
-                        onPress={() => moveBlock(block.id, "up")}
-                      />
-                      <StudioButton
-                        variant="ghost"
-                        size="sm"
-                        icon="chevron-down"
-                        accessibilityLabel="下移积木"
-                        disabled={index === currentBlocks.length - 1}
-                        onPress={() => moveBlock(block.id, "down")}
-                      />
-                      <StudioButton
-                        variant="ghost"
-                        size="sm"
-                        icon="copy"
-                        accessibilityLabel="复制积木"
-                        onPress={() => duplicateBlock(block.id)}
-                      />
-                      <StudioButton
-                        variant="ghost"
-                        size="sm"
-                        icon="plus-circle"
-                        label="下方插入"
-                        onPress={() => setInsertTarget({ index: index + 1, title: info.title })}
-                      />
-                    </View>
-                    <StudioButton
-                      variant="danger"
-                      size="sm"
-                      icon="trash-2"
-                      accessibilityLabel="删除积木"
-                      onPress={() => deleteBlock(block.id)}
-                    />
-                  </View>
-                </View>
+                  block={block}
+                  index={index}
+                  isFirst={index === 0}
+                  isLast={index === currentBlocks.length - 1}
+                  selected={isSelected}
+                  range={range}
+                  onPress={() => handleBlockBodyPress(block)}
+                  onOpenSlot={(slot) => setPath([...safePath, { blockId: block.id, slot }])}
+                  onMove={(direction) => moveBlock(block.id, direction)}
+                  onDuplicate={() => duplicateBlock(block.id)}
+                  onInsert={() => setInsertTarget({ index: index + 1, title: info.title })}
+                  onDelete={() => deleteBlock(block.id)}
+                />
               );
             })
           )}
@@ -568,9 +262,9 @@ export function BlockEditorSection({
         <Select
           title="选择要添加的积木"
           value={undefined}
-          options={allBlockOptions}
+          options={ALL_BLOCK_OPTIONS}
           searchable
-          placeholder={`搜索全部积木（共 ${ALL_ADDABLE_TYPES.length} 种）`}
+          placeholder={`搜索全部积木（共 ${ALL_BLOCK_OPTIONS.length} 种）`}
           onChange={(type) => addBlock(type)}
         />
       </StudioCard>
@@ -810,102 +504,6 @@ const s = StyleSheet.create({
     flex: 1,
     lineHeight: 17,
   },
-  blockCard: {
-    backgroundColor: STUDIO_COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.border,
-    borderLeftWidth: 3,
-    borderRadius: RADIUS.md,
-    padding: SPACE.md,
-    gap: SPACE.sm,
-  },
-  blockCardSelected: {
-    borderColor: STUDIO_COLORS.borderAccent,
-    backgroundColor: STUDIO_COLORS.surfaceHover,
-  },
-  blockMain: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACE.md,
-    borderRadius: RADIUS.sm,
-  },
-  blockMainPressed: {
-    opacity: 0.82,
-  },
-  blockIndex: {
-    width: 30,
-    height: 30,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  blockIndexText: {
-    ...TYPO.caption,
-    fontFamily: MONO_FONT,
-    fontWeight: "800",
-  },
-  blockTitleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACE.sm,
-  },
-  blockTitle: {
-    ...TYPO.bodyMedium,
-    color: STUDIO_COLORS.text,
-    flex: 1,
-  },
-  lineTag: {
-    ...TYPO.caption,
-    fontFamily: MONO_FONT,
-    color: STUDIO_COLORS.textMuted,
-  },
-  blockDetail: {
-    ...TYPO.caption,
-    color: STUDIO_COLORS.textSecondary,
-    lineHeight: 17,
-  },
-  slotRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: SPACE.sm,
-  },
-  slotBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 36,
-    paddingHorizontal: SPACE.md,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.warnBorder,
-    backgroundColor: STUDIO_COLORS.warnSoft,
-  },
-  slotBtnPressed: {
-    opacity: 0.78,
-  },
-  slotBtnText: {
-    ...TYPO.buttonSm,
-    color: STUDIO_COLORS.warn,
-  },
-  actionBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACE.sm,
-    paddingTop: SPACE.xs,
-    borderTopWidth: 1,
-    borderTopColor: STUDIO_COLORS.border,
-  },
-  actionGroupLeft: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    alignItems: "center",
-    gap: SPACE.xs + 2,
-    flex: 1,
-  },
   quickRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -994,68 +592,9 @@ const s = StyleSheet.create({
   runResultScroll: {
     maxHeight: 160,
   },
-  fieldGroup: {
-    gap: 6,
-  },
-  fieldLabel: {
-    ...TYPO.label,
-    color: STUDIO_COLORS.textSecondary,
-  },
-  input: {
-    minHeight: 42,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.borderStrong,
-    backgroundColor: STUDIO_COLORS.codeBg,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: 10,
-    color: STUDIO_COLORS.text,
-    ...TYPO.body,
-  },
-  mutedText: {
-    ...TYPO.body,
-    color: STUDIO_COLORS.textSecondary,
-  },
   modalFooter: {
     flexDirection: "row",
     justifyContent: "flex-end",
     gap: SPACE.sm,
-  },
-  insertList: {
-    gap: SPACE.xs + 2,
-  },
-  insertOption: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACE.md,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: SPACE.sm + 2,
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.border,
-    backgroundColor: STUDIO_COLORS.surfaceElevated,
-  },
-  insertOptionPressed: {
-    backgroundColor: STUDIO_COLORS.surfaceHover,
-    borderColor: STUDIO_COLORS.borderAccent,
-  },
-  insertDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    flexShrink: 0,
-  },
-  insertTitle: {
-    ...TYPO.bodyMedium,
-    color: STUDIO_COLORS.text,
-  },
-  insertSub: {
-    ...TYPO.caption,
-    color: STUDIO_COLORS.textSecondary,
-  },
-  insertTypeTag: {
-    ...TYPO.caption,
-    fontFamily: MONO_FONT,
-    color: STUDIO_COLORS.textMuted,
   },
 });

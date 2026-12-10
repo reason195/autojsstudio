@@ -8,8 +8,8 @@ import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
 import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import type { BlockLineRange } from "@/lib/autojs/codegen";
-import type { Block, Diagnostic, Project } from "@/lib/autojs/models";
-import { describeBlock } from "@/lib/studio/block-editor";
+import type { Diagnostic, Project } from "@/lib/autojs/models";
+import { describeBlock, flattenBlocks } from "@/lib/studio/block-editor";
 
 export type DiagnosePanelProps = {
   diagnostics: Diagnostic[];
@@ -23,16 +23,6 @@ export type DiagnosePanelProps = {
   onFixWithAi: (prompt: string) => void;
   onOpenDevice?: () => void;
 };
-
-function indexBlocksById(blocks: Block[], map = new Map<string, Block>()): Map<string, Block> {
-  for (const block of blocks) {
-    map.set(block.id, block);
-    if (block.body?.length) indexBlocksById(block.body, map);
-    if (block.else?.length) indexBlocksById(block.else, map);
-    if (block.catch?.length) indexBlocksById(block.catch, map);
-  }
-  return map;
-}
 
 function findClosestBlockIdForLine(
   line: number | undefined,
@@ -76,7 +66,10 @@ export function DiagnosePanel({
   onOpenDevice,
 }: DiagnosePanelProps) {
   const codeLines = useMemo(() => code.split("\n"), [code]);
-  const blockMap = useMemo(() => indexBlocksById(project.root), [project.root]);
+  const blockMap = useMemo(
+    () => new Map(flattenBlocks(project.root).map((block) => [block.id, block])),
+    [project.root],
+  );
 
   const errorCount = useMemo(
     () => diagnostics.filter((d) => d.severity === "ERROR").length,

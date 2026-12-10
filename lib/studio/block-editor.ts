@@ -344,40 +344,47 @@ export function isEditableBlockType(type: BlockType): type is EditableBlockType 
   return BLOCK_METADATA[type]?.editable ?? false;
 }
 
-export function countBlocksRecursive(blocks: Block[]): number {
-  let total = 0;
-  for (const block of blocks) {
-    total += 1;
-    if (block.body?.length) total += countBlocksRecursive(block.body);
-    if (block.else?.length) total += countBlocksRecursive(block.else);
-    if (block.catch?.length) total += countBlocksRecursive(block.catch);
-  }
-  return total;
+export const BLOCK_SLOTS: readonly BlockSlotKey[] = ["body", "else", "catch"];
+
+/** Every block in pre-order, descending into body → else → catch. */
+export function flattenBlocks(blocks: Block[]): Block[] {
+  return blocks.flatMap((block) => [
+    block,
+    ...BLOCK_SLOTS.flatMap((slot) => flattenBlocks(block[slot] ?? [])),
+  ]);
+}
+
+function flattenProjectBlocks(project: Project): Block[] {
+  return [project.root, ...project.modules.map((mod) => mod.blocks)].flatMap((list) =>
+    flattenBlocks(list),
+  );
 }
 
 export function countProjectBlocks(project: Project): number {
-  let total = countBlocksRecursive(project.root);
-  for (const mod of project.modules) {
-    total += countBlocksRecursive(mod.blocks);
-  }
-  return total;
+  return flattenProjectBlocks(project).length;
 }
 
 export function collectBlockIds(project: Project): Set<string> {
-  const ids = new Set<string>();
-  const visit = (blocks: Block[]) => {
-    for (const block of blocks) {
-      ids.add(block.id);
-      if (block.body) visit(block.body);
-      if (block.else) visit(block.else);
-      if (block.catch) visit(block.catch);
+  return new Set(flattenProjectBlocks(project).map((block) => block.id));
+}
+
+/** Path to the block list that contains `targetId`, or null when it is absent. */
+export function findBlockPath(
+  blocks: Block[],
+  targetId: string,
+  prefix: BlockListPath = [],
+): BlockListPath | null {
+  for (const block of blocks) {
+    if (block.id === targetId) return prefix;
+    for (const slot of BLOCK_SLOTS) {
+      const found = findBlockPath(block[slot] ?? [], targetId, [
+        ...prefix,
+        { blockId: block.id, slot },
+      ]);
+      if (found) return found;
     }
-  };
-  visit(project.root);
-  for (const mod of project.modules) {
-    visit(mod.blocks);
   }
-  return ids;
+  return null;
 }
 
 function generateUniqueIdFromSet(existing: Set<string>, prefix: string): string {

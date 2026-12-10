@@ -23,6 +23,7 @@ import {
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
 import { copyTextToClipboard } from "@/lib/studio/clipboard";
+import { formatJson } from "@/lib/shared/json";
 
 export type ProxyPinPanelProps = {
   session: McpSession;
@@ -33,12 +34,7 @@ export type ProxyPinPanelProps = {
 type DetailMode = "detail" | "autojs" | "action";
 
 function formatOutput(value: unknown): string {
-  if (typeof value === "string") return value;
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+  return typeof value === "string" ? value : formatJson(value);
 }
 
 function methodColor(method?: string): string {

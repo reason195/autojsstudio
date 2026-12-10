@@ -5,7 +5,7 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 
 import { AiAgentSection } from "@/components/studio/AiAgentSection";
 import AiServiceSettings from "@/components/studio/AiServiceSettings";
-import { BlockEditorSection, type DeviceRunResult } from "@/components/studio/BlockEditorSection";
+import { BlockEditorSection } from "@/components/studio/BlockEditorSection";
 import { DeviceOverviewSection } from "@/components/studio/DeviceOverviewSection";
 import { DiagnosePanel } from "@/components/studio/DiagnosePanel";
 import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
@@ -23,7 +23,13 @@ import { LAYOUT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-t
 import { useProjectLibrary } from "@/hooks/use-project-library";
 import { generateCodeWithMap } from "@/lib/autojs/codegen";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
-import { emptyPlugins, type Block, type BlockType, type DevicePlugins } from "@/lib/autojs/models";
+import {
+  emptyPlugins,
+  type Block,
+  type BlockType,
+  type DevicePlugins,
+  type DeviceRunResult,
+} from "@/lib/autojs/models";
 import { seedTestAiProviders } from "@/lib/dev/seed-test-ai";
 import { buildScriptRunArguments, findRunnableScriptTool } from "@/lib/mcp/client";
 import {
@@ -34,6 +40,7 @@ import {
 import { isProxypinSession } from "@/lib/mcp/proxypin";
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
+import { formatJson } from "@/lib/shared/json";
 import { generateUniqueBlockId } from "@/lib/studio/block-editor";
 import { getScriptFilename } from "@/lib/studio/export-script";
 
@@ -58,11 +65,7 @@ function formatRunOutput(value: unknown): string {
       .filter((item): item is string => Boolean(item));
     if (texts.length > 0) return texts.join("\n");
   }
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
+  return formatJson(value);
 }
 
 export default function HomeScreen() {

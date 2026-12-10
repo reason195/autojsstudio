@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { Select } from "@/components/ui/select";
@@ -23,15 +23,22 @@ import {
   getScriptExecutionDetails,
   getTransportSecurityInfo,
   isScriptExecutionTool,
-  isWriteLikeTool,
   type McpTool,
   type ProtocolMode,
-  type SimpleSchemaField,
 } from "@/lib/mcp/client";
 import { findDeviceInfoTool, findPluginTool } from "@/lib/mcp/device-info";
 import type { McpSession } from "@/lib/mcp/session";
+import {
+  buildJsonFromForm,
+  defaultArguments,
+  extractFormDraft,
+  parseJsonObjectSafe,
+  type FormDraft,
+} from "@/lib/mcp/tool-form";
 import { isRecord } from "@/lib/shared/guards";
+import { formatJson } from "@/lib/shared/json";
 import { copyTextToClipboard } from "@/lib/studio/clipboard";
+import { InlineAlert, ToolCallCard, ToolResponse, type StatusTone } from "./McpToolCallCard";
 
 export type McpBridgePanelProps = {
   visible: boolean;
@@ -51,167 +58,12 @@ type DiscoveryOutcome = {
   protocolVersion: string;
 };
 
-type StatusTone = "muted" | "warn" | "error" | "ok";
-
 const testProviders = getTestProviders();
 const defaultTestMcp =
   testProviders?.mcp.find((provider) => provider.default) ?? testProviders?.mcp[0];
 
-function formatJson(value: unknown): string {
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function defaultArguments(tool: McpTool): Record<string, unknown> {
-  const schema = tool.inputSchema;
-  const properties = isRecord(schema.properties) ? schema.properties : {};
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((item): item is string => typeof item === "string")
-    : [];
-  const result: Record<string, unknown> = {};
-  for (const [key, raw] of Object.entries(properties)) {
-    if (!isRecord(raw)) continue;
-    if (raw.default !== undefined) {
-      result[key] = raw.default;
-      continue;
-    }
-    if (!required.includes(key)) continue;
-    if (raw.type === "string") result[key] = "";
-    else if (raw.type === "integer" || raw.type === "number") result[key] = 0;
-    else if (raw.type === "boolean") result[key] = false;
-    else if (raw.type === "array") result[key] = [];
-    else if (raw.type === "object") result[key] = {};
-  }
-  return result;
-}
-
 function isRecordResultError(value: unknown): boolean {
   return isRecord(value) && value.isError === true;
-}
-
-function isMultilineStringField(name: string): boolean {
-  return /(?:script|code|content|source|body|text|message|html)/i.test(name);
-}
-
-function parseJsonObjectSafe(raw: string): Record<string, unknown> | null {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function buildJsonFromForm(
-  base: Record<string, unknown>,
-  fields: SimpleSchemaField[],
-  draft: Record<string, string | boolean>,
-): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...base };
-  for (const field of fields) {
-    const raw = draft[field.name];
-    if (field.type === "boolean") {
-      if (typeof raw === "boolean") {
-        next[field.name] = raw;
-      } else if (field.required) {
-        next[field.name] = false;
-      } else {
-        delete next[field.name];
-      }
-      continue;
-    }
-
-    const text = typeof raw === "string" ? raw : "";
-    if (field.type === "number" || field.type === "integer") {
-      if (text.trim() === "") {
-        if (field.required) next[field.name] = 0;
-        else delete next[field.name];
-      } else {
-        const parsed = Number(text);
-        if (Number.isFinite(parsed)) {
-          next[field.name] = field.type === "integer" ? Math.round(parsed) : parsed;
-        }
-      }
-      continue;
-    }
-
-    if (field.type === "enum") {
-      if (text === "" && !field.required) {
-        delete next[field.name];
-      } else {
-        const matched = field.enumValues?.find((val) => String(val) === text);
-        next[field.name] = matched !== undefined ? matched : text;
-      }
-      continue;
-    }
-
-    // string
-    if (text === "" && !field.required && field.defaultValue === undefined) {
-      delete next[field.name];
-    } else {
-      next[field.name] = text;
-    }
-  }
-  return next;
-}
-
-function extractFormDraft(
-  source: Record<string, unknown>,
-  fields: SimpleSchemaField[],
-): Record<string, string | boolean> {
-  const draft: Record<string, string | boolean> = {};
-  for (const field of fields) {
-    const value = source[field.name] ?? field.defaultValue;
-    if (field.type === "boolean") {
-      draft[field.name] = Boolean(value);
-    } else if (value === undefined || value === null) {
-      draft[field.name] = "";
-    } else {
-      draft[field.name] = String(value);
-    }
-  }
-  return draft;
-}
-
-function InlineAlert({ message, tone }: { message: string; tone: StatusTone }) {
-  const palette =
-    tone === "error"
-      ? {
-          fg: STUDIO_COLORS.danger,
-          bg: STUDIO_COLORS.dangerSoft,
-          border: STUDIO_COLORS.dangerBorder,
-          icon: "alert-circle" as const,
-        }
-      : tone === "warn"
-        ? {
-            fg: STUDIO_COLORS.warn,
-            bg: STUDIO_COLORS.warnSoft,
-            border: STUDIO_COLORS.warnBorder,
-            icon: "alert-triangle" as const,
-          }
-        : tone === "ok"
-          ? {
-              fg: STUDIO_COLORS.accent,
-              bg: STUDIO_COLORS.accentSoft,
-              border: STUDIO_COLORS.borderAccent,
-              icon: "check-circle" as const,
-            }
-          : {
-              fg: STUDIO_COLORS.textSecondary,
-              bg: STUDIO_COLORS.surfaceElevated,
-              border: STUDIO_COLORS.border,
-              icon: "info" as const,
-            };
-
-  return (
-    <View style={[s.alertBox, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-      <Feather name={palette.icon} size={14} color={palette.fg} style={{ marginTop: 2 }} />
-      <AppText style={[s.alertText, { color: palette.fg }]}>{message}</AppText>
-    </View>
-  );
 }
 
 export function McpBridgePanel({
@@ -238,7 +90,7 @@ export function McpBridgePanel({
   const [tools, setTools] = useState<McpTool[]>([]);
   const [selectedToolName, setSelectedToolName] = useState("");
   const [argsText, setArgsText] = useState("{}");
-  const [formDraft, setFormDraft] = useState<Record<string, string | boolean>>({});
+  const [formDraft, setFormDraft] = useState<FormDraft>({});
   const [argInputMode, setArgInputMode] = useState<"form" | "json">("form");
   const [busy, setBusy] = useState(false);
   const [autoConnecting, setAutoConnecting] = useState(false);
@@ -823,179 +675,23 @@ export function McpBridgePanel({
           />
 
           {selectedTool ? (
-            <View style={s.toolPanel}>
-              <View style={s.rowBetween}>
-                <AppText style={s.monoTitle} numberOfLines={1}>
-                  {selectedTool.name}
-                </AppText>
-                {schemaAnalysis.fields.length > 0 ? (
-                  <View style={s.segmentedSm}>
-                    <Pressable
-                      onPress={() => switchInputMode("form")}
-                      style={[s.segItemSm, argInputMode === "form" && s.segItemActive]}
-                    >
-                      <AppText style={[s.segTextSm, argInputMode === "form" && s.segTextActive]}>
-                        表单
-                      </AppText>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => switchInputMode("json")}
-                      style={[s.segItemSm, argInputMode === "json" && s.segItemActive]}
-                    >
-                      <AppText style={[s.segTextSm, argInputMode === "json" && s.segTextActive]}>
-                        JSON
-                      </AppText>
-                    </Pressable>
-                  </View>
-                ) : null}
-              </View>
-
-              {argInputMode === "form" && schemaAnalysis.fields.length > 0 ? (
-                <View style={s.formStack}>
-                  {schemaAnalysis.hasComplexFields ? (
-                    <InlineAlert
-                      message="此工具包含复杂嵌套参数，完整配置可切换至右上角 JSON 视图编辑。"
-                      tone="muted"
-                    />
-                  ) : null}
-                  {schemaAnalysis.fields.map((field) => (
-                    <View key={field.name} style={s.fieldGroup}>
-                      {field.type === "boolean" ? (
-                        <View style={s.switchRow}>
-                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                            <AppText style={s.fieldName}>
-                              {field.name}
-                              {field.required ? <AppText style={s.reqMark}> *</AppText> : null}
-                            </AppText>
-                            {field.description ? (
-                              <AppText style={s.fieldDesc}>{field.description}</AppText>
-                            ) : null}
-                          </View>
-                          <Switch
-                            value={Boolean(formDraft[field.name])}
-                            onValueChange={(val) => updateFormField(field.name, val)}
-                            trackColor={{
-                              false: STUDIO_COLORS.surfaceElevated,
-                              true: STUDIO_COLORS.borderAccent,
-                            }}
-                            thumbColor={
-                              formDraft[field.name] ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted
-                            }
-                          />
-                        </View>
-                      ) : field.type === "enum" && field.enumValues ? (
-                        <Select
-                          label={`${field.name}${field.required ? " *" : ""}`}
-                          title={`选择 ${field.name}`}
-                          value={
-                            typeof formDraft[field.name] === "string" &&
-                            formDraft[field.name] !== ""
-                              ? String(formDraft[field.name])
-                              : undefined
-                          }
-                          options={field.enumValues.map((item) => ({
-                            value: String(item),
-                            label: String(item),
-                            mono: true,
-                          }))}
-                          placeholder={field.description || "请选择…"}
-                          onChange={(val) => updateFormField(field.name, val)}
-                        />
-                      ) : (
-                        <>
-                          <AppText style={s.fieldName}>
-                            {field.name}
-                            {field.required ? <AppText style={s.reqMark}> *</AppText> : null}
-                            <AppText style={s.fieldTypeTag}> · {field.type}</AppText>
-                          </AppText>
-                          {field.description ? (
-                            <AppText style={s.fieldDesc}>{field.description}</AppText>
-                          ) : null}
-                          <AppTextInput
-                            value={
-                              typeof formDraft[field.name] === "string"
-                                ? String(formDraft[field.name])
-                                : ""
-                            }
-                            onChangeText={(val) => updateFormField(field.name, val)}
-                            keyboardType={
-                              field.type === "number" || field.type === "integer"
-                                ? "numeric"
-                                : "default"
-                            }
-                            multiline={
-                              field.type === "string" && isMultilineStringField(field.name)
-                            }
-                            autoCapitalize="none"
-                            autoCorrect={false}
-                            placeholder={
-                              field.defaultValue !== undefined
-                                ? `默认：${String(field.defaultValue)}`
-                                : `输入 ${field.name}`
-                            }
-                            placeholderTextColor={STUDIO_COLORS.textMuted}
-                            style={[
-                              s.input,
-                              field.type === "string" &&
-                                isMultilineStringField(field.name) &&
-                                s.multilineInput,
-                            ]}
-                          />
-                        </>
-                      )}
-                    </View>
-                  ))}
-                </View>
-              ) : (
-                <AppTextInput
-                  value={argsText}
-                  onChangeText={setArgsText}
-                  multiline
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  spellCheck={false}
-                  placeholder="{}"
-                  placeholderTextColor={STUDIO_COLORS.textMuted}
-                  style={s.jsonInput}
-                />
-              )}
-
-              {isWriteLikeTool(selectedTool.name) ? (
-                <InlineAlert
-                  message="该工具可能产生设备写入、点击或脚本执行副作用，请确认参数后运行。"
-                  tone="warn"
-                />
-              ) : null}
-
-              <StudioButton
-                variant="primary"
-                size="md"
-                icon="play"
-                label={`执行 ${selectedTool.name}`}
-                loading={busy}
-                onPress={() => void callToolDirect()}
-              />
-            </View>
+            <ToolCallCard
+              tool={selectedTool}
+              fields={schemaAnalysis.fields}
+              hasComplexFields={schemaAnalysis.hasComplexFields}
+              inputMode={argInputMode}
+              argsText={argsText}
+              formDraft={formDraft}
+              busy={busy}
+              onInputModeChange={switchInputMode}
+              onArgsTextChange={setArgsText}
+              onFormFieldChange={updateFormField}
+              onRun={() => void callToolDirect()}
+            />
           ) : null}
 
           {lastResult !== null ? (
-            <View style={s.responseCard}>
-              <View style={s.rowBetween}>
-                <AppText style={s.eyebrowMuted}>BRIDGE RESPONSE</AppText>
-                <StudioButton
-                  variant="ghost"
-                  size="sm"
-                  icon="copy"
-                  label="复制"
-                  onPress={() => void copyResponse()}
-                />
-              </View>
-              <ScrollView style={s.responseScroll} nestedScrollEnabled>
-                <AppText selectable style={s.codeText}>
-                  {formatJson(lastResult)}
-                </AppText>
-              </ScrollView>
-            </View>
+            <ToolResponse result={lastResult} onCopy={() => void copyResponse()} />
           ) : null}
         </StudioCard>
       ) : null}
@@ -1004,16 +700,9 @@ export function McpBridgePanel({
 }
 
 const s = StyleSheet.create({
-  stack: {
-    gap: SPACE.md,
-  },
-  fieldGroup: {
-    gap: 6,
-  },
-  label: {
-    ...TYPO.label,
-    color: STUDIO_COLORS.textSecondary,
-  },
+  stack: { gap: SPACE.md },
+  fieldGroup: { gap: 6 },
+  label: { ...TYPO.label, color: STUDIO_COLORS.textSecondary },
   input: {
     minHeight: 42,
     borderRadius: RADIUS.md,
@@ -1025,30 +714,10 @@ const s = StyleSheet.create({
     color: STUDIO_COLORS.text,
     ...TYPO.body,
   },
-  multilineInput: {
-    minHeight: 92,
-    fontFamily: MONO_FONT,
-    fontSize: 12,
-    lineHeight: 18,
-    textAlignVertical: "top",
-  },
-  tokenRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACE.sm,
-  },
-  historyBlock: {
-    gap: 6,
-  },
-  historyLabel: {
-    ...TYPO.caption,
-    color: STUDIO_COLORS.textMuted,
-  },
-  historyChips: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: SPACE.xs + 2,
-  },
+  tokenRow: { flexDirection: "row", alignItems: "center", gap: SPACE.sm },
+  historyBlock: { gap: 6 },
+  historyLabel: { ...TYPO.caption, color: STUDIO_COLORS.textMuted },
+  historyChips: { flexDirection: "row", flexWrap: "wrap", gap: SPACE.xs + 2 },
   historyChip: {
     flexDirection: "row",
     alignItems: "center",
@@ -1077,21 +746,9 @@ const s = StyleSheet.create({
     color: STUDIO_COLORS.textSecondary,
     flexShrink: 1,
   },
-  historyChipTextActive: {
-    color: STUDIO_COLORS.accent,
-    fontWeight: "600",
-  },
-  historyDeleteBtn: {
-    paddingRight: 8,
-    paddingLeft: 2,
-    paddingVertical: 6,
-  },
-  connectRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACE.sm,
-    marginTop: 2,
-  },
+  historyChipTextActive: { color: STUDIO_COLORS.accent, fontWeight: "600" },
+  historyDeleteBtn: { paddingRight: 8, paddingLeft: 2, paddingVertical: 6 },
+  connectRow: { flexDirection: "row", alignItems: "center", gap: SPACE.sm, marginTop: 2 },
   segmented: {
     flexDirection: "row",
     backgroundColor: STUDIO_COLORS.codeBg,
@@ -1107,124 +764,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  segmentedSm: {
-    flexDirection: "row",
-    backgroundColor: STUDIO_COLORS.codeBg,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.border,
-    padding: 2,
-  },
-  segItemSm: {
-    minHeight: 28,
-    paddingHorizontal: 10,
-    borderRadius: 6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  segItemActive: {
-    backgroundColor: STUDIO_COLORS.accentSoft,
-  },
-  segText: {
-    ...TYPO.buttonSm,
-    color: STUDIO_COLORS.textSecondary,
-  },
-  segTextSm: {
-    ...TYPO.caption,
-    fontWeight: "700",
-    color: STUDIO_COLORS.textSecondary,
-  },
-  segTextActive: {
-    color: STUDIO_COLORS.accent,
-  },
-  alertBox: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: SPACE.sm,
-    borderWidth: 1,
-    borderRadius: RADIUS.md,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: SPACE.sm + 2,
-  },
-  alertText: {
-    ...TYPO.caption,
-    flex: 1,
-    lineHeight: 17,
-  },
-  toolPanel: {
-    gap: SPACE.md,
-    paddingTop: SPACE.xs,
-    borderTopWidth: 1,
-    borderTopColor: STUDIO_COLORS.border,
-  },
-  rowBetween: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACE.sm,
-  },
-  monoTitle: {
-    ...TYPO.code,
-    fontWeight: "700",
-    color: STUDIO_COLORS.accent,
-    flex: 1,
-  },
-  formStack: {
-    gap: SPACE.md,
-  },
-  switchRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACE.md,
-    paddingVertical: 4,
-  },
-  fieldName: {
-    ...TYPO.label,
-    fontFamily: MONO_FONT,
-    color: STUDIO_COLORS.text,
-  },
-  reqMark: {
-    color: STUDIO_COLORS.danger,
-  },
-  fieldTypeTag: {
-    ...TYPO.caption,
-    color: STUDIO_COLORS.textMuted,
-    fontWeight: "400",
-  },
-  fieldDesc: {
-    ...TYPO.caption,
-    color: STUDIO_COLORS.textSecondary,
-  },
-  jsonInput: {
-    minHeight: 120,
-    maxHeight: 240,
-    backgroundColor: STUDIO_COLORS.codeBg,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.borderStrong,
-    borderRadius: RADIUS.md,
-    padding: SPACE.md,
-    color: STUDIO_COLORS.codeText,
-    ...TYPO.code,
-    textAlignVertical: "top",
-  },
-  responseCard: {
-    backgroundColor: STUDIO_COLORS.codeBg,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.border,
-    borderRadius: RADIUS.md,
-    padding: SPACE.md,
-    gap: SPACE.sm,
-  },
-  eyebrowMuted: {
-    ...TYPO.eyebrow,
-    color: STUDIO_COLORS.textMuted,
-  },
-  responseScroll: {
-    maxHeight: 260,
-  },
-  codeText: {
-    ...TYPO.code,
-    color: STUDIO_COLORS.codeText,
-  },
+  segItemActive: { backgroundColor: STUDIO_COLORS.accentSoft },
+  segText: { ...TYPO.buttonSm, color: STUDIO_COLORS.textSecondary },
+  segTextActive: { color: STUDIO_COLORS.accent },
 });
