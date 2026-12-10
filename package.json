@@ -9,6 +9,7 @@
     "check": "tsc --noEmit",
     "lint": "expo lint",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "test": "vitest run",
     "postinstall": "node scripts/ensure-test-providers.mjs",
     "android": "expo run:android",
