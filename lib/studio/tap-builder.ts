@@ -195,11 +195,26 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
       ? `    toastLog(${JSON.stringify(`未找到「${label}」，请手动处理后继续`)}); sleep(8000);`
       : `    // 未找到时跳过继续`;
 
+  // 同一个控件在不同页面状态下可能只剩 desc / text / id 其中一种，逐级回退而不是一次没中就放弃。
+  const fallbackExprs = node
+    ? [
+        node.desc.trim() ? `desc(${JSON.stringify(node.desc.trim())})` : "",
+        node.text.trim() ? `text(${JSON.stringify(node.text.trim())})` : "",
+        node.text.trim() ? `textContains(${JSON.stringify(node.text.trim().slice(0, 12))})` : "",
+        node.id.trim() ? `id(${JSON.stringify(shortId(node.id.trim()))})` : "",
+      ].filter((item) => item && item !== expr)
+    : [];
+  const uniqueFallbacks = fallbackExprs.filter((item, idx) => fallbackExprs.indexOf(item) === idx);
+
   const lines = [
     `// [TAP:click] 点击「${label}」`,
     `(function () {`,
     `  __guardCheck();`,
-    `  const __el = ${expr}.findOne(${findTimeout});`,
+    `  var __el = null;`,
+    `  try { __el = ${expr}.findOne(${findTimeout}); } catch (e) {}`,
+    ...uniqueFallbacks.map(
+      (item) => `  if (!__el) { try { __el = ${item}.findOne(1200); } catch (e) {} }`,
+    ),
     `  if (__el) {`,
     `    __clickByBounds(__el);`,
     ...(waitMs > 0 ? [`    sleep(${waitMs});`] : []),
