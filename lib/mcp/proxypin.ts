@@ -42,6 +42,8 @@ export type ProxypinFlow = {
   id?: string;
   method?: string;
   url?: string;
+  /** list_flows 会直接给 host，缺省时由 url 反推。 */
+  host?: string;
   status?: string | number;
   mimeType?: string;
   durationMs?: string | number;
@@ -128,6 +130,16 @@ function toFlow(value: unknown): ProxypinFlow | null {
       pickString(value, ["method", "requestMethod"]) ??
       (request ? pickString(request, ["method"]) : undefined),
     url,
+    host:
+      pickString(value, ["host", "domain"]) ??
+      (request ? pickString(request, ["host", "domain"]) : undefined) ??
+      (() => {
+        try {
+          return new URL(url).host;
+        } catch {
+          return undefined;
+        }
+      })(),
     status:
       pickString(value, ["status", "statusCode", "responseStatus", "code"]) ??
       (response ? pickString(response, ["status", "statusCode", "code"]) : undefined),
@@ -214,6 +226,136 @@ export function extractHistories(value: unknown): ProxypinHistory[] {
 
 export function formatFlowTitle(flow: ProxypinFlow): string {
   return `${flow.method ?? "GET"} ${flow.url ?? ""}`.trim();
+}
+
+const STATIC_ASSET_RE =
+  /\.(png|jpe?g|gif|webp|bmp|svg|ico|css|js|mjs|map|woff2?|ttf|otf|eot|mp4|m3u8)$/i;
+const TELEMETRY_PATH_RE =
+  /\/(log|logs|event|events|monitor|track|tracklog|report|beacon|metrics)(\/|$)/i;
+
+export function pathOf(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return url.split("?")[0] ?? "";
+  }
+}
+
+export function hostOf(url?: string): string {
+  if (!url) return "";
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+/** 真机上埋点/图片能占一半以上，列表默认只留业务请求。 */
+export function isBusinessFlow(flow: ProxypinFlow): boolean {
+  const path = pathOf(flow.url);
+  if (STATIC_ASSET_RE.test(path)) return false;
+  if (TELEMETRY_PATH_RE.test(path)) return false;
+  return true;
+}
+
+export type ProxypinTaskItem = {
+  name: string;
+  desc?: string;
+  waitSec?: number;
+  doText?: string;
+  done?: boolean;
+};
+
+/** 取出响应正文（ProxyPin 同样是 { text, truncated, ... } 分页对象）。 */
+export function extractResponseBodyText(detail: unknown): string {
+  if (!isRecord(detail)) return "";
+  const response = isRecord(detail.response) ? detail.response : undefined;
+  const raw =
+    (response && (response.body ?? response.text ?? response.data)) ??
+    detail.responseBody ??
+    detail.body;
+  if (typeof raw === "string") return raw;
+  if (isRecord(raw) && typeof raw.text === "string") return raw.text;
+  return "";
+}
+
+const TASK_ARRAY_KEYS = ["taskList", "tasks", "list", "items"];
+const TASK_NAME_KEYS = ["assignmentName", "taskName", "name", "title"];
+const TASK_DESC_KEYS = ["assignmentDesc", "taskDesc", "desc", "description", "subTitle"];
+const TASK_DO_KEYS = ["doText", "buttonText", "actionText", "btnText"];
+const TASK_WAIT_KEYS = ["waitDuration", "waitSec", "browseDuration", "duration", "stayTime"];
+const TASK_DONE_KEYS = ["finished", "completed", "isFinish", "done"];
+
+function looksLikeTaskArray(value: unknown): value is Record<string, unknown>[] {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  const first = value[0];
+  return isRecord(first) && TASK_NAME_KEYS.some((key) => pickString(first, [key]));
+}
+
+function findTaskArray(node: unknown, depth = 0): Record<string, unknown>[] | null {
+  if (depth > 5 || !isRecord(node)) return null;
+  for (const key of TASK_ARRAY_KEYS) {
+    const candidate = node[key];
+    if (looksLikeTaskArray(candidate)) return candidate;
+  }
+  for (const child of Object.values(node)) {
+    const found = findTaskArray(child, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+function pickNested(item: Record<string, unknown>, keys: string[]): unknown {
+  for (const key of keys) {
+    if (item[key] !== undefined) return item[key];
+  }
+  for (const child of Object.values(item)) {
+    if (!isRecord(child)) continue;
+    for (const key of keys) {
+      if (child[key] !== undefined) return child[key];
+    }
+    for (const grand of Object.values(child)) {
+      if (!isRecord(grand)) continue;
+      for (const key of keys) {
+        if (grand[key] !== undefined) return grand[key];
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 从任务接口响应里提取任务清单（京东是 rs.beanTask.taskList / common_task_list / bff_rightsCenter_jdInteractTask）。
+ * 提取到的清单可以直接变成「点击任务 → 浏览 N 秒 → 领取奖励」的步骤骨架。
+ */
+export function extractTaskList(detail: unknown): ProxypinTaskItem[] {
+  const text = extractResponseBodyText(detail);
+  if (!text.trim()) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return [];
+  }
+  const list = findTaskArray(parsed);
+  if (!list) return [];
+  return list
+    .map((item): ProxypinTaskItem | null => {
+      const name = pickString(item, TASK_NAME_KEYS);
+      if (!name) return null;
+      const waitRaw = pickNested(item, TASK_WAIT_KEYS);
+      const doneRaw = pickNested(item, TASK_DONE_KEYS);
+      const doText = pickNested(item, TASK_DO_KEYS);
+      return {
+        name,
+        desc: pickString(item, TASK_DESC_KEYS),
+        doText: typeof doText === "string" ? doText : undefined,
+        waitSec: typeof waitRaw === "number" ? Math.round(waitRaw) : undefined,
+        done: typeof doneRaw === "boolean" ? doneRaw : undefined,
+      };
+    })
+    .filter((item): item is ProxypinTaskItem => item !== null);
 }
 
 const SKIPPED_REQUEST_HEADERS = new Set([
@@ -345,11 +487,14 @@ function extractRequestParts(detail: ProxyPinFlowDetail | ProxypinFlow): {
     root.headers ??
     (nestedRaw && (nestedRaw.requestHeaders ?? nestedRaw.headers));
 
-  const body =
+  // ProxyPin 的 body 常常是分页对象 { available, text, truncated, total }，直接塞进代码生成会变成元数据，
+  // 这里统一取出真正的正文，代码里才能带上请求体。
+  const rawBody =
     (request && (request.body ?? request.requestBody ?? request.text ?? request.data)) ??
     root.requestBody ??
     root.body ??
     (nestedRaw && (nestedRaw.requestBody ?? nestedRaw.body));
+  const body = isRecord(rawBody) && typeof rawBody.text === "string" ? rawBody.text : rawBody;
 
   return {
     method: methodRaw.toUpperCase(),

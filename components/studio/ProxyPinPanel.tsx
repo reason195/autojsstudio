@@ -1,5 +1,5 @@
 import { Feather } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
@@ -12,6 +12,10 @@ import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studi
 import {
   extractFlows,
   extractHistories,
+  extractTaskList,
+  isBusinessFlow,
+  pathOf,
+  hostOf,
   findProxypinTool,
   formatFlowTitle,
   generateAutoJsHttpSnippet,
@@ -31,7 +35,7 @@ export type ProxyPinPanelProps = {
   onUseInAi?: (prompt: string) => void;
 };
 
-type DetailMode = "detail" | "autojs" | "action";
+type DetailMode = "detail" | "autojs" | "action" | "tasks";
 
 function formatOutput(value: unknown): string {
   return typeof value === "string" ? value : formatJson(value);
@@ -67,6 +71,9 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
   const [histories, setHistories] = useState<ProxypinHistory[]>([]);
   const [historyId, setHistoryId] = useState<string | undefined>(undefined);
   const [query, setQuery] = useState("");
+  // 默认只看接口：埋点、图片、静态资源在真机上能占一半以上，全列出来根本看不清业务请求。
+  const [onlyApi, setOnlyApi] = useState(true);
+  const [groupByHost, setGroupByHost] = useState(false);
   const [busy, setBusy] = useState("");
   const [confirmClear, setConfirmClear] = useState(false);
   const [status, setStatus] = useState("");
@@ -83,25 +90,8 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
   const panelReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
 
-  useEffect(() => {
-    panelReqSeqRef.current += 1;
-    detailReqSeqRef.current += 1;
-    setFlows([]);
-    setHistories([]);
-    setHistoryId(undefined);
-    setQuery("");
-    setBusy("");
-    setConfirmClear(false);
-    setStatus("");
-    setDetail(null);
-    setDetailPayload(null);
-    setDetailMode("detail");
-    setDetailText("");
-    setActionText("");
-    setDetailBusy(false);
-    setCopyFeedback("");
-  }, [session.endpoint]);
-
+  // 换设备时由调用方用 key={session.endpoint} 重新挂载本面板，状态自然清空，
+  // 不需要在 effect 里批量 setState（那会触发 react-hooks/set-state-in-effect）。
   useEffect(() => {
     return () => {
       panelReqSeqRef.current += 1;
@@ -274,6 +264,50 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
     }
   };
 
+  // 任务接口（common_task_list / bff_rightsCenter_jdInteractTask 等）的响应里就是任务清单，
+  // 直接列出来并能一键交给 AI 编成「点击任务 → 浏览 N 秒 → 领取奖励」的步骤骨架。
+  const tasks = useMemo(() => extractTaskList(detailPayload), [detailPayload]);
+
+  const handleTasksToAi = () => {
+    if (!onUseInAi || tasks.length === 0) return;
+    const lines = tasks.slice(0, 40).map((task, index) => {
+      const parts = [`${index + 1}. ${task.name}`];
+      if (task.desc) parts.push(`说明：${task.desc}`);
+      if (task.waitSec) parts.push(`需停留 ${task.waitSec}s`);
+      if (task.doText) parts.push(`按钮：${task.doText}`);
+      if (task.done) parts.push("已完成");
+      return parts.join("；");
+    });
+    onUseInAi(
+      [
+        "以下是抓包到的任务清单，请为其中的任务编排 AutoJs6 步骤：先点击任务，",
+        "按「需停留」秒数浏览页面，再点击领取奖励；已完成的跳过。",
+        "",
+        ...lines,
+      ].join("\n"),
+    );
+    closeDetail();
+  };
+
+  const visibleFlows = useMemo(
+    () => (onlyApi ? flows.filter((flow) => isBusinessFlow(flow)) : flows),
+    [flows, onlyApi],
+  );
+
+  const groupedFlows = useMemo(() => {
+    if (!groupByHost) return [];
+    const map = new Map<string, ProxypinFlow[]>();
+    for (const flow of visibleFlows) {
+      const host = flow.host?.trim() || hostOf(flow.url) || "其它";
+      const bucket = map.get(host);
+      if (bucket) bucket.push(flow);
+      else map.set(host, [flow]);
+    }
+    return [...map.entries()]
+      .sort((a, b) => b[1].length - a[1].length)
+      .map(([host, items]) => ({ host, flows: items }));
+  }, [visibleFlows, groupByHost]);
+
   const autoJsSnippet = detail ? generateAutoJsHttpSnippet(detailPayload ?? detail) : "";
 
   const activeDisplayText =
@@ -305,6 +339,41 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
     closeDetail();
     onUseInAi(prompt);
   };
+
+  const renderFlowRow = (flow: ProxypinFlow, keyPrefix: string) => (
+    <Pressable
+      key={`${keyPrefix}-${flow.id ?? flow.url}`}
+      onPress={() => void openDetail(flow)}
+      style={({ pressed }) => [s.flowRow, pressed && s.flowRowPressed]}
+    >
+      <View style={s.flowBody}>
+        <View style={s.flowTop}>
+          <AppText style={[s.method, { color: methodColor(flow.method) }]}>
+            {(flow.method ?? "GET").toUpperCase()}
+          </AppText>
+          {flow.status === undefined ? null : flow.status === 0 ? (
+            <StatusBadge tone="warn" label="无响应" />
+          ) : (
+            <StatusBadge tone={statusBadgeTone(flow.status)} label={String(flow.status)} />
+          )}
+        </View>
+        <AppText style={s.flowUrl} numberOfLines={2}>
+          {flow.url}
+        </AppText>
+        <AppText style={s.flowMeta} numberOfLines={1}>
+          {[
+            flow.id ? `#${flow.id}` : "",
+            flow.mimeType,
+            flow.durationMs ? `${flow.durationMs} ms` : "",
+            flow.size ? `${flow.size} B` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </AppText>
+      </View>
+      <Feather name="chevron-right" size={16} color={STUDIO_COLORS.textMuted} />
+    </Pressable>
+  );
 
   return (
     <View style={s.stack}>
@@ -387,6 +456,38 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
           />
         </View>
 
+        <View style={s.filterRow}>
+          <Pressable
+            onPress={() => setOnlyApi((v) => !v)}
+            style={[s.filterChip, onlyApi && s.filterChipActive]}
+          >
+            <Feather
+              name="filter"
+              size={12}
+              color={onlyApi ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
+            />
+            <AppText style={[s.filterChipText, onlyApi && s.filterChipTextActive]}>
+              只看接口
+            </AppText>
+          </Pressable>
+          <Pressable
+            onPress={() => setGroupByHost((v) => !v)}
+            style={[s.filterChip, groupByHost && s.filterChipActive]}
+          >
+            <Feather
+              name="layers"
+              size={12}
+              color={groupByHost ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
+            />
+            <AppText style={[s.filterChipText, groupByHost && s.filterChipTextActive]}>
+              按域名分组
+            </AppText>
+          </Pressable>
+          <AppText style={s.filterHint}>
+            {visibleFlows.length}/{flows.length}
+          </AppText>
+        </View>
+
         {status ? (
           <AppText
             style={[
@@ -405,49 +506,29 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
           </AppText>
         ) : null}
 
-        {flows.length > 0 ? (
+        {visibleFlows.length > 0 ? (
           <View style={s.flowList}>
-            {flows.map((flow, index) => (
-              <Pressable
-                key={`${flow.id ?? index}`}
-                onPress={() => void openDetail(flow)}
-                style={({ pressed }) => [s.flowRow, pressed && s.flowRowPressed]}
-              >
-                <View style={s.flowBody}>
-                  <View style={s.flowTop}>
-                    <AppText style={[s.method, { color: methodColor(flow.method) }]}>
-                      {(flow.method ?? "GET").toUpperCase()}
-                    </AppText>
-                    {flow.status !== undefined ? (
-                      <StatusBadge
-                        tone={statusBadgeTone(flow.status)}
-                        label={String(flow.status)}
-                      />
-                    ) : null}
+            {groupByHost
+              ? groupedFlows.map((group) => (
+                  <View key={group.host}>
+                    <View style={s.groupHeader}>
+                      <AppText style={s.groupHeaderText} numberOfLines={1}>
+                        {group.host}
+                      </AppText>
+                      <AppText style={s.groupHeaderCount}>{group.flows.length}</AppText>
+                    </View>
+                    {group.flows.map((flow) => renderFlowRow(flow, group.host))}
                   </View>
-                  <AppText style={s.flowUrl} numberOfLines={2}>
-                    {flow.url}
-                  </AppText>
-                  <AppText style={s.flowMeta} numberOfLines={1}>
-                    {[
-                      flow.id ? `#${flow.id}` : "",
-                      flow.mimeType,
-                      flow.durationMs ? `${flow.durationMs} ms` : "",
-                      flow.size ? `${flow.size} B` : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </AppText>
-                </View>
-                <Feather name="chevron-right" size={16} color={STUDIO_COLORS.textMuted} />
-              </Pressable>
-            ))}
+                ))
+              : visibleFlows.map((flow) => renderFlowRow(flow, "live"))}
           </View>
         ) : (
           <View style={s.emptyBox}>
             <Feather name="wifi" size={16} color={STUDIO_COLORS.textMuted} />
             <AppText style={s.emptyText}>
-              暂无抓包流量。先在 ProxyPin 中触发目标请求，再点「实时流量」。
+              {flows.length > 0
+                ? "当前过滤下没有接口请求，关掉「只看接口」看全部。"
+                : "暂无抓包流量。先在 ProxyPin 中触发目标请求，再点「实时流量」。"}
             </AppText>
           </View>
         )}
@@ -506,6 +587,16 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
               AutoJs6 代码
             </AppText>
           </Pressable>
+          {tasks.length > 0 ? (
+            <Pressable
+              onPress={() => setDetailMode("tasks")}
+              style={[s.modeTab, detailMode === "tasks" && s.modeTabActive]}
+            >
+              <AppText style={[s.modeTabText, detailMode === "tasks" && s.modeTabTextActive]}>
+                任务清单（{tasks.length}）
+              </AppText>
+            </Pressable>
+          ) : null}
           {actionText ? (
             <Pressable
               onPress={() => setDetailMode("action")}
@@ -557,6 +648,31 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
           <ScrollView style={s.detailScroll} nestedScrollEnabled>
             {detailBusy ? (
               <ActivityIndicator color={STUDIO_COLORS.accent} style={{ marginVertical: 16 }} />
+            ) : detailMode === "tasks" ? (
+              <View style={s.taskList}>
+                {tasks.map((task, index) => (
+                  <View key={`${task.name}-${index}`} style={s.taskRow}>
+                    <AppText style={s.taskName} numberOfLines={2}>
+                      {index + 1}. {task.name}
+                      {task.done ? "（已完成）" : ""}
+                    </AppText>
+                    <AppText style={s.taskMeta} numberOfLines={2}>
+                      {[task.desc, task.waitSec ? `停留 ${task.waitSec}s` : "", task.doText]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </AppText>
+                  </View>
+                ))}
+                {onUseInAi ? (
+                  <StudioButton
+                    variant="primary"
+                    size="sm"
+                    icon="zap"
+                    label="交给 AI 编排步骤"
+                    onPress={handleTasksToAi}
+                  />
+                ) : null}
+              </View>
             ) : (
               <AppText selectable style={s.detailCode}>
                 {activeDisplayText || "暂无可显示内容。"}
@@ -593,6 +709,75 @@ const s = StyleSheet.create({
     paddingHorizontal: SPACE.md,
     color: STUDIO_COLORS.text,
     ...TYPO.body,
+  },
+  filterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+  },
+  filterChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+  },
+  filterChipActive: {
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  filterChipText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textSecondary,
+    fontWeight: "600",
+  },
+  filterChipTextActive: {
+    color: STUDIO_COLORS.accent,
+  },
+  filterHint: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textMuted,
+    marginLeft: "auto",
+  },
+  groupHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.sm,
+    paddingHorizontal: SPACE.xs,
+    paddingTop: SPACE.md,
+    paddingBottom: 4,
+  },
+  groupHeaderText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.cyan,
+    fontWeight: "700",
+    flexShrink: 1,
+  },
+  groupHeaderCount: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textMuted,
+  },
+  taskList: {
+    gap: SPACE.sm,
+    paddingVertical: SPACE.sm,
+  },
+  taskRow: {
+    gap: 2,
+    paddingVertical: SPACE.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: STUDIO_COLORS.border,
+  },
+  taskName: {
+    ...TYPO.label,
+    color: STUDIO_COLORS.text,
+  },
+  taskMeta: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textSecondary,
   },
   statusText: {
     ...TYPO.caption,

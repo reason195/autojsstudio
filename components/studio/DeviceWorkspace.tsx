@@ -210,6 +210,7 @@ export function DeviceWorkspace({
           />
           {effectiveProxypinSession ? (
             <ProxyPinPanel
+              key={effectiveProxypinSession.endpoint}
               session={effectiveProxypinSession}
               onNotice={onNotice}
               onUseInAi={onUseInAi}

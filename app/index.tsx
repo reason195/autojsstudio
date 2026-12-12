@@ -37,6 +37,7 @@ import {
 } from "@/lib/mcp/device-info";
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
+import { findProxypinTool, parseMcpResult } from "@/lib/mcp/proxypin";
 import { formatJson } from "@/lib/shared/json";
 import { generateUniqueBlockId } from "@/lib/studio/block-editor";
 import { getScriptFilename } from "@/lib/studio/export-script";
@@ -210,6 +211,36 @@ export default function HomeScreen() {
     setPluginRefreshSignal((value) => value + 1);
   }, []);
 
+  // 试跑后用 ProxyPin 抓包做验收：看「做任务 / 领奖」接口在这次运行窗口里有没有出现。
+  const observeTaskTraffic = useCallback(
+    async (sinceIso: string): Promise<number> => {
+      if (!proxypinSession) return 0;
+      const tool = findProxypinTool(proxypinSession.tools, "search_flows");
+      if (!tool) return 0;
+      let best = 0;
+      for (const keyword of ["do_task", "interact_executor", "InteractiveReward"]) {
+        try {
+          const res = await proxypinSession.client.callTool(
+            tool,
+            { keyword, limit: 50 },
+            proxypinSession.mode,
+            proxypinSession.protocolVersion,
+          );
+          const parsed = parseMcpResult(res);
+          if (!isRecord(parsed) || !Array.isArray(parsed.flows)) continue;
+          const hits = parsed.flows.filter(
+            (item) => isRecord(item) && String(item.time ?? "") >= sinceIso,
+          ).length;
+          if (hits > best) best = hits;
+        } catch {
+          // 抓包验收失败不影响试跑结果本身。
+        }
+      }
+      return best;
+    },
+    [proxypinSession],
+  );
+
   const handleRunOnDevice = useCallback(async () => {
     if (!mcpSession || !runnableScriptTool || runningOnDeviceRef.current) {
       if (!mcpSession) {
@@ -236,9 +267,19 @@ export default function HomeScreen() {
       const isErr = isRecord(result) && result.isError === true;
       const text = formatRunOutput(result);
       setDeviceRunResult({ ok: !isErr, text, elapsedMs });
+      const observed = isErr ? 0 : await observeTaskTraffic(new Date(startedAt).toISOString());
+      const base = isErr
+        ? `试跑失败（${elapsedMs} ms）`
+        : `已在设备试跑 ${scriptFilename}（${elapsedMs} ms）`;
+      const verify =
+        isErr || !proxypinSession
+          ? ""
+          : observed > 0
+            ? `；抓包观测到 ${observed} 次做任务请求`
+            : "；抓包未观测到做任务请求，步骤可能没生效";
       setNotice(
-        isErr ? `试跑失败（${elapsedMs} ms）` : `已在设备试跑 ${scriptFilename}（${elapsedMs} ms）`,
-        isErr ? "error" : "success",
+        base + verify,
+        isErr ? "error" : observed > 0 || !proxypinSession ? "success" : "warn",
       );
     } catch (error) {
       if (sessionEpochRef.current !== epoch) return;
@@ -250,7 +291,15 @@ export default function HomeScreen() {
       runningOnDeviceRef.current = false;
       setRunningOnDevice(false);
     }
-  }, [mcpSession, runnableScriptTool, code, scriptFilename, setNotice]);
+  }, [
+    mcpSession,
+    runnableScriptTool,
+    code,
+    scriptFilename,
+    setNotice,
+    observeTaskTraffic,
+    proxypinSession,
+  ]);
 
   const handleInsertTapBlock = useCallback(
     (block: { type: BlockType; params: Block["params"] }) => {
