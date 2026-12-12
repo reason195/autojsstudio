@@ -74,7 +74,7 @@ export function TapRecordWorkspace({
 
   // Preview sizing: fill the pane width (scrollable) by default, or fit the whole screen.
   // 画面尽量吃掉纵向空间：工具栏改为浮层后，画布高度按视口留出抬头/手势条/底栏的余量。
-  const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 258, 340), windowHeight * 0.71));
+  const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 210, 340), windowHeight * 0.76));
 
   // 按会话 endpoint 分别记录「主 App 包名」：换设备自然失效，不需要 effect 里 setState。
   const [hostPackageByEndpoint, setHostPackageByEndpoint] = useState<Record<string, string>>({});

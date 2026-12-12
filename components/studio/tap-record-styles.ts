@@ -273,6 +273,14 @@ export const tapStyles = StyleSheet.create({
     borderStyle: "dashed",
     backgroundColor: "transparent",
   },
+  // 未选中时的提示条：贴底浮层，不参与布局，也不吃画布的点击。
+  actionHintFloating: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 4,
+    backgroundColor: "rgba(10, 13, 12, 0.82)",
+  },
   actionHintText: {
     ...TYPO.caption,
     color: STUDIO_COLORS.textMuted,

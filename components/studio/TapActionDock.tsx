@@ -53,9 +53,12 @@ export const TapActionDock = memo(function TapActionDock({
 
   if (!selectedNode && !ratioPoint) {
     return (
-      <View style={s.actionHint}>
+      // 浮在画面底部，不占布局高度；pointerEvents none 让点击照常落到画布上。
+      <View style={[s.actionHint, s.actionHintFloating]} pointerEvents="none">
         <Feather name="mouse-pointer" size={13} color={STUDIO_COLORS.textMuted} />
-        <AppText style={s.actionHintText}>点选画面上的控件或位置即可添加步骤</AppText>
+        <AppText style={s.actionHintText} numberOfLines={1}>
+          点选画面上的控件或位置即可添加步骤
+        </AppText>
       </View>
     );
   }
