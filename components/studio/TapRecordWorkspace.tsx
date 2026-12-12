@@ -14,6 +14,7 @@ import {
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { StudioButton } from "@/components/ui/studio-button";
 import { LAYOUT, MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
+import { TapActionDock, type TapActionDockOptions } from "@/components/studio/TapActionDock";
 import { TapStepsPane } from "@/components/studio/TapStepsPane";
 import { tapStyles as s } from "@/components/studio/tap-record-styles";
 import type { AiRewriteDiffState } from "@/hooks/use-project-library";
@@ -34,7 +35,6 @@ import {
   describeBlockHuman,
   formatNodeLabel,
   type GestureDirection,
-  type OnMissingPolicy,
   type StudioGuards,
   type TapActionKind,
   type TapPickMode,
@@ -60,12 +60,6 @@ export type TapRecordWorkspaceProps = {
   onOpenAdvancedBlocks: () => void;
   onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
 };
-
-const MISSING_OPTIONS: { key: OnMissingPolicy; label: string }[] = [
-  { key: "skip", label: "找不到跳过" },
-  { key: "retry", label: "等会重试" },
-  { key: "pause", label: "暂停提醒" },
-];
 
 type LayoutBoxRect = {
   key: string;
@@ -156,9 +150,6 @@ export function TapRecordWorkspace({
   const [hostPackage, setHostPackage] = useState<string>("");
   const [anchorText, setAnchorText] = useState<string>("");
   const [gestureDir, setGestureDir] = useState<GestureDirection>("right");
-  const [waitSec, setWaitSec] = useState<number>(2);
-  const [onMissing, setOnMissing] = useState<OnMissingPolicy>("skip");
-  const [inputDraft, setInputDraft] = useState<string>("");
 
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -320,7 +311,7 @@ export function TapRecordWorkspace({
     setRatioPoint(null);
   }, []);
 
-  const handleAddAction = (action: TapActionKind) => {
+  const handleAddAction = (action: TapActionKind, opts?: TapActionDockOptions) => {
     if (action === "anchor" && selectedNode) {
       const lbl = formatNodeLabel(selectedNode);
       setAnchorText(lbl);
@@ -338,6 +329,10 @@ export function TapRecordWorkspace({
       return;
     }
 
+    const waitSec = opts?.waitSec ?? 2;
+    const onMissing = opts?.onMissing ?? "skip";
+    const inputText = opts?.inputText ?? "";
+
     const block = buildTapBlock({
       action,
       node: selectedNode,
@@ -347,7 +342,7 @@ export function TapRecordWorkspace({
         (selectedNode ? computeNodeRatio(selectedNode, snapshot?.screen) : [0.5, 0.5]),
       waitSec:
         action === "browse" ? Math.max(waitSec, 10) : action === "crossReturn" ? 10 : waitSec,
-      inputText: inputDraft,
+      inputText,
       onMissing,
       gestureDir,
       hostPackage,
@@ -538,158 +533,16 @@ export function TapRecordWorkspace({
       </View>
 
       {/* Contextual Action Bar — 选中后直接浮在画面上，不用往下滑 */}
-      {selectedNode || ratioPoint ? (
-        <View style={[s.actionDock, dockAtTop ? s.actionDockTop : s.actionDockBottom]}>
-          <ScrollView
-            style={{ maxHeight: Math.round(canvasHeight * 0.66) }}
-            nestedScrollEnabled
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={s.actionDockHead}>
-              <AppText style={s.actionDockTitle} numberOfLines={1}>
-                {selectedNode
-                  ? `已选「${formatNodeLabel(selectedNode)}」，要做什么？`
-                  : `已选屏幕位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
-              </AppText>
-
-              <View style={s.actionDockHeadRight}>
-                <View style={s.dirToggle}>
-                  <Pressable
-                    onPress={() => setGestureDir("right")}
-                    style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
-                  >
-                    <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
-                      右滑切回
-                    </AppText>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setGestureDir("left")}
-                    style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
-                  >
-                    <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
-                      左滑切回
-                    </AppText>
-                  </Pressable>
-                </View>
-                <Pressable
-                  onPress={clearSelection}
-                  accessibilityRole="button"
-                  accessibilityLabel="关闭操作菜单"
-                  style={s.dockCloseBtn}
-                >
-                  <Feather name="x" size={16} color={STUDIO_COLORS.textSecondary} />
-                </Pressable>
-              </View>
-            </View>
-
-            {selectedNode?.editable ? (
-              <AppTextInput
-                value={inputDraft}
-                onChangeText={setInputDraft}
-                placeholder="输入要填写的文字内容…"
-                placeholderTextColor={STUDIO_COLORS.textMuted}
-                style={s.inlineInput}
-              />
-            ) : null}
-
-            <View style={s.actionButtonsRow}>
-              <StudioButton
-                label="点一下它"
-                variant="primary"
-                size="sm"
-                icon="mouse-pointer"
-                disabled={!selectedNode && !ratioPoint}
-                onPress={() => handleAddAction("click")}
-              />
-              <StudioButton
-                label="识字/比例点"
-                variant="secondary"
-                size="sm"
-                icon="crosshair"
-                disabled={!selectedNode && !ratioPoint}
-                onPress={() => handleAddAction("ocrClick")}
-              />
-              <StudioButton
-                label="逛一会领豆"
-                variant="secondary"
-                size="sm"
-                icon="clock"
-                onPress={() => handleAddAction("browse")}
-              />
-              <StudioButton
-                label="横滑切回App"
-                variant="secondary"
-                size="sm"
-                icon="corner-up-left"
-                onPress={() => handleAddAction("crossReturn")}
-              />
-              <StudioButton
-                label="安全返回"
-                variant="ghost"
-                size="sm"
-                icon="arrow-left"
-                onPress={() => handleAddAction("safeBack")}
-              />
-              {selectedNode?.editable ? (
-                <StudioButton
-                  label="填入文字"
-                  variant="primary"
-                  size="sm"
-                  icon="type"
-                  onPress={() => handleAddAction("inputText")}
-                />
-              ) : null}
-              {selectedNode ? (
-                <StudioButton
-                  label="设为安全主页"
-                  variant="ghost"
-                  size="sm"
-                  icon="anchor"
-                  onPress={() => handleAddAction("anchor")}
-                />
-              ) : null}
-            </View>
-
-            {/* Compact Wait & Missing Policy Row */}
-            <View style={s.policyRow}>
-              <View style={s.stepper}>
-                <AppText style={s.policyLabel}>执行后停</AppText>
-                <Pressable onPress={() => setWaitSec((v) => Math.max(0, v - 1))} style={s.stepBtn}>
-                  <AppText style={s.stepBtnText}>-</AppText>
-                </Pressable>
-                <AppText style={s.stepVal}>{waitSec}s</AppText>
-                <Pressable onPress={() => setWaitSec((v) => Math.min(30, v + 1))} style={s.stepBtn}>
-                  <AppText style={s.stepBtnText}>+</AppText>
-                </Pressable>
-              </View>
-
-              <View style={s.missingRow}>
-                {MISSING_OPTIONS.map((opt) => {
-                  const active = onMissing === opt.key;
-                  return (
-                    <Pressable
-                      key={opt.key}
-                      onPress={() => setOnMissing(opt.key)}
-                      style={[s.missingChip, active && s.missingChipActive]}
-                    >
-                      <AppText style={[s.missingText, active && s.missingTextActive]}>
-                        {opt.label}
-                      </AppText>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
-          </ScrollView>
-        </View>
-      ) : (
-        <View style={s.actionHint}>
-          <Feather name="mouse-pointer" size={13} color={STUDIO_COLORS.textMuted} />
-          <AppText style={s.actionHintText}>
-            点画面里任意绿框选中控件，操作菜单才会出现在这里
-          </AppText>
-        </View>
-      )}
+      <TapActionDock
+        selectedNode={selectedNode}
+        ratioPoint={ratioPoint}
+        gestureDir={gestureDir}
+        onGestureDirChange={setGestureDir}
+        dockAtTop={dockAtTop}
+        maxHeight={Math.round(canvasHeight * 0.66)}
+        onAddAction={handleAddAction}
+        onClose={clearSelection}
+      />
     </View>
   );
 
