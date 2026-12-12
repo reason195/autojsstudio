@@ -1,33 +1,17 @@
 import { Feather } from "@expo/vector-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Image,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-  type GestureResponderEvent,
-  type LayoutChangeEvent,
-  useWindowDimensions,
-} from "react-native";
+import { useCallback, useMemo, useState } from "react";
+import { Pressable, View, useWindowDimensions } from "react-native";
 
-import { AppText, AppTextInput } from "@/components/ui/app-text";
-import { StudioButton } from "@/components/ui/studio-button";
-import { LAYOUT, MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import { TapActionDock, type TapActionDockOptions } from "@/components/studio/TapActionDock";
+import { TapScreenCanvas } from "@/components/studio/TapScreenCanvas";
 import { TapStepsPane } from "@/components/studio/TapStepsPane";
 import { tapStyles as s } from "@/components/studio/tap-record-styles";
+import { AppText } from "@/components/ui/app-text";
+import { LAYOUT, STUDIO_COLORS } from "@/constants/studio-theme";
 import type { AiRewriteDiffState } from "@/hooks/use-project-library";
 import type { Block, BlockType, DeviceRunResult, Project } from "@/lib/autojs/models";
 import type { McpSession } from "@/lib/mcp/session";
-import {
-  canReadUiTree,
-  findNodeAtPoint,
-  readUiTree,
-  UiTreeError,
-  type UiNode,
-  type UiSnapshot,
-} from "@/lib/mcp/ui-tree";
+import type { UiNode, UiSnapshot } from "@/lib/mcp/ui-tree";
 import {
   buildSelectorExprForNode,
   buildTapBlock,
@@ -37,7 +21,6 @@ import {
   type GestureDirection,
   type StudioGuards,
   type TapActionKind,
-  type TapPickMode,
 } from "@/lib/studio/tap-builder";
 
 export type TapRecordWorkspaceProps = {
@@ -60,43 +43,6 @@ export type TapRecordWorkspaceProps = {
   onOpenAdvancedBlocks: () => void;
   onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
 };
-
-type LayoutBoxRect = {
-  key: string;
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-  label: string;
-};
-
-const LayoutBoxesOverlay = memo(function LayoutBoxesOverlay({
-  boxes,
-  showLabels,
-}: {
-  boxes: LayoutBoxRect[];
-  showLabels: boolean;
-}) {
-  return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-      {boxes.map((box) => (
-        <View
-          key={box.key}
-          style={[
-            s.layoutBox,
-            { left: box.left, top: box.top, width: box.width, height: box.height },
-          ]}
-        >
-          {showLabels ? (
-            <AppText style={s.layoutBoxLabel} numberOfLines={1}>
-              {box.label}
-            </AppText>
-          ) : null}
-        </View>
-      ))}
-    </View>
-  );
-});
 
 export function TapRecordWorkspace({
   project,
@@ -122,101 +68,21 @@ export function TapRecordWorkspace({
   const isWide = width >= LAYOUT.wideBreakpoint;
 
   const [mobilePane, setMobilePane] = useState<"screen" | "steps">("screen");
-  const [previewFill, setPreviewFill] = useState(true);
-  const [pickMode, setPickMode] = useState<TapPickMode>("box");
   const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
-  const [loadingScreen, setLoadingScreen] = useState(false);
-  const [screenError, setScreenError] = useState<string | null>(null);
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number | null>(null);
   const [ratioPoint, setRatioPoint] = useState<[number, number] | null>(null);
-  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
   // Preview sizing: fill the pane width (scrollable) by default, or fit the whole screen.
   // 画面尽量吃掉纵向空间：工具栏改为浮层后，画布高度按视口留出抬头/手势条/底栏的余量。
   const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 258, 340), windowHeight * 0.71));
 
-  const screenW = snapshot?.screen.width || 1080;
-  const screenH = snapshot?.screen.height || 2340;
-  const screenAspect = screenW / screenH;
-  const imageRect = useMemo(() => {
-    if (canvasSize.w <= 0 || canvasSize.h <= 0) return null;
-    if (previewFill) return { x: 0, y: 0, w: canvasSize.w, h: canvasSize.h };
-    const scale = Math.min(canvasSize.w / screenW, canvasSize.h / screenH);
-    const w = screenW * scale;
-    const h = screenH * scale;
-    return { x: (canvasSize.w - w) / 2, y: (canvasSize.h - h) / 2, w, h };
-  }, [canvasSize, previewFill, screenW, screenH]);
-
-  const [hostPackage, setHostPackage] = useState<string>("");
+  // 按会话 endpoint 分别记录「主 App 包名」：换设备自然失效，不需要 effect 里 setState。
+  const [hostPackageByEndpoint, setHostPackageByEndpoint] = useState<Record<string, string>>({});
   const [anchorText, setAnchorText] = useState<string>("");
   const [gestureDir, setGestureDir] = useState<GestureDirection>("right");
 
-  const abortRef = useRef<AbortController | null>(null);
-  useEffect(() => () => abortRef.current?.abort(), []);
-
   const sessionEndpoint = session?.endpoint ?? null;
-  useEffect(() => {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setLoadingScreen(false);
-    setSnapshot(null);
-    setSelectedNodeIdx(null);
-    setRatioPoint(null);
-    setScreenError(null);
-    setCanvasSize({ w: 0, h: 0 });
-    setHostPackage("");
-  }, [sessionEndpoint]);
-
-  const canCapture = useMemo(() => {
-    if (!session) return false;
-    const cap = canReadUiTree(session.tools);
-    return cap.dump || cap.script;
-  }, [session]);
-
-  const handleCaptureScreen = useCallback(async () => {
-    if (!session) {
-      onOpenDevice();
-      return;
-    }
-    abortRef.current?.abort();
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    setLoadingScreen(true);
-    setScreenError(null);
-    try {
-      const next = await readUiTree(session, {
-        withScreenshot: true,
-        visibleOnly: true,
-        signal: ctrl.signal,
-      });
-      setSnapshot(next);
-      setSelectedNodeIdx(null);
-      setRatioPoint(null);
-      const pkg = next.window?.packageName?.trim();
-      if (pkg) {
-        setHostPackage((prev) => (prev ? prev : pkg));
-      }
-      onNotice?.(`已刷新手机画面（识别到 ${next.nodes.length} 个布局框）`, "success");
-    } catch (err) {
-      if (ctrl.signal.aborted) return;
-      const msg =
-        err instanceof UiTreeError
-          ? err.message
-          : err instanceof Error
-            ? err.message
-            : "读取手机画面失败，请确认无障碍服务已开启。";
-      setScreenError(msg);
-      onNotice?.(msg, "error");
-    } finally {
-      if (abortRef.current === ctrl) {
-        setLoadingScreen(false);
-      }
-    }
-  }, [session, onOpenDevice, onNotice]);
-
-  const currentPkg = snapshot?.window?.packageName?.trim() ?? "";
-  const trimmedHostPkg = hostPackage.trim();
-  const isCrossApp = Boolean(currentPkg && trimmedHostPkg && currentPkg !== trimmedHostPkg);
+  const hostPackage = sessionEndpoint ? (hostPackageByEndpoint[sessionEndpoint] ?? "") : "";
 
   const selectedNode: UiNode | null = useMemo(() => {
     if (!snapshot || selectedNodeIdx === null) return null;
@@ -231,80 +97,20 @@ export function TapRecordWorkspace({
     : 0.5;
   const dockAtTop = selectedNode ? selectionRatioY > 0.5 : (ratioPoint?.[1] ?? 0.5) > 0.5;
 
-  const visibleInteractiveNodes = useMemo(() => {
-    if (!snapshot) return [];
-    const sw = snapshot.screen.width || 1080;
-    const sh = snapshot.screen.height || 2400;
-    const seen = new Set<string>();
-    const picked: UiNode[] = [];
-    for (const n of snapshot.nodes) {
-      const w = n.bounds.right - n.bounds.left;
-      const h = n.bounds.bottom - n.bounds.top;
-      if (w < 12 || h < 12) continue;
-      if (w >= sw * 0.96 && h >= sh * 0.92) continue;
-      if (!(n.clickable || n.editable || n.text.trim() || n.desc.trim())) continue;
-      // 同一块区域会被外层容器和子控件重复报告，按 bounds+文案去重，避免框叠在一起。
-      const key = `${n.bounds.left},${n.bounds.top},${n.bounds.right},${n.bounds.bottom}|${n.text}|${n.desc}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      picked.push(n);
-      if (picked.length >= 400) break;
-    }
-    return picked;
-  }, [snapshot]);
+  const handleSelectPoint = useCallback((nodeIndex: number | null, ratio: [number, number]) => {
+    setSelectedNodeIdx(nodeIndex);
+    setRatioPoint(ratio);
+  }, []);
 
-  const layoutBoxRects = useMemo<LayoutBoxRect[]>(() => {
-    if (!imageRect) return [];
-    return visibleInteractiveNodes.map((node) => ({
-      key: node.key,
-      left: imageRect.x + (node.bounds.left / screenW) * imageRect.w,
-      top: imageRect.y + (node.bounds.top / screenH) * imageRect.h,
-      width: Math.max(18, ((node.bounds.right - node.bounds.left) / screenW) * imageRect.w),
-      height: Math.max(18, ((node.bounds.bottom - node.bounds.top) / screenH) * imageRect.h),
-      label: formatNodeLabel(node),
-    }));
-  }, [visibleInteractiveNodes, imageRect, screenW, screenH]);
-
-  const selectedBoxRect = useMemo(() => {
-    if (!selectedNode || !imageRect) return null;
-    return {
-      left: imageRect.x + (selectedNode.bounds.left / screenW) * imageRect.w,
-      top: imageRect.y + (selectedNode.bounds.top / screenH) * imageRect.h,
-      width: Math.max(
-        18,
-        ((selectedNode.bounds.right - selectedNode.bounds.left) / screenW) * imageRect.w,
-      ),
-      height: Math.max(
-        18,
-        ((selectedNode.bounds.bottom - selectedNode.bounds.top) / screenH) * imageRect.h,
-      ),
-    };
-  }, [selectedNode, imageRect, screenW, screenH]);
-
-  const handleCanvasLayout = (e: LayoutChangeEvent) => {
-    const { width: w, height: h } = e.nativeEvent.layout;
-    if (w > 0 && h > 0) setCanvasSize({ w, h });
-  };
-
-  const handleCanvasPress = (e: GestureResponderEvent) => {
-    if (!snapshot || !imageRect) return;
-    const { locationX, locationY } = e.nativeEvent;
-    const rawX = (locationX - imageRect.x) / imageRect.w;
-    const rawY = (locationY - imageRect.y) / imageRect.h;
-    if (rawX < 0 || rawX > 1 || rawY < 0 || rawY > 1) return;
-    const rx = Math.max(0.01, Math.min(0.99, Math.round(rawX * 1000) / 1000));
-    const ry = Math.max(0.01, Math.min(0.99, Math.round(rawY * 1000) / 1000));
-    setRatioPoint([rx, ry]);
-
-    if (pickMode === "box" || pickMode === "ocr") {
-      const devX = Math.round(rx * (snapshot.screen.width || 1080));
-      const devY = Math.round(ry * (snapshot.screen.height || 2400));
-      const hit = findNodeAtPoint(snapshot.nodes, devX, devY);
-      setSelectedNodeIdx(hit ? hit.index : null);
-    } else {
-      setSelectedNodeIdx(null);
-    }
-  };
+  const handleHostPackageDetected = useCallback(
+    (pkg: string) => {
+      if (!sessionEndpoint || !pkg) return;
+      setHostPackageByEndpoint((prev) =>
+        prev[sessionEndpoint] === pkg ? prev : { ...prev, [sessionEndpoint]: pkg },
+      );
+    },
+    [sessionEndpoint],
+  );
 
   const clearSelection = useCallback(() => {
     setSelectedNodeIdx(null);
@@ -357,180 +163,25 @@ export function TapRecordWorkspace({
   // =========================================================================
   // LEFT PANE: Live Device Layout Box Canvas + Contextual Action Bar
   // =========================================================================
-  const pickToolbar = (
-    <View style={s.toolbarRow}>
-      <View style={s.pickSegment}>
-        {(
-          [
-            { key: "box", label: "框选控件" },
-            { key: "ocr", label: "识字点" },
-            { key: "ratio", label: "比例点" },
-          ] as { key: TapPickMode; label: string }[]
-        ).map((item) => {
-          const active = pickMode === item.key;
-          return (
-            <Pressable
-              key={item.key}
-              onPress={() => setPickMode(item.key)}
-              style={[s.pickSegBtn, active && s.pickSegBtnActive]}
-            >
-              <AppText style={[s.pickSegText, active && s.pickSegTextActive]}>{item.label}</AppText>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      {snapshot ? (
-        <Pressable
-          onPress={() => setPreviewFill((v) => !v)}
-          style={({ pressed }) => [s.previewToggle, pressed && { opacity: 0.8 }]}
-        >
-          <Feather
-            name={previewFill ? "minimize-2" : "maximize-2"}
-            size={13}
-            color={STUDIO_COLORS.accent}
-          />
-          <AppText style={s.previewToggleText}>{previewFill ? "适应" : "放大"}</AppText>
-        </Pressable>
-      ) : null}
-
-      <StudioButton
-        label={loadingScreen ? "读取中" : snapshot ? "刷新画面" : "获取画面"}
-        variant={snapshot ? "secondary" : "primary"}
-        size="sm"
-        icon="refresh-cw"
-        loading={loadingScreen}
-        onPress={() => void handleCaptureScreen()}
-      />
-    </View>
-  );
-
   const screenPane = (
     <View style={[s.pane, isWide && s.leftPane]}>
-      {/* 有画面时工具栏浮在预览上方，把纵向空间全留给画面 */}
-      {snapshot ? null : pickToolbar}
-
-      {/* Cross-App Banner */}
-      {isCrossApp ? (
-        <View style={s.crossBanner}>
-          <View style={s.crossBannerLeft}>
-            <Feather name="external-link" size={14} color={STUDIO_COLORS.warn} />
-            <AppText style={s.crossBannerText} numberOfLines={1}>
-              已跳出主 App → 当前在 {currentPkg}
-            </AppText>
-          </View>
-          <Pressable
-            onPress={() => handleAddAction("crossReturn")}
-            style={({ pressed }) => [s.crossQuickBtn, pressed && { opacity: 0.85 }]}
-          >
-            <AppText style={s.crossQuickBtnText}>横滑切回</AppText>
-          </Pressable>
-        </View>
-      ) : null}
-
-      {/* Device Screen Canvas */}
-      <View style={s.canvasShell}>
-        {snapshot ? (
-          <>
-            <ScrollView
-              style={{ maxHeight: canvasHeight }}
-              contentContainerStyle={previewFill ? undefined : { height: canvasHeight }}
-              scrollEnabled={previewFill}
-              nestedScrollEnabled
-              showsVerticalScrollIndicator={previewFill}
-            >
-              <Pressable
-                onPress={handleCanvasPress}
-                onLayout={handleCanvasLayout}
-                style={
-                  previewFill
-                    ? [s.canvasSurface, { aspectRatio: screenAspect }]
-                    : [s.canvasSurface, { height: canvasHeight }]
-                }
-              >
-                {snapshot.screenshot?.uri ? (
-                  <Image
-                    source={{ uri: snapshot.screenshot.uri }}
-                    style={StyleSheet.absoluteFill}
-                    resizeMode={previewFill ? "cover" : "contain"}
-                  />
-                ) : null}
-
-                {/* Interactive Layout Boxes Overlay */}
-                {imageRect ? (
-                  <LayoutBoxesOverlay
-                    boxes={layoutBoxRects}
-                    showLabels={!snapshot.screenshot?.uri}
-                  />
-                ) : null}
-
-                {/* Selected Layout Box Highlight */}
-                {selectedBoxRect ? (
-                  <View
-                    pointerEvents="none"
-                    style={[s.layoutBox, s.layoutBoxSelected, selectedBoxRect]}
-                  />
-                ) : null}
-
-                {/* Ratio Tap Marker */}
-                {ratioPoint && imageRect && pickMode !== "box" ? (
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      s.ratioDot,
-                      {
-                        left: imageRect.x + ratioPoint[0] * imageRect.w - 10,
-                        top: imageRect.y + ratioPoint[1] * imageRect.h - 10,
-                      },
-                    ]}
-                  />
-                ) : null}
-              </Pressable>
-            </ScrollView>
-
-            {/* Floating pick toolbar — 悬在画面上方，不占纵向空间 */}
-            <View style={s.canvasOverlayBar} pointerEvents="box-none">
-              {pickToolbar}
-            </View>
-
-            {/* Bottom Navigation Gesture Bar (floating over the canvas, so it never eats preview height) */}
-            <Pressable
-              onPress={() => handleAddAction("crossReturn")}
-              style={({ pressed }) => [s.gestureBar, pressed && s.gestureBarPressed]}
-            >
-              <View style={s.gestureBarPill} />
-              <AppText style={s.gestureBarText}>
-                底部手势条{gestureDir === "left" ? "向左" : "向右"}横滑 → 切回原 App
-              </AppText>
-            </Pressable>
-          </>
-        ) : (
-          <View style={s.emptyCanvas}>
-            <View style={s.emptyIconWrap}>
-              <Feather name="smartphone" size={26} color={STUDIO_COLORS.accent} />
-            </View>
-            <AppText style={s.emptyTitle}>
-              {session ? "点右上角「获取画面」开始点选" : "先连接你的手机"}
-            </AppText>
-            <AppText style={s.emptyDesc}>
-              {screenError
-                ? screenError
-                : session
-                  ? canCapture
-                    ? "读取到手机布局框后，点一下你想操作的按钮，就能自动生成白话步骤。"
-                    : "当前连接的设备未开放界面读取工具，请在「连接手机」检查 Bridge 配置。"
-                  : "连上手机上的 AutoJs6 后，这里会显示实时布局框，点哪里就自动生成哪一步，不用写代码。"}
-            </AppText>
-            <StudioButton
-              label={session ? "立即获取手机画面" : "去连接手机"}
-              variant="primary"
-              size="sm"
-              icon={session ? "refresh-cw" : "link"}
-              onPress={session ? () => void handleCaptureScreen() : onOpenDevice}
-            />
-          </View>
-        )}
-      </View>
+      <TapScreenCanvas
+        session={session}
+        snapshot={snapshot}
+        onSnapshotChange={setSnapshot}
+        selectedNode={selectedNode}
+        ratioPoint={ratioPoint}
+        onSelectPoint={handleSelectPoint}
+        onClearSelection={clearSelection}
+        hostPackage={hostPackage}
+        onHostPackageDetected={handleHostPackageDetected}
+        gestureDir={gestureDir}
+        onCrossReturn={() => handleAddAction("crossReturn")}
+        canvasHeight={canvasHeight}
+        dockAtTop={dockAtTop}
+        onOpenDevice={onOpenDevice}
+        onNotice={onNotice}
+      />
 
       {/* Contextual Action Bar — 选中后直接浮在画面上，不用往下滑 */}
       <TapActionDock
