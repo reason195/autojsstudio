@@ -95,10 +95,9 @@ export default function HomeScreen() {
     restoreBackup,
     resetCorrupted,
     rewriting,
-    aiUndo,
+    canUndoAi,
     lastAiDiff,
     rewriteWithAi,
-    undoLastAiRewrite,
     dismissAiDiff,
   } = useProjectLibrary();
 
@@ -452,8 +451,8 @@ export default function HomeScreen() {
                   onChangePrompt={setPrompt}
                   rewriting={rewriting}
                   onRewrite={() => void handleRewrite()}
-                  canUndoAi={Boolean(aiUndo && aiUndo.projectId === project.id)}
-                  onUndoAi={undoLastAiRewrite}
+                  canUndoAi={canUndoAi}
+                  onUndoAi={undo}
                   lastAiDiff={lastAiDiff}
                   onDismissAiDiff={dismissAiDiff}
                   deviceRunResult={deviceRunResult}

@@ -85,7 +85,7 @@ export function WritePanel({
 
   const diffItems = useMemo(() => {
     if (!activeDiff) return [];
-    return diffProjectBlocks(activeDiff.undoSnapshot.previousProject, project);
+    return diffProjectBlocks(activeDiff.previousProject, project);
   }, [activeDiff, project]);
 
   const handleCopyCode = async () => {

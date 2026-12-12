@@ -7,10 +7,8 @@ import {
 import type { Project } from "@/lib/autojs/models";
 import {
   acceptAiCandidateReview,
-  applyAiUndoSnapshot,
   createAiCandidateReview,
   summarizeProjectDiff,
-  type AiUndoSnapshot,
   type ProjectDiffSummary,
 } from "@/lib/studio/ai-rewrite-state";
 import {
@@ -32,6 +30,8 @@ import {
 } from "@/lib/studio/project-store";
 
 const MAX_HISTORY_STEPS = 20;
+const PERSIST_DEBOUNCE_MS = 250;
+const AI_REWRITE_HISTORY_LABEL = "AI 改写";
 
 export type NoticeTone = "info" | "success" | "warn" | "error";
 
@@ -39,12 +39,18 @@ export type AiRewriteDiffState = {
   projectId: string;
   summary: string;
   diff: ProjectDiffSummary;
-  undoSnapshot: AiUndoSnapshot;
+  /** 改写前的草稿，仅用于在 UI 里逐块对比（不再单独维护撤销栈）。 */
+  previousProject: Project;
+};
+
+type HistoryEntry = {
+  project: Project;
+  label?: string;
 };
 
 type ProjectHistoryState = {
-  past: Project[];
-  future: Project[];
+  past: HistoryEntry[];
+  future: HistoryEntry[];
 };
 
 const EMPTY_HISTORY: ProjectHistoryState = { past: [], future: [] };
@@ -75,10 +81,9 @@ export type UseProjectLibraryResult = {
   restoreBackup: () => Promise<void>;
   resetCorrupted: () => void;
   rewriting: boolean;
-  aiUndo: AiUndoSnapshot | null;
+  canUndoAi: boolean;
   lastAiDiff: AiRewriteDiffState | null;
   rewriteWithAi: (prompt: string) => Promise<{ ok: boolean; needsAiSettings?: boolean }>;
-  undoLastAiRewrite: () => void;
   dismissAiDiff: () => void;
 };
 
@@ -91,12 +96,12 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   const [noticeTone, setNoticeTone] = useState<NoticeTone>("info");
   const [history, setHistory] = useState<ProjectHistoryState>(EMPTY_HISTORY);
   const [rewriting, setRewriting] = useState(false);
-  const [aiUndo, setAiUndo] = useState<AiUndoSnapshot | null>(null);
   const [lastAiDiff, setLastAiDiff] = useState<AiRewriteDiffState | null>(null);
 
   const libraryRef = useRef(library);
   const corruptedErrorRef = useRef(corruptedError);
   const historyRef = useRef(history);
+  const storageReadyRef = useRef(false);
 
   // Refs mirror state outside of render; every state write below also sets its ref.
   useEffect(() => {
@@ -114,6 +119,10 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   const projectRevisionRef = useRef(0);
   const rewritingRef = useRef(false);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingSaveRef = useRef<{ state: ProjectLibraryState; forceOverwrite: boolean } | null>(
+    null,
+  );
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
 
   const project = useMemo(() => getActiveProject(library), [library]);
@@ -127,6 +136,35 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     setNoticeText("");
   }, []);
 
+  const cancelPendingPersist = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    pendingSaveRef.current = null;
+  }, []);
+
+  const flushPersist = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    if (corruptedErrorRef.current && !pending.forceOverwrite) {
+      pendingSaveRef.current = null;
+      return;
+    }
+    pendingSaveRef.current = null;
+    saveQueueRef.current = saveQueueRef.current
+      .then(() => saveStoredProjectLibrary(pending.state))
+      .catch(() => {
+        if (mountedRef.current) {
+          setNotice("保存本机项目失败，请检查设备存储空间。", "error");
+        }
+      });
+  }, [setNotice]);
+
   const enqueuePersist = useCallback(
     (next: ProjectLibraryState, forceOverwrite = false) => {
       if (corruptedErrorRef.current && !forceOverwrite) {
@@ -136,15 +174,20 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         );
         return;
       }
-      saveQueueRef.current = saveQueueRef.current
-        .then(() => saveStoredProjectLibrary(next))
-        .catch(() => {
-          if (mountedRef.current) {
-            setNotice("保存本机项目失败，请检查设备存储空间。", "error");
-          }
-        });
+      pendingSaveRef.current = {
+        state: next,
+        forceOverwrite: forceOverwrite || Boolean(pendingSaveRef.current?.forceOverwrite),
+      };
+      if (!storageReadyRef.current) return;
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = setTimeout(() => {
+        saveTimerRef.current = null;
+        flushPersist();
+      }, PERSIST_DEBOUNCE_MS);
     },
-    [setNotice],
+    [flushPersist, setNotice],
   );
 
   const commitLibrary = useCallback(
@@ -171,28 +214,41 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     loadStoredProjectLibrary()
       .then((res) => {
         if (!mountedRef.current) return;
-        libraryRef.current = res.state;
-        setLibrary(res.state);
+        if (!pendingSaveRef.current) {
+          libraryRef.current = res.state;
+          setLibrary(res.state);
+        }
         setHasBackup(res.hasBackup);
         if (res.corruptedError) {
           corruptedErrorRef.current = res.corruptedError;
           setCorruptedError(res.corruptedError);
           setNotice(res.corruptedError, "error");
         }
+        storageReadyRef.current = true;
         setStorageReady(true);
       })
       .catch(() => {
         if (!mountedRef.current) return;
+        storageReadyRef.current = true;
         setStorageReady(true);
       });
     return () => {
+      flushPersist();
       mountedRef.current = false;
     };
-  }, [setNotice]);
+  }, [flushPersist, setNotice]);
 
-  const pushPastSnapshot = useCallback((snapshot: Project) => {
+  useEffect(() => {
+    if (storageReady) {
+      flushPersist();
+    }
+  }, [storageReady, flushPersist]);
+
+  const pushPastSnapshot = useCallback((snapshot: Project, label?: string) => {
     const prev = historyRef.current;
-    const nextPast = [...prev.past, cloneProject(snapshot)].slice(-MAX_HISTORY_STEPS);
+    const nextPast = [...prev.past, { project: cloneProject(snapshot), label }].slice(
+      -MAX_HISTORY_STEPS,
+    );
     const nextHistory: ProjectHistoryState = { past: nextPast, future: [] };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
@@ -219,40 +275,51 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   const undo = useCallback(() => {
     const currentHistory = historyRef.current;
     if (currentHistory.past.length === 0) return;
-    const previous = currentHistory.past[currentHistory.past.length - 1];
+    const previousEntry = currentHistory.past[currentHistory.past.length - 1];
     const active = getActiveProject(libraryRef.current);
-    if (previous.id !== active.id) {
+    if (previousEntry.project.id !== active.id) {
       historyRef.current = EMPTY_HISTORY;
       setHistory(EMPTY_HISTORY);
       return;
     }
     const nextHistory: ProjectHistoryState = {
       past: currentHistory.past.slice(0, -1),
-      future: [cloneProject(active), ...currentHistory.future].slice(0, MAX_HISTORY_STEPS),
+      future: [
+        { project: cloneProject(active), label: previousEntry.label },
+        ...currentHistory.future,
+      ].slice(0, MAX_HISTORY_STEPS),
     };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
-    commitLibrary((current) => updateProjectInLibrary(current, previous));
-    setNotice("已撤销上一步更改。", "info");
+    commitLibrary((current) => updateProjectInLibrary(current, previousEntry.project));
+    if (previousEntry.label === AI_REWRITE_HISTORY_LABEL) {
+      setLastAiDiff(null);
+      setNotice("已撤销上次 AI 改写并恢复原草稿。", "info");
+    } else {
+      setNotice("已撤销上一步更改。", "info");
+    }
   }, [commitLibrary, setNotice]);
 
   const redo = useCallback(() => {
     const currentHistory = historyRef.current;
     if (currentHistory.future.length === 0) return;
-    const nextProject = currentHistory.future[0];
+    const nextEntry = currentHistory.future[0];
     const active = getActiveProject(libraryRef.current);
-    if (nextProject.id !== active.id) {
+    if (nextEntry.project.id !== active.id) {
       historyRef.current = EMPTY_HISTORY;
       setHistory(EMPTY_HISTORY);
       return;
     }
     const nextHistory: ProjectHistoryState = {
-      past: [...currentHistory.past, cloneProject(active)].slice(-MAX_HISTORY_STEPS),
+      past: [
+        ...currentHistory.past,
+        { project: cloneProject(active), label: nextEntry.label },
+      ].slice(-MAX_HISTORY_STEPS),
       future: currentHistory.future.slice(1),
     };
     historyRef.current = nextHistory;
     setHistory(nextHistory);
-    commitLibrary((current) => updateProjectInLibrary(current, nextProject));
+    commitLibrary((current) => updateProjectInLibrary(current, nextEntry.project));
     setNotice("已重做更改。", "info");
   }, [commitLibrary, setNotice]);
 
@@ -344,6 +411,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     try {
       const restored = await restoreStoredProjectLibraryBackup();
       if (!mountedRef.current) return;
+      cancelPendingPersist();
       corruptedErrorRef.current = null;
       setCorruptedError(null);
       libraryRef.current = restored;
@@ -358,7 +426,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(error instanceof Error ? error.message : "备份恢复失败。", "error");
       }
     }
-  }, [setNotice]);
+  }, [cancelPendingPersist, setNotice]);
 
   const resetCorrupted = useCallback(() => {
     const fresh = createInitialLibrary();
@@ -409,14 +477,13 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         const { updatedProject, undoSnapshot } = acceptAiCandidateReview(review);
         const diff = summarizeProjectDiff(startSnapshot, updatedProject);
 
-        pushPastSnapshot(startSnapshot);
+        pushPastSnapshot(startSnapshot, AI_REWRITE_HISTORY_LABEL);
         commitLibrary((current) => updateProjectInLibrary(current, updatedProject));
-        setAiUndo(undoSnapshot);
         setLastAiDiff({
           projectId: updatedProject.id,
           summary: undoSnapshot.summary,
           diff,
-          undoSnapshot,
+          previousProject: startSnapshot,
         });
         setNotice(`${undoSnapshot.summary} · 已应用改写（可撤销）`, "success");
         return { ok: true };
@@ -441,20 +508,15 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     [commitLibrary, pushPastSnapshot, setNotice],
   );
 
-  const undoLastAiRewrite = useCallback(() => {
-    const active = getActiveProject(libraryRef.current);
-    const { restoredProject, nextUndo } = applyAiUndoSnapshot(active, aiUndo);
-    if (!restoredProject) return;
-    pushPastSnapshot(active);
-    commitLibrary((current) => updateProjectInLibrary(current, restoredProject));
-    setAiUndo(nextUndo);
-    setLastAiDiff(null);
-    setNotice("已撤销上次 AI 改写并恢复原草稿。", "info");
-  }, [aiUndo, commitLibrary, pushPastSnapshot, setNotice]);
-
   const dismissAiDiff = useCallback(() => {
     setLastAiDiff(null);
   }, []);
+
+  const topPast = history.past[history.past.length - 1];
+  const canUndoAi = Boolean(
+    topPast && topPast.label === AI_REWRITE_HISTORY_LABEL && topPast.project.id === project.id,
+  );
+  const visibleAiDiff = canUndoAi && lastAiDiff?.projectId === project.id ? lastAiDiff : null;
 
   return {
     library,
@@ -479,10 +541,9 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     restoreBackup,
     resetCorrupted,
     rewriting,
-    aiUndo,
-    lastAiDiff,
+    canUndoAi,
+    lastAiDiff: visibleAiDiff,
     rewriteWithAi,
-    undoLastAiRewrite,
     dismissAiDiff,
   };
 }
