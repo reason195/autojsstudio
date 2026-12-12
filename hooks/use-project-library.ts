@@ -63,7 +63,10 @@ export type UseProjectLibraryResult = {
   canRedo: boolean;
   undo: () => void;
   redo: () => void;
-  updateActiveProject: (nextProject: Project, nextNotice?: string) => void;
+  updateActiveProject: (
+    nextProject: Project | ((current: Project) => Project),
+    nextNotice?: string,
+  ) => void;
   selectProject: (id: string) => void;
   createProject: (kind: "blank" | "sample", name?: string) => void;
   renameProject: (id: string, name: string) => void;
@@ -196,8 +199,11 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   }, []);
 
   const updateActiveProject = useCallback(
-    (nextProject: Project, nextNotice?: string) => {
+    (nextOrUpdater: Project | ((current: Project) => Project), nextNotice?: string) => {
       const currentActive = getActiveProject(libraryRef.current);
+      // 传函数式更新时基于最新的项目状态计算，避免异步回调里拿到过期闭包丢步骤。
+      const nextProject =
+        typeof nextOrUpdater === "function" ? nextOrUpdater(currentActive) : nextOrUpdater;
       if (currentActive.id === nextProject.id) {
         pushPastSnapshot(currentActive);
       } else {

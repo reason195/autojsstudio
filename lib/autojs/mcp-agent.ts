@@ -121,19 +121,6 @@ function toolParameters(tool: McpTool): JsonObject {
   return parameters;
 }
 
-export function toOpenAiTools(tools: McpTool[]): JsonObject[] {
-  return tools
-    .filter((tool) => /^[A-Za-z0-9_-]{1,64}$/.test(tool.name))
-    .map((tool) => ({
-      type: "function",
-      function: {
-        name: tool.name,
-        description: (tool.description || "AutoJs6 MCP tool").slice(0, 700),
-        parameters: toolParameters(tool),
-      },
-    }));
-}
-
 export function buildAgentToolRegistry(
   primarySession?: McpSession | null,
   extraSessions: ExtraMcpSession[] = [],
@@ -359,20 +346,25 @@ export async function runMcpAgent(input: RunMcpAgentInput): Promise<RunMcpAgentR
       return { finalText, toolCalls: logs, rounds, messages: compactAgentHistory(messages) };
     }
 
+    const normalizedToolCalls = completion.toolCalls.map((call, index) => ({
+      ...call,
+      id: call.id || `call_${round}_${index + 1}`,
+    }));
+
     messages.push({
       role: "assistant",
       content: completion.content.trim() || null,
-      tool_calls: completion.toolCalls,
+      tool_calls: normalizedToolCalls,
     });
 
-    for (let index = 0; index < completion.toolCalls.length; index += 1) {
+    for (let index = 0; index < normalizedToolCalls.length; index += 1) {
       if (input.signal.aborted) throw new AgentAbortError();
       if (logs.length >= maxToolCalls) {
         throw new Error(`工具调用次数达到上限（${maxToolCalls} 次），已停止。`);
       }
 
-      const call = completion.toolCalls[index];
-      const id = call.id || `call_${round}_${index + 1}`;
+      const call = normalizedToolCalls[index];
+      const id = call.id;
       const name = call.function?.name || "";
       const argumentsText = call.function?.arguments ?? "{}";
       const log: AgentToolCallLog = {

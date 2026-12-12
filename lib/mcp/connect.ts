@@ -64,8 +64,17 @@ export async function connectMcpSession(options: ConnectMcpOptions): Promise<Mcp
   try {
     return await attempt(preferredMode, preferredVersion);
   } catch (error) {
+    const isAuthOrNetwork =
+      !(error instanceof McpClientError) ||
+      error.status === undefined ||
+      error.status === 401 ||
+      error.status === 403;
     const legacyPossible =
-      error instanceof McpClientError && (error.legacyCompatible || preferredMode === "modern");
+      !isAuthOrNetwork &&
+      preferredMode === "modern" &&
+      (error.legacyCompatible ||
+        Boolean(error.supportedVersions?.some((item) => item.startsWith("2025-"))) ||
+        error.rpcCode === -32600);
     if (!legacyPossible) throw error;
     return await attempt("legacy", LEGACY_MCP_PROTOCOL);
   }

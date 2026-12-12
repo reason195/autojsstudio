@@ -192,19 +192,21 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
 
   const missingLine =
     onMissing === "pause"
-      ? `  toastLog("未找到「${label}」，请手动处理后继续"); sleep(8000);`
-      : `  // 未找到时跳过继续`;
+      ? `    toastLog(${JSON.stringify(`未找到「${label}」，请手动处理后继续`)}); sleep(8000);`
+      : `    // 未找到时跳过继续`;
 
   const lines = [
     `// [TAP:click] 点一下「${label}」`,
-    `__guardCheck();`,
-    `const __el = ${expr}.findOne(${findTimeout});`,
-    `if (__el) {`,
-    `  __clickByBounds(__el);`,
-    ...(waitMs > 0 ? [`  sleep(${waitMs});`] : []),
-    `} else {`,
+    `(function () {`,
+    `  __guardCheck();`,
+    `  const __el = ${expr}.findOne(${findTimeout});`,
+    `  if (__el) {`,
+    `    __clickByBounds(__el);`,
+    ...(waitMs > 0 ? [`    sleep(${waitMs});`] : []),
+    `  } else {`,
     missingLine,
-    `}`,
+    `  }`,
+    `})();`,
   ];
   return { type: "rawJs", params: { code: lines.join("\n") } };
 }

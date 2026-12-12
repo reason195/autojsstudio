@@ -1,5 +1,5 @@
 import { Feather } from "@expo/vector-icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
@@ -80,6 +80,41 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
   const [detailBusy, setDetailBusy] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState("");
 
+  const panelReqSeqRef = useRef(0);
+  const detailReqSeqRef = useRef(0);
+
+  useEffect(() => {
+    panelReqSeqRef.current += 1;
+    detailReqSeqRef.current += 1;
+    setFlows([]);
+    setHistories([]);
+    setHistoryId(undefined);
+    setQuery("");
+    setBusy("");
+    setConfirmClear(false);
+    setStatus("");
+    setDetail(null);
+    setDetailPayload(null);
+    setDetailMode("detail");
+    setDetailText("");
+    setActionText("");
+    setDetailBusy(false);
+    setCopyFeedback("");
+  }, [session.endpoint]);
+
+  useEffect(() => {
+    return () => {
+      panelReqSeqRef.current += 1;
+      detailReqSeqRef.current += 1;
+    };
+  }, []);
+
+  const closeDetail = () => {
+    detailReqSeqRef.current += 1;
+    setDetail(null);
+    setDetailBusy(false);
+  };
+
   const say = (message: string, tone: "success" | "warn" | "error" = "warn") => {
     setStatus(message);
     setStatusTone(tone);
@@ -94,23 +129,28 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
   };
 
   const proxyStatus = async () => {
+    const seq = ++panelReqSeqRef.current;
     setBusy("status");
     setConfirmClear(false);
     try {
       const result = await call("get_proxy_status");
+      if (panelReqSeqRef.current !== seq) return;
       say(`代理状态：${formatOutput(result).slice(0, 400)}`, "success");
     } catch (error) {
+      if (panelReqSeqRef.current !== seq) return;
       say(error instanceof Error ? error.message : "读取代理状态失败。", "error");
     } finally {
-      setBusy("");
+      if (panelReqSeqRef.current === seq) setBusy("");
     }
   };
 
   const loadHistories = async () => {
+    const seq = ++panelReqSeqRef.current;
     setBusy("histories");
     setConfirmClear(false);
     try {
       const result = await call("list_histories");
+      if (panelReqSeqRef.current !== seq) return;
       const list = extractHistories(result);
       setHistories(list);
       say(
@@ -118,13 +158,15 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
         list.length ? "success" : "warn",
       );
     } catch (error) {
+      if (panelReqSeqRef.current !== seq) return;
       say(error instanceof Error ? error.message : "读取历史会话失败。", "error");
     } finally {
-      setBusy("");
+      if (panelReqSeqRef.current === seq) setBusy("");
     }
   };
 
   const loadFlows = async (mode: "live" | "search" = "live") => {
+    const seq = ++panelReqSeqRef.current;
     setBusy(mode);
     setConfirmClear(false);
     try {
@@ -134,6 +176,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
         if (mode === "search" && findProxypinTool(session.tools, "search_flows")) {
           args.keyword = query.trim();
           const result = await call("search_flows", args);
+          if (panelReqSeqRef.current !== seq) return;
           const list = extractFlows(result);
           setFlows(list);
           say(`正文搜索完成：${list.length} 条匹配。`, list.length ? "success" : "warn");
@@ -144,6 +187,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
         args.limit = 30;
       }
       const result = await call("list_flows", args);
+      if (panelReqSeqRef.current !== seq) return;
       const list = extractFlows(result);
       setFlows(list);
       say(
@@ -153,9 +197,10 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
         list.length ? "success" : "warn",
       );
     } catch (error) {
+      if (panelReqSeqRef.current !== seq) return;
       say(error instanceof Error ? error.message : "读取流量失败。", "error");
     } finally {
-      setBusy("");
+      if (panelReqSeqRef.current === seq) setBusy("");
     }
   };
 
@@ -164,20 +209,24 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
       setConfirmClear(true);
       return;
     }
+    const seq = ++panelReqSeqRef.current;
     setConfirmClear(false);
     setBusy("clear");
     try {
       await call("clear_session");
+      if (panelReqSeqRef.current !== seq) return;
       setFlows([]);
       say("已清空 ProxyPin 实时捕获会话。", "success");
     } catch (error) {
+      if (panelReqSeqRef.current !== seq) return;
       say(error instanceof Error ? error.message : "清空会话失败。", "error");
     } finally {
-      setBusy("");
+      if (panelReqSeqRef.current === seq) setBusy("");
     }
   };
 
   const openDetail = async (flow: ProxypinFlow) => {
+    const seq = ++detailReqSeqRef.current;
     setDetail(flow);
     setDetailPayload(null);
     setDetailMode("detail");
@@ -189,34 +238,39 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
       const args: Record<string, unknown> = { id: flow.id };
       if (historyId) args.history_id = historyId;
       const result = await call("get_flow_detail", args);
+      if (detailReqSeqRef.current !== seq) return;
       if (isRecord(result)) {
         setDetailPayload(result as ProxyPinFlowDetail);
       }
       setDetailText(formatOutput(result));
     } catch (error) {
+      if (detailReqSeqRef.current !== seq) return;
       setDetailText(error instanceof Error ? error.message : "读取详情失败。");
     } finally {
-      setDetailBusy(false);
+      if (detailReqSeqRef.current === seq) setDetailBusy(false);
     }
   };
 
   const detailAction = async (name: string, extra: Record<string, unknown> = {}) => {
     if (!detail?.id) return;
+    const seq = ++detailReqSeqRef.current;
     setDetailBusy(true);
     setCopyFeedback("");
     try {
       const args: Record<string, unknown> = { id: detail.id, ...extra };
       if (historyId) args.history_id = historyId;
       const result = await call(name, args);
+      if (detailReqSeqRef.current !== seq) return;
       setActionText(formatOutput(result));
       setDetailMode("action");
       say(`${name} 已执行。`, "success");
     } catch (error) {
+      if (detailReqSeqRef.current !== seq) return;
       setActionText(error instanceof Error ? error.message : `${name} 执行失败。`);
       setDetailMode("action");
       say(error instanceof Error ? error.message : `${name} 执行失败。`, "error");
     } finally {
-      setDetailBusy(false);
+      if (detailReqSeqRef.current === seq) setDetailBusy(false);
     }
   };
 
@@ -248,7 +302,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
       "",
       snippet.slice(0, 900),
     ].join("\n");
-    setDetail(null);
+    closeDetail();
     onUseInAi(prompt);
   };
 
@@ -401,7 +455,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
 
       <SheetModal
         visible={Boolean(detail)}
-        onClose={() => setDetail(null)}
+        onClose={closeDetail}
         eyebrow="FLOW DETAIL"
         title={detail ? formatFlowTitle(detail) : ""}
         maxWidth={680}

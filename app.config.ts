@@ -47,6 +47,8 @@ const config: ExpoConfig = {
       monochromeImage: "./assets/images/android-icon-monochrome.png",
     },
     predictiveBackGestureEnabled: false,
+    // 备份会把 AsyncStorage（含 MCP token / AI Key）一起导出到云端或电脑，个人工具没必要。
+    allowBackup: false,
     package: env.androidPackage,
     versionCode: androidVersionCode,
     intentFilters: [

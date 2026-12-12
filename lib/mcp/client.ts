@@ -309,6 +309,7 @@ export class McpClient {
   private requestId = 1;
   private legacySessionId?: string;
   private legacyProtocolVersion?: string;
+  private legacyInitPromise?: Promise<void>;
 
   constructor(options: {
     endpoint: string;
@@ -464,23 +465,7 @@ export class McpClient {
 
   async listTools(mode: ProtocolMode, protocolVersion = CURRENT_MCP_PROTOCOL): Promise<McpTool[]> {
     if (mode === "legacy") {
-      await this.initializeLegacy();
-      const notificationHeaders: Record<string, string> = {
-        "MCP-Protocol-Version": this.legacyProtocolVersion!,
-      };
-      if (this.legacySessionId) notificationHeaders["MCP-Session-Id"] = this.legacySessionId;
-      await this.post(
-        { jsonrpc: "2.0", method: "notifications/initialized" },
-        notificationHeaders,
-        undefined,
-        true,
-      );
-      const id = this.nextId();
-      const headers: Record<string, string> = {
-        "MCP-Protocol-Version": this.legacyProtocolVersion!,
-      };
-      if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
-      const response = await this.post(legacyEnvelope("tools/list", {}, id), headers, id);
+      const response = await this.postLegacyWithRetry("tools/list", {});
       return getToolList(response.result);
     }
 
@@ -497,29 +482,80 @@ export class McpClient {
     return getToolList(response.result);
   }
 
+  private resetLegacySession(): void {
+    this.legacySessionId = undefined;
+    this.legacyProtocolVersion = undefined;
+    this.legacyInitPromise = undefined;
+  }
+
+  private async postLegacyWithRetry(
+    method: string,
+    params: JsonRecord,
+  ): Promise<{ result?: unknown; response: Response; message?: JsonRecord }> {
+    const run = async () => {
+      await this.initializeLegacy();
+      const id = this.nextId();
+      const headers: Record<string, string> = {
+        "MCP-Protocol-Version": this.legacyProtocolVersion!,
+      };
+      if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
+      return this.post(legacyEnvelope(method, params, id), headers, id);
+    };
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof McpClientError && error.status === 404 && this.legacyProtocolVersion) {
+        this.resetLegacySession();
+        return await run();
+      }
+      throw error;
+    }
+  }
+
   private async initializeLegacy(): Promise<void> {
     if (this.legacyProtocolVersion) return;
-    const id = this.nextId();
-    const body = legacyEnvelope(
-      "initialize",
-      {
-        protocolVersion: LEGACY_MCP_PROTOCOL,
-        capabilities: {},
-        clientInfo: CLIENT_INFO,
-      },
-      id,
-    );
-    const response = await this.post(body, {}, id);
-    if (!isRecord(response.result) || typeof response.result.protocolVersion !== "string") {
-      throw new McpClientError("Legacy initialize 响应缺少协商的 protocolVersion。");
+    if (this.legacyInitPromise) return this.legacyInitPromise;
+    const promise = (async () => {
+      const id = this.nextId();
+      const body = legacyEnvelope(
+        "initialize",
+        {
+          protocolVersion: LEGACY_MCP_PROTOCOL,
+          capabilities: {},
+          clientInfo: CLIENT_INFO,
+        },
+        id,
+      );
+      const response = await this.post(body, {}, id);
+      if (!isRecord(response.result) || typeof response.result.protocolVersion !== "string") {
+        throw new McpClientError("Legacy initialize 响应缺少协商的 protocolVersion。");
+      }
+      const selected = response.result.protocolVersion;
+      if (!LEGACY_VERSIONS.has(selected)) {
+        throw new McpClientError(`Bridge 协商了尚未支持的旧协议版本 ${selected}。`);
+      }
+      const sessionId = response.response.headers.get("mcp-session-id") ?? undefined;
+      const notificationHeaders: Record<string, string> = {
+        "MCP-Protocol-Version": selected,
+      };
+      if (sessionId) notificationHeaders["MCP-Session-Id"] = sessionId;
+      await this.post(
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        notificationHeaders,
+        undefined,
+        true,
+      );
+      this.legacyProtocolVersion = selected;
+      this.legacySessionId = sessionId;
+    })();
+    this.legacyInitPromise = promise;
+    try {
+      await promise;
+    } finally {
+      if (this.legacyInitPromise === promise) {
+        this.legacyInitPromise = undefined;
+      }
     }
-    const selected = response.result.protocolVersion;
-    if (!LEGACY_VERSIONS.has(selected)) {
-      throw new McpClientError(`Bridge 协商了尚未支持的旧协议版本 ${selected}。`);
-    }
-    this.legacyProtocolVersion = selected;
-    const sessionId = response.response.headers.get("mcp-session-id");
-    if (sessionId) this.legacySessionId = sessionId;
   }
 
   previewToolCall(
@@ -570,27 +606,29 @@ export class McpClient {
     mode: ProtocolMode,
     protocolVersion = CURRENT_MCP_PROTOCOL,
   ): Promise<McpResult> {
-    const id = this.nextId();
-    const headers: Record<string, string> = {};
-    let body: JsonRecord;
-    if (mode === "modern") {
-      body = buildModernRequest(
-        "tools/call",
-        { name: tool.name, arguments: args },
-        protocolVersion,
-        id,
-      );
-      headers["MCP-Protocol-Version"] = protocolVersion;
-      headers["Mcp-Method"] = "tools/call";
-      headers["Mcp-Name"] = encodeMcpHeaderValue(tool.name);
-      Object.assign(headers, getMcpParameterHeaders(tool, args));
-    } else {
+    if (mode === "legacy") {
       if (!this.legacyProtocolVersion)
         throw new McpClientError("Legacy session 尚未初始化；请先通过确认流程发现工具。");
-      body = legacyEnvelope("tools/call", { name: tool.name, arguments: args }, id);
-      headers["MCP-Protocol-Version"] = this.legacyProtocolVersion;
-      if (this.legacySessionId) headers["MCP-Session-Id"] = this.legacySessionId;
+      const response = await this.postLegacyWithRetry("tools/call", {
+        name: tool.name,
+        arguments: args,
+      });
+      if (!isRecord(response.result)) throw new McpClientError("MCP tools/call result 不是对象。");
+      return response.result;
     }
+    const id = this.nextId();
+    const headers: Record<string, string> = {
+      "MCP-Protocol-Version": protocolVersion,
+      "Mcp-Method": "tools/call",
+      "Mcp-Name": encodeMcpHeaderValue(tool.name),
+      ...getMcpParameterHeaders(tool, args),
+    };
+    const body = buildModernRequest(
+      "tools/call",
+      { name: tool.name, arguments: args },
+      protocolVersion,
+      id,
+    );
     const response = await this.post(body, headers, id);
     if (!isRecord(response.result)) throw new McpClientError("MCP tools/call result 不是对象。");
     return response.result;

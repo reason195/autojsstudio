@@ -224,8 +224,8 @@ function tryJson(text: string): unknown {
 export function extractMarkedPayload(text: string): unknown {
   const start = text.lastIndexOf(UITREE_BEGIN);
   if (start < 0) return undefined;
-  const end = text.indexOf(UITREE_END, start + UITREE_BEGIN.length);
-  if (end < 0) return undefined;
+  const end = text.lastIndexOf(UITREE_END);
+  if (end < start + UITREE_BEGIN.length) return undefined;
   return tryJson(text.slice(start + UITREE_BEGIN.length, end));
 }
 
@@ -379,6 +379,7 @@ export function buildUiTreeScript(opts: ReadUiTreeOptions = {}): string {
     "  var vis = n.visibleToUser();",
     "  if (VISIBLE_ONLY && !vis && d > 0) return;",
     "  var b = n.bounds();",
+    "  if (!b) return;",
     "  out.push({ depth: d, index: idx, childCount: n.childCount(), className: s(n.className()),",
     "    text: s(n.text()), desc: s(n.desc()), id: s(n.id()), packageName: s(n.packageName()),",
     "    bounds: { left: b.left, top: b.top, right: b.right, bottom: b.bottom },",
@@ -593,6 +594,10 @@ export async function readUiTree(
   if (!caps.dump && !caps.script)
     throw new UiTreeError("设备未提供 ui_dump 或脚本执行工具，无法读取控件树。", "NO_TOOL");
 
+  const screenshotPromise: Promise<UiScreenshot | undefined> =
+    opts.withScreenshot === false ? Promise.resolve(undefined) : captureScreen(session, opts);
+  screenshotPromise.catch(() => undefined);
+
   const errors: UiTreeError[] = [];
   let parsed: ParsedUiTree | undefined;
   let source: UiTreeSource = "ui_dump";
@@ -659,7 +664,7 @@ export async function readUiTree(
   if (!parsed.nodes.length)
     throw new UiTreeError("控件树为空：请确认无障碍服务已开启且界面已渲染。", "ACCESSIBILITY_OFF");
 
-  const screenshot = opts.withScreenshot === false ? undefined : await captureScreen(session, opts);
+  const screenshot = await screenshotPromise;
   const screen = { ...parsed.screen };
   if (screenshot) {
     if (!screen.width && screenshot.width) screen.width = screenshot.width;

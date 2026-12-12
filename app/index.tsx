@@ -125,6 +125,8 @@ export default function HomeScreen() {
 
   const lastEndpointRef = useRef<string | null>(null);
   const runningOnDeviceRef = useRef(false);
+  // 会话代数：换设备后旧请求的返回值不允许再写进当前 UI。
+  const sessionEpochRef = useRef(0);
 
   const scriptFilename = useMemo(() => getScriptFilename(project), [project]);
   const { code: rawCode, blockRanges } = useMemo(() => generateCodeWithMap(project), [project]);
@@ -160,6 +162,7 @@ export default function HomeScreen() {
   const handleSessionChanged = useCallback((nextSession: McpSession | null) => {
     const nextEndpoint = nextSession?.endpoint ?? null;
     if (!nextSession || nextEndpoint !== lastEndpointRef.current) {
+      sessionEpochRef.current += 1;
       setPlugins(emptyPlugins);
       setDeviceSummary({});
       setDeviceRunResult(null);
@@ -219,6 +222,7 @@ export default function HomeScreen() {
     runningOnDeviceRef.current = true;
     setRunningOnDevice(true);
     const startedAt = Date.now();
+    const epoch = sessionEpochRef.current;
     try {
       const args = buildScriptRunArguments(runnableScriptTool, code, scriptFilename);
       const result = await mcpSession.client.callTool(
@@ -227,6 +231,8 @@ export default function HomeScreen() {
         mcpSession.mode,
         mcpSession.protocolVersion,
       );
+      // 期间换了设备/断开连接：结果属于上一台手机，丢弃。
+      if (sessionEpochRef.current !== epoch) return;
       const elapsedMs = Date.now() - startedAt;
       const isErr = isRecord(result) && result.isError === true;
       const text = formatRunOutput(result);
@@ -238,6 +244,7 @@ export default function HomeScreen() {
         isErr ? "error" : "success",
       );
     } catch (error) {
+      if (sessionEpochRef.current !== epoch) return;
       const elapsedMs = Date.now() - startedAt;
       const message = error instanceof Error ? error.message : "设备脚本执行失败。";
       setDeviceRunResult({ ok: false, text: message, elapsedMs });
@@ -250,15 +257,18 @@ export default function HomeScreen() {
 
   const handleInsertTapBlock = useCallback(
     (block: { type: BlockType; params: Block["params"] }) => {
-      const id = generateUniqueBlockId(project, block.type);
-      const nextBlock: Block = {
-        id,
-        type: block.type,
-        ...(block.params ? { params: block.params } : {}),
-      };
-      updateActiveProject({ ...project, root: [...project.root, nextBlock] });
+      // 函数式更新：基于最新项目状态追加，避免快速连点/异步回调拿到过期 project 丢步骤。
+      updateActiveProject((current) => {
+        const id = generateUniqueBlockId(current, block.type);
+        const nextBlock: Block = {
+          id,
+          type: block.type,
+          ...(block.params ? { params: block.params } : {}),
+        };
+        return { ...current, root: [...current.root, nextBlock] };
+      });
     },
-    [project, updateActiveProject],
+    [updateActiveProject],
   );
 
   return (
@@ -350,8 +360,13 @@ export default function HomeScreen() {
       </View>
 
       {notice ? (
-        <View style={s.toastWrap}>
-          <ToastBanner message={notice} tone={noticeTone} onDismiss={clearNotice} />
+        <View style={[s.toastWrap, { bottom: 52 + insets.bottom }]} pointerEvents="box-none">
+          <ToastBanner
+            message={notice}
+            tone={noticeTone}
+            onDismiss={clearNotice}
+            style={s.toastShadow}
+          />
         </View>
       ) : null}
 
@@ -480,7 +495,7 @@ export default function HomeScreen() {
       </View>
 
       {!isWide && keyboardHeight === 0 ? (
-        <View style={[s.dock, { paddingBottom: Math.max(8, insets.bottom + 6) }]}>
+        <View style={[s.dock, { paddingBottom: Math.max(4, insets.bottom + 2) }]}>
           {NAV_ITEMS.map((item) => {
             const active = panel === item.key;
             return (
@@ -496,7 +511,7 @@ export default function HomeScreen() {
                 />
                 <Feather
                   name={item.icon}
-                  size={18}
+                  size={17}
                   color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                 />
                 <AppText style={[s.dockLabel, active && s.navLabelActive]} numberOfLines={1}>
@@ -593,7 +608,7 @@ const s = StyleSheet.create({
     justifyContent: "space-between",
     gap: SPACE.sm,
     paddingHorizontal: SPACE.md,
-    paddingVertical: 8,
+    paddingVertical: 5,
     backgroundColor: STUDIO_COLORS.surface,
     borderBottomWidth: 1,
     borderBottomColor: STUDIO_COLORS.border,
@@ -610,7 +625,7 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 6,
     paddingHorizontal: 10,
-    paddingVertical: 6,
+    paddingVertical: 4,
     borderRadius: RADIUS.md,
     backgroundColor: STUDIO_COLORS.surfaceElevated,
     maxWidth: 210,
@@ -644,9 +659,20 @@ const s = StyleSheet.create({
     gap: 4,
     flexShrink: 0,
   },
+  // 悬浮 toast：绝对定位盖在内容上方，不再把页面往下顶、吃掉可视面积
   toastWrap: {
-    paddingHorizontal: SPACE.md,
-    paddingTop: SPACE.sm,
+    position: "absolute",
+    left: SPACE.md,
+    right: SPACE.md,
+    zIndex: 60,
+    elevation: 12,
+  },
+  toastShadow: {
+    shadowColor: "#000",
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 12,
   },
   workspaceRow: {
     flex: 1,
@@ -726,27 +752,27 @@ const s = StyleSheet.create({
     backgroundColor: STUDIO_COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: STUDIO_COLORS.border,
-    paddingTop: 6,
+    paddingTop: 3,
     paddingHorizontal: SPACE.sm,
   },
   dockItem: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
-    paddingVertical: 4,
+    gap: 2,
+    paddingVertical: 2,
     position: "relative",
   },
   dockIndicator: {
     position: "absolute",
-    top: -6,
+    top: -3,
     width: 24,
-    height: 2.5,
+    height: 2,
     borderRadius: 2,
     backgroundColor: "transparent",
   },
   dockLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: "600",
     color: STUDIO_COLORS.textSecondary,
   },

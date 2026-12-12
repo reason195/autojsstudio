@@ -1,5 +1,5 @@
 import { Feather } from "@expo/vector-icons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   Pressable,
@@ -76,6 +76,43 @@ const MISSING_OPTIONS: { key: OnMissingPolicy; label: string }[] = [
   { key: "pause", label: "暂停提醒" },
 ];
 
+type LayoutBoxRect = {
+  key: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  label: string;
+};
+
+const LayoutBoxesOverlay = memo(function LayoutBoxesOverlay({
+  boxes,
+  showLabels,
+}: {
+  boxes: LayoutBoxRect[];
+  showLabels: boolean;
+}) {
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {boxes.map((box) => (
+        <View
+          key={box.key}
+          style={[
+            s.layoutBox,
+            { left: box.left, top: box.top, width: box.width, height: box.height },
+          ]}
+        >
+          {showLabels ? (
+            <AppText style={s.layoutBoxLabel} numberOfLines={1}>
+              {box.label}
+            </AppText>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
+});
+
 export function TapRecordWorkspace({
   project,
   session,
@@ -111,7 +148,7 @@ export function TapRecordWorkspace({
 
   // Preview sizing: fill the pane width (scrollable) by default, or fit the whole screen.
   // 画面尽量吃掉纵向空间：工具栏改为浮层后，画布高度按视口留出抬头/手势条/底栏的余量。
-  const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 280, 340), windowHeight * 0.67));
+  const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 258, 340), windowHeight * 0.71));
 
   const screenW = snapshot?.screen.width || 1080;
   const screenH = snapshot?.screen.height || 2340;
@@ -125,7 +162,7 @@ export function TapRecordWorkspace({
     return { x: (canvasSize.w - w) / 2, y: (canvasSize.h - h) / 2, w, h };
   }, [canvasSize, previewFill, screenW, screenH]);
 
-  const [hostPackage, setHostPackage] = useState<string>("com.jingdong.app.mall");
+  const [hostPackage, setHostPackage] = useState<string>("");
   const [anchorText, setAnchorText] = useState<string>("");
   const [gestureDir, setGestureDir] = useState<GestureDirection>("right");
   const [waitSec, setWaitSec] = useState<number>(2);
@@ -137,6 +174,19 @@ export function TapRecordWorkspace({
 
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  const sessionEndpoint = session?.endpoint ?? null;
+  useEffect(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoadingScreen(false);
+    setSnapshot(null);
+    setSelectedNodeIdx(null);
+    setRatioPoint(null);
+    setScreenError(null);
+    setCanvasSize({ w: 0, h: 0 });
+    setHostPackage("");
+  }, [sessionEndpoint]);
 
   const canCapture = useMemo(() => {
     if (!session) return false;
@@ -164,14 +214,12 @@ export function TapRecordWorkspace({
       setSelectedNodeIdx(null);
       setRatioPoint(null);
       const pkg = next.window?.packageName?.trim();
-      if (pkg && !hostPackage) {
-        setHostPackage(pkg);
-      } else if (pkg && !snapshot) {
-        setHostPackage(pkg);
+      if (pkg) {
+        setHostPackage((prev) => (prev ? prev : pkg));
       }
       onNotice?.(`已刷新手机画面（识别到 ${next.nodes.length} 个布局框）`, "success");
     } catch (err) {
-      if (err instanceof Error && err.name === "AbortError") return;
+      if (ctrl.signal.aborted) return;
       const msg =
         err instanceof UiTreeError
           ? err.message
@@ -181,12 +229,15 @@ export function TapRecordWorkspace({
       setScreenError(msg);
       onNotice?.(msg, "error");
     } finally {
-      setLoadingScreen(false);
+      if (abortRef.current === ctrl) {
+        setLoadingScreen(false);
+      }
     }
-  }, [session, hostPackage, snapshot, onOpenDevice, onNotice]);
+  }, [session, onOpenDevice, onNotice]);
 
   const currentPkg = snapshot?.window?.packageName?.trim() ?? "";
-  const isCrossApp = Boolean(currentPkg && hostPackage && currentPkg !== hostPackage);
+  const trimmedHostPkg = hostPackage.trim();
+  const isCrossApp = Boolean(currentPkg && trimmedHostPkg && currentPkg !== trimmedHostPkg);
 
   const selectedNode: UiNode | null = useMemo(() => {
     if (!snapshot || selectedNodeIdx === null) return null;
@@ -223,6 +274,34 @@ export function TapRecordWorkspace({
     return picked;
   }, [snapshot]);
 
+  const layoutBoxRects = useMemo<LayoutBoxRect[]>(() => {
+    if (!imageRect) return [];
+    return visibleInteractiveNodes.map((node) => ({
+      key: node.key,
+      left: imageRect.x + (node.bounds.left / screenW) * imageRect.w,
+      top: imageRect.y + (node.bounds.top / screenH) * imageRect.h,
+      width: Math.max(18, ((node.bounds.right - node.bounds.left) / screenW) * imageRect.w),
+      height: Math.max(18, ((node.bounds.bottom - node.bounds.top) / screenH) * imageRect.h),
+      label: formatNodeLabel(node),
+    }));
+  }, [visibleInteractiveNodes, imageRect, screenW, screenH]);
+
+  const selectedBoxRect = useMemo(() => {
+    if (!selectedNode || !imageRect) return null;
+    return {
+      left: imageRect.x + (selectedNode.bounds.left / screenW) * imageRect.w,
+      top: imageRect.y + (selectedNode.bounds.top / screenH) * imageRect.h,
+      width: Math.max(
+        18,
+        ((selectedNode.bounds.right - selectedNode.bounds.left) / screenW) * imageRect.w,
+      ),
+      height: Math.max(
+        18,
+        ((selectedNode.bounds.bottom - selectedNode.bounds.top) / screenH) * imageRect.h,
+      ),
+    };
+  }, [selectedNode, imageRect, screenW, screenH]);
+
   const handleCanvasLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout;
     if (w > 0 && h > 0) setCanvasSize({ w, h });
@@ -248,6 +327,11 @@ export function TapRecordWorkspace({
     }
   };
 
+  const clearSelection = useCallback(() => {
+    setSelectedNodeIdx(null);
+    setRatioPoint(null);
+  }, []);
+
   const handleAddAction = (action: TapActionKind) => {
     if (action === "anchor" && selectedNode) {
       const lbl = formatNodeLabel(selectedNode);
@@ -262,6 +346,7 @@ export function TapRecordWorkspace({
         }),
       );
       onNotice?.(`已将「${lbl}」设为防多退安全主页锚点`, "success");
+      clearSelection();
       return;
     }
 
@@ -283,6 +368,7 @@ export function TapRecordWorkspace({
     onInsertBlock(block);
     const desc = describeBlockHuman({ id: "preview", ...block });
     onNotice?.(`已添加步骤：${desc.title}`, "success");
+    clearSelection();
   };
 
   const handleMoveBlock = (id: string, dir: "up" | "down") => {
@@ -405,41 +491,20 @@ export function TapRecordWorkspace({
                 ) : null}
 
                 {/* Interactive Layout Boxes Overlay */}
-                {imageRect
-                  ? visibleInteractiveNodes.map((node) => {
-                      const left = imageRect.x + (node.bounds.left / screenW) * imageRect.w;
-                      const top = imageRect.y + (node.bounds.top / screenH) * imageRect.h;
-                      const w = Math.max(
-                        18,
-                        ((node.bounds.right - node.bounds.left) / screenW) * imageRect.w,
-                      );
-                      const h = Math.max(
-                        18,
-                        ((node.bounds.bottom - node.bounds.top) / screenH) * imageRect.h,
-                      );
-                      const isSel = selectedNodeIdx === node.index;
-                      return (
-                        <Pressable
-                          key={node.key}
-                          onPress={() => {
-                            setSelectedNodeIdx(node.index);
-                            setRatioPoint(computeNodeRatio(node, snapshot.screen));
-                          }}
-                          style={[
-                            s.layoutBox,
-                            { left, top, width: w, height: h },
-                            isSel && s.layoutBoxSelected,
-                          ]}
-                        >
-                          {!snapshot.screenshot?.uri ? (
-                            <AppText style={s.layoutBoxLabel} numberOfLines={1}>
-                              {formatNodeLabel(node)}
-                            </AppText>
-                          ) : null}
-                        </Pressable>
-                      );
-                    })
-                  : null}
+                {imageRect ? (
+                  <LayoutBoxesOverlay
+                    boxes={layoutBoxRects}
+                    showLabels={!snapshot.screenshot?.uri}
+                  />
+                ) : null}
+
+                {/* Selected Layout Box Highlight */}
+                {selectedBoxRect ? (
+                  <View
+                    pointerEvents="none"
+                    style={[s.layoutBox, s.layoutBoxSelected, selectedBoxRect]}
+                  />
+                ) : null}
 
                 {/* Ratio Tap Marker */}
                 {ratioPoint && imageRect && pickMode !== "box" ? (
@@ -516,22 +581,32 @@ export function TapRecordWorkspace({
                   : `已选屏幕位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
               </AppText>
 
-              <View style={s.dirToggle}>
+              <View style={s.actionDockHeadRight}>
+                <View style={s.dirToggle}>
+                  <Pressable
+                    onPress={() => setGestureDir("right")}
+                    style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
+                  >
+                    <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
+                      右滑切回
+                    </AppText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => setGestureDir("left")}
+                    style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
+                  >
+                    <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
+                      左滑切回
+                    </AppText>
+                  </Pressable>
+                </View>
                 <Pressable
-                  onPress={() => setGestureDir("right")}
-                  style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
+                  onPress={clearSelection}
+                  accessibilityRole="button"
+                  accessibilityLabel="关闭操作菜单"
+                  style={s.dockCloseBtn}
                 >
-                  <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
-                    右滑切回
-                  </AppText>
-                </Pressable>
-                <Pressable
-                  onPress={() => setGestureDir("left")}
-                  style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
-                >
-                  <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
-                    左滑切回
-                  </AppText>
+                  <Feather name="x" size={16} color={STUDIO_COLORS.textSecondary} />
                 </Pressable>
               </View>
             </View>
@@ -966,23 +1041,24 @@ const s = StyleSheet.create({
     flexDirection: "row",
     backgroundColor: STUDIO_COLORS.surface,
     borderRadius: RADIUS.md,
-    padding: 4,
-    gap: 4,
+    padding: 3,
+    gap: 3,
   },
   mobileSwitchBtn: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    minHeight: 38,
+    gap: 4,
+    minHeight: 28,
     borderRadius: RADIUS.sm,
   },
   mobileSwitchBtnActive: {
     backgroundColor: STUDIO_COLORS.surfaceElevated,
   },
   mobileSwitchText: {
-    ...TYPO.label,
+    fontSize: 12,
+    fontWeight: "600",
     color: STUDIO_COLORS.textSecondary,
   },
   mobileSwitchTextActive: {
@@ -1228,6 +1304,16 @@ const s = StyleSheet.create({
     ...TYPO.label,
     color: STUDIO_COLORS.text,
     flex: 1,
+  },
+  actionDockHeadRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  dockCloseBtn: {
+    padding: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: STUDIO_COLORS.bg,
   },
   dirToggle: {
     flexDirection: "row",

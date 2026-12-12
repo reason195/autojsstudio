@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildAgentToolRegistry,
   compactAgentHistory,
   runMcpAgent,
-  toOpenAiTools,
   toolResultToText,
 } from "../lib/autojs/mcp-agent";
 import type { AgentEvent, McpAgentMessage } from "../lib/autojs/mcp-agent";
@@ -145,7 +145,7 @@ describe("MCP agent", () => {
   });
 
   it("keeps standard JSON Schema and drops MCP annotations", () => {
-    const converted = toOpenAiTools([tool]);
+    const { openAiTools: converted } = buildAgentToolRegistry(makeSession(vi.fn()));
     expect(converted).toHaveLength(1);
     const parameters = (converted[0] as { function: { parameters: Record<string, unknown> } })
       .function.parameters;

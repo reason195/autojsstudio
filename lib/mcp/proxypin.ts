@@ -227,6 +227,67 @@ const SKIPPED_REQUEST_HEADERS = new Set([
 const SENSITIVE_HEADER_PATTERN =
   /(?:^authorization$|^proxy-authorization$|^cookie$|^set-cookie$|token|api[-_]?key|secret|session|passwd|password)/i;
 
+const SENSITIVE_PARAM_PATTERN =
+  /(?:token|api[-_]?key|secret|passwd|password|session[-_]?id|^session$|^auth(?:orization)?$|^cookie$|^sign(?:ature)?$|^sig$|^pwd$|^utsk$|[_-]auth$|[_-]sign(?:ature)?$)/i;
+
+const REDACTED_PLACEHOLDER = "<请替换为有效凭证>";
+
+function redactSensitiveUrl(rawUrl: string): { url: string; redactedKeys: string[] } {
+  const redactedKeys: string[] = [];
+  if (!rawUrl || !rawUrl.includes("?")) return { url: rawUrl, redactedKeys };
+  try {
+    const parsed = new URL(rawUrl);
+    let changed = false;
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_PARAM_PATTERN.test(key)) {
+        if (!redactedKeys.includes(key)) redactedKeys.push(key);
+        parsed.searchParams.set(key, "REDACTED");
+        changed = true;
+      }
+    }
+    return { url: changed ? parsed.toString() : rawUrl, redactedKeys };
+  } catch {
+    const qIdx = rawUrl.indexOf("?");
+    const base = rawUrl.slice(0, qIdx);
+    const hashIdx = rawUrl.indexOf("#", qIdx);
+    const queryStr = hashIdx >= 0 ? rawUrl.slice(qIdx + 1, hashIdx) : rawUrl.slice(qIdx + 1);
+    const hash = hashIdx >= 0 ? rawUrl.slice(hashIdx) : "";
+    const params = new URLSearchParams(queryStr);
+    let changed = false;
+    for (const key of Array.from(params.keys())) {
+      if (SENSITIVE_PARAM_PATTERN.test(key)) {
+        if (!redactedKeys.includes(key)) redactedKeys.push(key);
+        params.set(key, "REDACTED");
+        changed = true;
+      }
+    }
+    return { url: changed ? `${base}?${params.toString()}${hash}` : rawUrl, redactedKeys };
+  }
+}
+
+function redactSensitiveJson(value: unknown, redactedKeys: string[], depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveJson(item, redactedKeys, depth + 1));
+  }
+  if (!isRecord(value)) return value;
+  const next: Record<string, unknown> = {};
+  for (const [key, child] of Object.entries(value)) {
+    if (
+      SENSITIVE_PARAM_PATTERN.test(key) &&
+      child !== undefined &&
+      child !== null &&
+      child !== ""
+    ) {
+      if (!redactedKeys.includes(key)) redactedKeys.push(key);
+      next[key] = REDACTED_PLACEHOLDER;
+    } else {
+      next[key] = redactSensitiveJson(child, redactedKeys, depth + 1);
+    }
+  }
+  return next;
+}
+
 function normalizeHeaderEntries(rawHeaders: unknown): [string, string][] {
   if (!rawHeaders) return [];
   const entries: [string, string][] = [];
@@ -305,7 +366,9 @@ function extractRequestParts(detail: ProxyPinFlowDetail | ProxypinFlow): {
 export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinFlow): string {
   const { method, url, headers, body } = extractRequestParts(detail);
 
+  const { url: safeUrl, redactedKeys: redactedQueryKeys } = redactSensitiveUrl(url);
   const redactedHeaderNames: string[] = [];
+  const redactedBodyKeys: string[] = [];
   const headerLines: string[] = [];
   let contentType = "";
 
@@ -317,7 +380,9 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
     }
     if (SENSITIVE_HEADER_PATTERN.test(key)) {
       redactedHeaderNames.push(key);
-      headerLines.push(`    ${JSON.stringify(key)}: "<请替换为有效凭证>", // 已脱敏`);
+      headerLines.push(
+        `    ${JSON.stringify(key)}: ${JSON.stringify(REDACTED_PLACEHOLDER)}, // 已脱敏`,
+      );
     } else {
       headerLines.push(`    ${JSON.stringify(key)}: ${JSON.stringify(value)},`);
     }
@@ -346,9 +411,10 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
       if (looksJson) {
         try {
           const parsed: unknown = JSON.parse(trimmed);
+          const safeBody = redactSensitiveJson(parsed, redactedBodyKeys);
           optionsLines.push(`  contentType: ${JSON.stringify(contentType || "application/json")},`);
           optionsLines.push(
-            `  body: JSON.stringify(${JSON.stringify(parsed, null, 2).replace(/\n/g, "\n  ")}),`,
+            `  body: JSON.stringify(${JSON.stringify(safeBody, null, 2).replace(/\n/g, "\n  ")}),`,
           );
         } catch {
           if (contentType) optionsLines.push(`  contentType: ${JSON.stringify(contentType)},`);
@@ -361,9 +427,10 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
         optionsLines.push(`  body: ${JSON.stringify(body)},`);
       }
     } else {
+      const safeBody = redactSensitiveJson(body, redactedBodyKeys);
       optionsLines.push(`  contentType: ${JSON.stringify(contentType || "application/json")},`);
       optionsLines.push(
-        `  body: JSON.stringify(${JSON.stringify(body, null, 2).replace(/\n/g, "\n  ")}),`,
+        `  body: JSON.stringify(${JSON.stringify(safeBody, null, 2).replace(/\n/g, "\n  ")}),`,
       );
     }
   }
@@ -374,10 +441,20 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
       `// 注意：敏感请求头（${redactedHeaderNames.join(", ")}）已自动脱敏，运行前请替换为有效凭证`,
     );
   }
+  if (redactedQueryKeys.length > 0) {
+    comments.push(
+      `// 注意：URL 敏感参数（${redactedQueryKeys.join(", ")}）已脱敏为 REDACTED，运行前请替换`,
+    );
+  }
+  if (redactedBodyKeys.length > 0) {
+    comments.push(
+      `// 注意：请求体敏感字段（${redactedBodyKeys.join(", ")}）已自动脱敏，运行前请替换`,
+    );
+  }
 
   return [
     ...comments,
-    `const res = http.request(${JSON.stringify(url)}, {`,
+    `const res = http.request(${JSON.stringify(safeUrl)}, {`,
     ...optionsLines,
     "});",
     'console.log("status:", res.statusCode);',
