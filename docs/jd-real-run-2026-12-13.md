@@ -5,6 +5,23 @@ AutoJs6 MCP Bridge `192.168.1.6:9637`（legacy 2025-11-25），ProxyPin MCP `192
 脚本来自设备真实目录 `/sdcard/脚本`，通过 MCP `script_run_file` 原样执行，未做修改。
 **注意：MCP 客户端名决定配对指纹**，新名字（如 suite2）会触发 PAIRING_REQUIRED；复用已配对的 `p` 才能自动执行。
 
+## 最新结论（第三轮：严格串行，05:43–05:51）
+
+三个脚本改为「一个跑完 → stop_all → 清空抓包会话 → 再跑下一个」，互不抢屏幕。
+
+| 脚本 | 时长 | 结果 | 关键证据 |
+| --- | --- | --- | --- |
+| jd_9.9包邮_v2.33 | 122.8s | **SUCCESS** | 进 9.9 页 →「天天砸金蛋」浮层，做任务 6 次 / 跳过 11 个 / 下滚 5 次；98 条流量，functionId：`queryInteractiveRewardInfo`、`interact_pre_executor`、`interact_executor`、`luban_executeWorkflow_cheap`；host 以 `ms.jr.jd.com×23`、`jdqd.jd.com×13` 为主 |
+| jd_国补超补_v2.9.6 | >200s（我截停） | **有效运行** | 进入任务浮层跑 10+ 轮，完成 5 个任务、约 +5 京豆，卡在「点击5个商品可领京豆 5/6」；97 条流量，functionId：**`common_task_list`×2、`common_do_task`×3**、`sku_interp_attrs`×3、`wareBusiness`、`aigc_guide` |
+| jd_秒杀 v5.3 | 48.9s | **FAILED** | 入口 `id("homeSignButton")` / `beanContainer.compass("c0")` /「赚更多京豆」全部未命中；窗口内仅 17 条流量、无任何业务接口 → 确实没进页面 |
+
+由此修正前两轮的判断：
+- 9.9 脚本**可用**；偶尔 FAILED 是因为首页卡片文案变成「9.9包邮, 1元特价」而脚本按固定文案匹配（上一轮 8.5s 就退出就是这种）。
+- 国补脚本**可用**，任务接口是 `common_task_list` + `common_do_task`；之前的「没进入活动页」有时是真的点到了商品详情（`ProductDetailActivity`）。
+- 秒杀脚本**不可用**：入口全部依赖控件 ID/罗盘，首页 icon 与「赚更多京豆」兜底也失效。
+
+> 下面 §1–§3 是更早「重叠跑」的记录，结论已被本节取代，仅留作对照。
+
 ## 0. 抓包前置检查
 
 `get_proxy_status` 返回 `recording:true`，但设备上**没有 tun/ppp 接口**，`list_flows` 最新流量停在两小时前。
