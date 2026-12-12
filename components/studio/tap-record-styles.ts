@@ -149,7 +149,10 @@ export const tapStyles = StyleSheet.create({
     right: SPACE.sm,
     padding: 5,
     borderRadius: RADIUS.md,
-    backgroundColor: "rgba(10, 13, 12, 0.82)",
+    // 暗色截屏上给浮层一条描边，避免工具栏“融进”背景。
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    backgroundColor: "rgba(10, 13, 12, 0.86)",
   },
   layoutBox: {
     position: "absolute",
@@ -303,7 +306,11 @@ export const tapStyles = StyleSheet.create({
     gap: 6,
   },
   dockCloseBtn: {
-    padding: 4,
+    // 拇指友好：36dp 触控区，避免点偏穿透到画布重新选中。
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
     borderRadius: RADIUS.sm,
     backgroundColor: STUDIO_COLORS.bg,
   },
@@ -363,8 +370,8 @@ export const tapStyles = StyleSheet.create({
     color: STUDIO_COLORS.textSecondary,
   },
   stepBtn: {
-    width: 24,
-    height: 24,
+    width: 34,
+    height: 34,
     borderRadius: 6,
     backgroundColor: STUDIO_COLORS.surfaceElevated,
     alignItems: "center",

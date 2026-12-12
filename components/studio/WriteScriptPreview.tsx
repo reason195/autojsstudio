@@ -130,7 +130,7 @@ export function ScriptPreview({
           <>
             <StatusBadge label="未连接可执行设备" tone="offline" dot />
             <StudioButton
-              label="连接设备"
+              label="连接手机"
               variant="secondary"
               size="sm"
               icon="smartphone"

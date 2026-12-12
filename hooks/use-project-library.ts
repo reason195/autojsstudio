@@ -160,7 +160,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
       .then(() => saveStoredProjectLibrary(pending.state))
       .catch(() => {
         if (mountedRef.current) {
-          setNotice("保存本机项目失败，请检查设备存储空间。", "error");
+          setNotice("保存本地项目失败，请检查设备存储空间", "error");
         }
       });
   }, [setNotice]);
@@ -296,7 +296,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
       setLastAiDiff(null);
       setNotice("已撤销上次 AI 改写并恢复原草稿。", "info");
     } else {
-      setNotice("已撤销上一步更改。", "info");
+      setNotice("已撤销上一步更改", "info");
     }
   }, [commitLibrary, setNotice]);
 
@@ -320,7 +320,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     historyRef.current = nextHistory;
     setHistory(nextHistory);
     commitLibrary((current) => updateProjectInLibrary(current, nextEntry.project));
-    setNotice("已重做更改。", "info");
+    setNotice("已重做更改", "info");
   }, [commitLibrary, setNotice]);
 
   const selectProject = useCallback(

@@ -138,7 +138,7 @@ export default function AiServiceSettings({
       setSelected(result.profile);
       setApiKey("");
       setClearKey(false);
-      say("已保存到本机安全存储。", "success");
+      say("已保存到本地安全存储", "success");
       onSaved?.(result.profile);
       onConfigChanged?.(result.index);
     } catch (error) {
@@ -261,7 +261,7 @@ export default function AiServiceSettings({
         <View style={s.privacyHint}>
           <Feather name="shield" size={15} color={STUDIO_COLORS.accent} />
           <AppText style={s.privacyText}>
-            API Key 仅保存在本机安全存储，请求直连你配置的服务，不会经过中转服务器。
+            API Key 仅保存在本地安全存储，请求直连你配置的服务，不会经过中转服务器。
           </AppText>
         </View>
 
@@ -482,7 +482,7 @@ export default function AiServiceSettings({
               style={{ flex: 1 }}
             />
             <StudioButton
-              label="保存到本机"
+              label="保存到本地"
               variant="primary"
               size="md"
               icon="save"

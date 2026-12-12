@@ -108,7 +108,7 @@ function ProjectLibraryModalContent({
       visible={visible}
       onClose={handleClose}
       eyebrow="LOCAL PROJECT LIBRARY"
-      title={`本机项目库（${library.projects.length}）`}
+      title={`本地项目库（${library.projects.length}）`}
       subtitle="仅保存在本地，不含密钥与 Token。"
       scrollable
     >

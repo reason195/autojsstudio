@@ -168,7 +168,7 @@ export function ProxyPinConnectBar({
           style={s.chip}
         >
           <Feather name="zap" size={12} color={STUDIO_COLORS.cyan} />
-          <AppText style={s.chipText}>本机默认 :9127</AppText>
+          <AppText style={s.chipText}>本地默认 :9127</AppText>
         </Pressable>
 
         {presets.map((preset) => (
@@ -201,7 +201,7 @@ export function ProxyPinConnectBar({
         <AppTextInput
           value={token}
           onChangeText={setToken}
-          placeholder="Bearer Token（本机 ProxyPin 通常留空）"
+          placeholder="Bearer Token（本地 ProxyPin 通常留空）"
           placeholderTextColor={STUDIO_COLORS.textMuted}
           autoCapitalize="none"
           autoCorrect={false}

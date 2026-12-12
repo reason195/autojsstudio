@@ -422,16 +422,16 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
               <Feather name="smartphone" size={26} color={STUDIO_COLORS.accent} />
             </View>
             <AppText style={s.emptyTitle}>
-              {session ? "点右上角「获取画面」开始点选" : "先连接你的手机"}
+              {session ? "尚未获取手机画面" : "先连接你的手机"}
             </AppText>
             <AppText style={s.emptyDesc}>
               {screenError
                 ? screenError
                 : session
                   ? canCapture
-                    ? "读取到手机布局框后，点一下你想操作的按钮，就能自动生成白话步骤。"
+                    ? "获取画面后点选控件，就能自动生成白话步骤。"
                     : "未发现 ui_dump 或脚本工具，请在「连接手机」确认 AutoJs6 Bridge 版本。"
-                  : "连上手机上的 AutoJs6 后，这里会显示实时布局框，点哪里就自动生成哪一步，不用写代码。"}
+                  : "连接 AutoJs6 后可点选控件，自动生成步骤，不用写代码。"}
             </AppText>
             <StudioButton
               label={session ? "立即获取手机画面" : "去连接手机"}

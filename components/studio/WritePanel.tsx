@@ -166,7 +166,7 @@ export function WritePanel({
             <StudioCard
               eyebrow="FLOW OVERVIEW"
               title={project.name}
-              subtitle={`${project.root.length} 顶层块 · 共 ${totalBlocks} 块 · AutoJs6 ${project.targetVersion}`}
+              subtitle={`${project.root.length} 顶层积木 · 共 ${totalBlocks} 个 · AutoJs6 ${project.targetVersion}`}
               right={
                 <StudioButton
                   label="切换项目"
@@ -182,7 +182,7 @@ export function WritePanel({
           </View>
 
           <View style={s.wideRight}>
-            <StudioCard eyebrow="LIVE SCRIPT" title="实时代码与真机运行" subtitle={project.runtime}>
+            <StudioCard eyebrow="LIVE SCRIPT" title="实时代码与真机试跑" subtitle={project.runtime}>
               {codePreview}
             </StudioCard>
           </View>

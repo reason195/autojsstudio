@@ -28,6 +28,8 @@ export type TapActionDockProps = {
   dockAtTop: boolean;
   /** 贴底时离画面底部的距离：平时贴边，跨 App 时才给底部手势条让位。 */
   bottomOffset: number;
+  /** 贴顶时离画面顶部的距离：跨 App 时下面还多一条黄色横幅，要跟着下移。 */
+  topOffset: number;
   maxHeight: number;
   onAddAction: (action: TapActionKind, opts: TapActionDockOptions) => void;
   onClose: () => void;
@@ -46,6 +48,7 @@ export const TapActionDock = memo(function TapActionDock({
   onGestureDirChange,
   dockAtTop,
   bottomOffset,
+  topOffset,
   maxHeight,
   onAddAction,
   onClose,
@@ -74,10 +77,12 @@ export const TapActionDock = memo(function TapActionDock({
     <View
       style={[
         s.actionDock,
-        dockAtTop ? s.actionDockTop : [s.actionDockBottom, { bottom: bottomOffset }],
+        dockAtTop
+          ? [s.actionDockTop, { top: topOffset }]
+          : [s.actionDockBottom, { bottom: bottomOffset }],
       ]}
     >
-      <ScrollView style={{ maxHeight }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ maxHeight }} nestedScrollEnabled showsVerticalScrollIndicator>
         <View style={s.actionDockHead}>
           <AppText style={s.actionDockTitle} numberOfLines={1}>
             {selectedNode
@@ -108,6 +113,7 @@ export const TapActionDock = memo(function TapActionDock({
               onPress={onClose}
               accessibilityRole="button"
               accessibilityLabel="关闭操作菜单"
+              hitSlop={8}
               style={s.dockCloseBtn}
             >
               <Feather name="x" size={16} color={STUDIO_COLORS.textSecondary} />

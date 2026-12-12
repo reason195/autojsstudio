@@ -136,7 +136,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   if (action === "browse") {
     const browseSec = Math.max(3, Math.round(waitSec || 15));
     const lines = [
-      `// [TAP:browse] 安全区慢滑逛 ${browseSec} 秒（见 +1京豆/已完成 提前结束）`,
+      `// [TAP:browse] 安全区慢滑 ${browseSec} 秒（看到 +1 京豆/已完成 提前结束）`,
       `(function () {`,
       `  const endAt = Date.now() + ${browseSec * 1000};`,
       `  while (Date.now() < endAt) {`,
@@ -172,7 +172,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   if (action === "anchor") {
     const expr = node ? buildSelectorExprForNode(node, allNodes) : anchorExpr;
     const lines = [
-      `// [TAP:anchor] 标记安全主页锚点「${label}」`,
+      `// [TAP:anchor] 标记返回锚点「${label}」`,
       `// 锚点选择器: ${expr || "textMatches(/天天砸金蛋|做任务/)"}`,
     ];
     return { type: "rawJs", params: { code: lines.join("\n") } };
@@ -266,7 +266,7 @@ export function describeBlockHuman(block: Block): {
     if (firstLine.startsWith("// [TAP:click]")) {
       return {
         title: firstLine.replace("// [TAP:click]", "").trim(),
-        subtitle: "坐标中心点击防 H5 假点击",
+        subtitle: "坐标居中点击，防 H5 点不中",
         tag: "点击",
         tone: "accent",
       };

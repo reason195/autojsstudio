@@ -134,7 +134,7 @@ export function TapRecordWorkspace({
           anchorExpr: expr || lbl,
         }),
       );
-      onNotice?.(`已将「${lbl}」设为防多退安全主页锚点`, "success");
+      onNotice?.(`已将「${lbl}」设为返回锚点`, "success");
       clearSelection();
       return;
     }
@@ -195,6 +195,7 @@ export function TapRecordWorkspace({
         onGestureDirChange={setGestureDir}
         dockAtTop={dockAtTop}
         bottomOffset={isCrossApp ? 44 : 6}
+        topOffset={isCrossApp ? 104 : 62}
         maxHeight={Math.round(canvasHeight * 0.66)}
         onAddAction={handleAddAction}
         onClose={clearSelection}

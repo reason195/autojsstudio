@@ -234,7 +234,7 @@ export function DiagnosePanel({
                         />
                       ) : onOpenDevice ? (
                         <StudioButton
-                          label="去连接设备"
+                          label="去连接手机"
                           variant="ghost"
                           size="sm"
                           icon="smartphone"

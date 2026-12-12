@@ -128,7 +128,7 @@ export function BlockEditorSection({
 
   const duplicateBlock = (id: string) => {
     const next = duplicateBlockAtPath(project, safePath, id);
-    onChangeProject(next, "已复制积木。");
+    onChangeProject(next, "已复制积木");
   };
 
   const deleteBlock = (id: string) => {
@@ -160,7 +160,7 @@ export function BlockEditorSection({
       <StudioCard
         eyebrow="BLOCK EDITOR"
         title="流程积木编辑"
-        subtitle={`主流程 ${project.root.length} 块 · 共 ${totalBlocks} 块`}
+        subtitle={`主流程 ${project.root.length} · 共 ${totalBlocks} 个积木`}
         right={
           onUndo || onRedo ? (
             <View style={s.undoRow}>

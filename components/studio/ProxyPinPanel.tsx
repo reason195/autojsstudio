@@ -298,7 +298,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
     const snippet = autoJsSnippet;
     const title = formatFlowTitle(detail);
     const prompt = [
-      `参考以下抓包接口（${title}），为当前项目编排或补充 AutoJs6 自动化流程（敏感头已脱敏）：`,
+      `参考以下抓包接口（${title}），为当前项目编排或补充 AutoJs6 自动化流程（敏感凭证已脱敏）：`,
       "",
       snippet.slice(0, 900),
     ].join("\n");

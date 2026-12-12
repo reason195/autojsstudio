@@ -312,7 +312,7 @@ export const TapStepsPane = memo(function TapStepsPane({
               { color: deviceRunResult.ok ? STUDIO_COLORS.accent : STUDIO_COLORS.danger },
             ]}
           >
-            {deviceRunResult.ok ? "试跑完成" : "试跑出错"}
+            {deviceRunResult.ok ? "试跑完成" : "试跑失败"}
             {deviceRunResult.elapsedMs ? ` · ${deviceRunResult.elapsedMs}ms` : ""}
           </AppText>
           <AppText style={s.runBannerText} numberOfLines={2}>

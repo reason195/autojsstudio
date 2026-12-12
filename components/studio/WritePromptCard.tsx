@@ -45,7 +45,7 @@ export function PromptCard({
       title="自然语言编排"
       right={
         <StatusBadge
-          label={rewriting ? "改写中…" : "直连本机 AI"}
+          label={rewriting ? "改写中…" : "直连本地 AI"}
           tone={rewriting ? "warn" : "neutral"}
           dot={rewriting}
         />

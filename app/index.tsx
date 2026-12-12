@@ -237,15 +237,13 @@ export default function HomeScreen() {
       const text = formatRunOutput(result);
       setDeviceRunResult({ ok: !isErr, text, elapsedMs });
       setNotice(
-        isErr
-          ? `设备执行返回错误（${elapsedMs} ms）`
-          : `已在设备试跑 ${scriptFilename}（${elapsedMs} ms）`,
+        isErr ? `试跑失败（${elapsedMs} ms）` : `已在设备试跑 ${scriptFilename}（${elapsedMs} ms）`,
         isErr ? "error" : "success",
       );
     } catch (error) {
       if (sessionEpochRef.current !== epoch) return;
       const elapsedMs = Date.now() - startedAt;
-      const message = error instanceof Error ? error.message : "设备脚本执行失败。";
+      const message = error instanceof Error ? error.message : "试跑失败";
       setDeviceRunResult({ ok: false, text: message, elapsedMs });
       setNotice(message, "error");
     } finally {
@@ -559,7 +557,7 @@ export default function HomeScreen() {
           <AiServiceSettings
             onBack={() => setAiSettingsVisible(false)}
             onClose={() => setAiSettingsVisible(false)}
-            onSaved={() => setNotice("本机 AI 服务已保存；后续改写将直连所选服务。", "success")}
+            onSaved={() => setNotice("本地 AI 服务已保存，后续改写将直连所选服务", "success")}
           />
         </SafeAreaView>
       </Modal>
