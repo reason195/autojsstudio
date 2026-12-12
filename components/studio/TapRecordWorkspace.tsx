@@ -117,6 +117,10 @@ export function TapRecordWorkspace({
     setRatioPoint(null);
   }, []);
 
+  // 跨 App 时画面底部有手势条浮层，菜单贴底要给它让位；平时直接贴边。
+  const currentPkg = snapshot?.window?.packageName?.trim() ?? "";
+  const isCrossApp = Boolean(currentPkg && hostPackage && currentPkg !== hostPackage);
+
   const handleAddAction = (action: TapActionKind, opts?: TapActionDockOptions) => {
     if (action === "anchor" && selectedNode) {
       const lbl = formatNodeLabel(selectedNode);
@@ -190,6 +194,7 @@ export function TapRecordWorkspace({
         gestureDir={gestureDir}
         onGestureDirChange={setGestureDir}
         dockAtTop={dockAtTop}
+        bottomOffset={isCrossApp ? 44 : 6}
         maxHeight={Math.round(canvasHeight * 0.66)}
         onAddAction={handleAddAction}
         onClose={clearSelection}

@@ -26,6 +26,8 @@ export type TapActionDockProps = {
   gestureDir: GestureDirection;
   onGestureDirChange: (dir: GestureDirection) => void;
   dockAtTop: boolean;
+  /** 贴底时离画面底部的距离：平时贴边，跨 App 时才给底部手势条让位。 */
+  bottomOffset: number;
   maxHeight: number;
   onAddAction: (action: TapActionKind, opts: TapActionDockOptions) => void;
   onClose: () => void;
@@ -43,6 +45,7 @@ export const TapActionDock = memo(function TapActionDock({
   gestureDir,
   onGestureDirChange,
   dockAtTop,
+  bottomOffset,
   maxHeight,
   onAddAction,
   onClose,
@@ -68,7 +71,12 @@ export const TapActionDock = memo(function TapActionDock({
   };
 
   return (
-    <View style={[s.actionDock, dockAtTop ? s.actionDockTop : s.actionDockBottom]}>
+    <View
+      style={[
+        s.actionDock,
+        dockAtTop ? s.actionDockTop : [s.actionDockBottom, { bottom: bottomOffset }],
+      ]}
+    >
       <ScrollView style={{ maxHeight }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
         <View style={s.actionDockHead}>
           <AppText style={s.actionDockTitle} numberOfLines={1}>
