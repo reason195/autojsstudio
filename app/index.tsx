@@ -296,7 +296,7 @@ export default function HomeScreen() {
             <Feather name="chevron-down" size={14} color={STUDIO_COLORS.textSecondary} />
           </Pressable>
 
-          {panel === "record" ? (
+          {panel === "record" && (canUndo || canRedo) ? (
             <View style={s.undoGroup}>
               <StudioButton
                 variant="ghost"
@@ -321,12 +321,15 @@ export default function HomeScreen() {
         <View style={s.headerRight}>
           {diagnosticErrorCount > 0 || diagnosticWarnCount > 0 ? (
             <StatusBadge
-              label={
-                diagnosticErrorCount > 0
-                  ? `${diagnosticErrorCount} 错误`
-                  : `${diagnosticWarnCount} 提醒`
-              }
+              // 窄屏收紧：只留图标 + 数字，避免把项目名和撤销组挤掉。
+              label={String(diagnosticErrorCount > 0 ? diagnosticErrorCount : diagnosticWarnCount)}
+              icon="alert-triangle"
               tone={diagnosticErrorCount > 0 ? "error" : "warn"}
+              accessibilityLabel={`${
+                diagnosticErrorCount > 0
+                  ? `${diagnosticErrorCount} 个诊断错误`
+                  : `${diagnosticWarnCount} 条诊断提醒`
+              }，点击查看`}
               onPress={() => setDiagVisible(true)}
             />
           ) : null}
@@ -618,6 +621,8 @@ const s = StyleSheet.create({
     gap: 6,
     flex: 1,
     minWidth: 0,
+    // 兜底：内容再宽也不许压到右侧「提醒/试跑」那组上面。
+    overflow: "hidden",
   },
   projectPill: {
     flexDirection: "row",
@@ -628,6 +633,9 @@ const s = StyleSheet.create({
     borderRadius: RADIUS.md,
     backgroundColor: STUDIO_COLORS.surfaceElevated,
     maxWidth: 210,
+    // 窄屏时先压缩胶囊，别把撤销/重做挤到「提醒」徽标下面去。
+    flexShrink: 1,
+    minWidth: 0,
   },
   projectPillPressed: {
     backgroundColor: STUDIO_COLORS.surfaceHover,
@@ -651,6 +659,7 @@ const s = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
+    flexShrink: 0,
   },
   headerRight: {
     flexDirection: "row",
