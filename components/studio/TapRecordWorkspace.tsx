@@ -96,10 +96,11 @@ export function TapRecordWorkspace({
   onOpenAdvancedBlocks,
   onNotice,
 }: TapRecordWorkspaceProps) {
-  const { width } = useWindowDimensions();
+  const { width, height: windowHeight } = useWindowDimensions();
   const isWide = width >= LAYOUT.wideBreakpoint;
 
   const [mobilePane, setMobilePane] = useState<"screen" | "steps">("screen");
+  const [previewFill, setPreviewFill] = useState(true);
   const [pickMode, setPickMode] = useState<TapPickMode>("box");
   const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
   const [loadingScreen, setLoadingScreen] = useState(false);
@@ -107,6 +108,22 @@ export function TapRecordWorkspace({
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number | null>(null);
   const [ratioPoint, setRatioPoint] = useState<[number, number] | null>(null);
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  // Preview sizing: fill the pane width (scrollable) by default, or fit the whole screen.
+  // 画面尽量吃掉纵向空间：工具栏改为浮层后，画布高度按视口留出抬头/手势条/底栏的余量。
+  const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 280, 340), windowHeight * 0.67));
+
+  const screenW = snapshot?.screen.width || 1080;
+  const screenH = snapshot?.screen.height || 2340;
+  const screenAspect = screenW / screenH;
+  const imageRect = useMemo(() => {
+    if (canvasSize.w <= 0 || canvasSize.h <= 0) return null;
+    if (previewFill) return { x: 0, y: 0, w: canvasSize.w, h: canvasSize.h };
+    const scale = Math.min(canvasSize.w / screenW, canvasSize.h / screenH);
+    const w = screenW * scale;
+    const h = screenH * scale;
+    return { x: (canvasSize.w - w) / 2, y: (canvasSize.h - h) / 2, w, h };
+  }, [canvasSize, previewFill, screenW, screenH]);
 
   const [hostPackage, setHostPackage] = useState<string>("com.jingdong.app.mall");
   const [anchorText, setAnchorText] = useState<string>("");
@@ -176,19 +193,34 @@ export function TapRecordWorkspace({
     return snapshot.nodes[selectedNodeIdx] ?? null;
   }, [snapshot, selectedNodeIdx]);
 
+  // 选中后弹出的操作菜单浮在画面上：节点偏上就贴底，偏下就贴顶，始终避让选中框。
+  const selectionRatioY = snapshot
+    ? ((selectedNode?.bounds.top ?? 0) + (selectedNode?.bounds.bottom ?? 0)) /
+      2 /
+      (snapshot.screen.height || 2340)
+    : 0.5;
+  const dockAtTop = selectedNode ? selectionRatioY > 0.5 : (ratioPoint?.[1] ?? 0.5) > 0.5;
+
   const visibleInteractiveNodes = useMemo(() => {
     if (!snapshot) return [];
     const sw = snapshot.screen.width || 1080;
     const sh = snapshot.screen.height || 2400;
-    return snapshot.nodes
-      .filter((n) => {
-        const w = n.bounds.right - n.bounds.left;
-        const h = n.bounds.bottom - n.bounds.top;
-        if (w < 16 || h < 16) return false;
-        if (w >= sw * 0.96 && h >= sh * 0.92) return false;
-        return n.clickable || n.editable || Boolean(n.text.trim() || n.desc.trim());
-      })
-      .slice(0, 48);
+    const seen = new Set<string>();
+    const picked: UiNode[] = [];
+    for (const n of snapshot.nodes) {
+      const w = n.bounds.right - n.bounds.left;
+      const h = n.bounds.bottom - n.bounds.top;
+      if (w < 12 || h < 12) continue;
+      if (w >= sw * 0.96 && h >= sh * 0.92) continue;
+      if (!(n.clickable || n.editable || n.text.trim() || n.desc.trim())) continue;
+      // 同一块区域会被外层容器和子控件重复报告，按 bounds+文案去重，避免框叠在一起。
+      const key = `${n.bounds.left},${n.bounds.top},${n.bounds.right},${n.bounds.bottom}|${n.text}|${n.desc}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      picked.push(n);
+      if (picked.length >= 400) break;
+    }
+    return picked;
   }, [snapshot]);
 
   const handleCanvasLayout = (e: LayoutChangeEvent) => {
@@ -197,10 +229,13 @@ export function TapRecordWorkspace({
   };
 
   const handleCanvasPress = (e: GestureResponderEvent) => {
-    if (!snapshot || canvasSize.w <= 0 || canvasSize.h <= 0) return;
+    if (!snapshot || !imageRect) return;
     const { locationX, locationY } = e.nativeEvent;
-    const rx = Math.max(0.01, Math.min(0.99, Math.round((locationX / canvasSize.w) * 1000) / 1000));
-    const ry = Math.max(0.01, Math.min(0.99, Math.round((locationY / canvasSize.h) * 1000) / 1000));
+    const rawX = (locationX - imageRect.x) / imageRect.w;
+    const rawY = (locationY - imageRect.y) / imageRect.h;
+    if (rawX < 0 || rawX > 1 || rawY < 0 || rawY > 1) return;
+    const rx = Math.max(0.01, Math.min(0.99, Math.round(rawX * 1000) / 1000));
+    const ry = Math.max(0.01, Math.min(0.99, Math.round(rawY * 1000) / 1000));
     setRatioPoint([rx, ry]);
 
     if (pickMode === "box" || pickMode === "ocr") {
@@ -270,42 +305,58 @@ export function TapRecordWorkspace({
   // =========================================================================
   // LEFT PANE: Live Device Layout Box Canvas + Contextual Action Bar
   // =========================================================================
+  const pickToolbar = (
+    <View style={s.toolbarRow}>
+      <View style={s.pickSegment}>
+        {(
+          [
+            { key: "box", label: "框选控件" },
+            { key: "ocr", label: "识字点" },
+            { key: "ratio", label: "比例点" },
+          ] as { key: TapPickMode; label: string }[]
+        ).map((item) => {
+          const active = pickMode === item.key;
+          return (
+            <Pressable
+              key={item.key}
+              onPress={() => setPickMode(item.key)}
+              style={[s.pickSegBtn, active && s.pickSegBtnActive]}
+            >
+              <AppText style={[s.pickSegText, active && s.pickSegTextActive]}>{item.label}</AppText>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {snapshot ? (
+        <Pressable
+          onPress={() => setPreviewFill((v) => !v)}
+          style={({ pressed }) => [s.previewToggle, pressed && { opacity: 0.8 }]}
+        >
+          <Feather
+            name={previewFill ? "minimize-2" : "maximize-2"}
+            size={13}
+            color={STUDIO_COLORS.accent}
+          />
+          <AppText style={s.previewToggleText}>{previewFill ? "适应" : "放大"}</AppText>
+        </Pressable>
+      ) : null}
+
+      <StudioButton
+        label={loadingScreen ? "读取中" : snapshot ? "刷新画面" : "获取画面"}
+        variant={snapshot ? "secondary" : "primary"}
+        size="sm"
+        icon="refresh-cw"
+        loading={loadingScreen}
+        onPress={() => void handleCaptureScreen()}
+      />
+    </View>
+  );
+
   const screenPane = (
     <View style={[s.pane, isWide && s.leftPane]}>
-      {/* Pick Mode + Refresh Bar */}
-      <View style={s.toolbarRow}>
-        <View style={s.pickSegment}>
-          {(
-            [
-              { key: "box", label: "框选控件" },
-              { key: "ocr", label: "识字点" },
-              { key: "ratio", label: "比例点" },
-            ] as { key: TapPickMode; label: string }[]
-          ).map((item) => {
-            const active = pickMode === item.key;
-            return (
-              <Pressable
-                key={item.key}
-                onPress={() => setPickMode(item.key)}
-                style={[s.pickSegBtn, active && s.pickSegBtnActive]}
-              >
-                <AppText style={[s.pickSegText, active && s.pickSegTextActive]}>
-                  {item.label}
-                </AppText>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        <StudioButton
-          label={loadingScreen ? "读取中" : snapshot ? "刷新画面" : "获取画面"}
-          variant={snapshot ? "secondary" : "primary"}
-          size="sm"
-          icon="refresh-cw"
-          loading={loadingScreen}
-          onPress={() => void handleCaptureScreen()}
-        />
-      </View>
+      {/* 有画面时工具栏浮在预览上方，把纵向空间全留给画面 */}
+      {snapshot ? null : pickToolbar}
 
       {/* Cross-App Banner */}
       {isCrossApp ? (
@@ -329,74 +380,89 @@ export function TapRecordWorkspace({
       <View style={s.canvasShell}>
         {snapshot ? (
           <>
-            <Pressable
-              onPress={handleCanvasPress}
-              onLayout={handleCanvasLayout}
-              style={s.canvasTouchArea}
+            <ScrollView
+              style={{ maxHeight: canvasHeight }}
+              contentContainerStyle={previewFill ? undefined : { height: canvasHeight }}
+              scrollEnabled={previewFill}
+              nestedScrollEnabled
+              showsVerticalScrollIndicator={previewFill}
             >
-              {snapshot.screenshot?.uri ? (
-                <Image
-                  source={{ uri: snapshot.screenshot.uri }}
-                  style={StyleSheet.absoluteFill}
-                  resizeMode="contain"
-                />
-              ) : null}
+              <Pressable
+                onPress={handleCanvasPress}
+                onLayout={handleCanvasLayout}
+                style={
+                  previewFill
+                    ? [s.canvasSurface, { aspectRatio: screenAspect }]
+                    : [s.canvasSurface, { height: canvasHeight }]
+                }
+              >
+                {snapshot.screenshot?.uri ? (
+                  <Image
+                    source={{ uri: snapshot.screenshot.uri }}
+                    style={StyleSheet.absoluteFill}
+                    resizeMode={previewFill ? "cover" : "contain"}
+                  />
+                ) : null}
 
-              {/* Interactive Layout Boxes Overlay */}
-              {canvasSize.w > 0 && canvasSize.h > 0
-                ? visibleInteractiveNodes.map((node) => {
-                    const sw = snapshot.screen.width || 1080;
-                    const sh = snapshot.screen.height || 2400;
-                    const left = (node.bounds.left / sw) * canvasSize.w;
-                    const top = (node.bounds.top / sh) * canvasSize.h;
-                    const w = Math.max(
-                      18,
-                      ((node.bounds.right - node.bounds.left) / sw) * canvasSize.w,
-                    );
-                    const h = Math.max(
-                      18,
-                      ((node.bounds.bottom - node.bounds.top) / sh) * canvasSize.h,
-                    );
-                    const isSel = selectedNodeIdx === node.index;
-                    return (
-                      <Pressable
-                        key={node.key}
-                        onPress={() => {
-                          setSelectedNodeIdx(node.index);
-                          setRatioPoint(computeNodeRatio(node, snapshot.screen));
-                        }}
-                        style={[
-                          s.layoutBox,
-                          { left, top, width: w, height: h },
-                          isSel && s.layoutBoxSelected,
-                        ]}
-                      >
-                        {!snapshot.screenshot?.uri ? (
-                          <AppText style={s.layoutBoxLabel} numberOfLines={1}>
-                            {formatNodeLabel(node)}
-                          </AppText>
-                        ) : null}
-                      </Pressable>
-                    );
-                  })
-                : null}
+                {/* Interactive Layout Boxes Overlay */}
+                {imageRect
+                  ? visibleInteractiveNodes.map((node) => {
+                      const left = imageRect.x + (node.bounds.left / screenW) * imageRect.w;
+                      const top = imageRect.y + (node.bounds.top / screenH) * imageRect.h;
+                      const w = Math.max(
+                        18,
+                        ((node.bounds.right - node.bounds.left) / screenW) * imageRect.w,
+                      );
+                      const h = Math.max(
+                        18,
+                        ((node.bounds.bottom - node.bounds.top) / screenH) * imageRect.h,
+                      );
+                      const isSel = selectedNodeIdx === node.index;
+                      return (
+                        <Pressable
+                          key={node.key}
+                          onPress={() => {
+                            setSelectedNodeIdx(node.index);
+                            setRatioPoint(computeNodeRatio(node, snapshot.screen));
+                          }}
+                          style={[
+                            s.layoutBox,
+                            { left, top, width: w, height: h },
+                            isSel && s.layoutBoxSelected,
+                          ]}
+                        >
+                          {!snapshot.screenshot?.uri ? (
+                            <AppText style={s.layoutBoxLabel} numberOfLines={1}>
+                              {formatNodeLabel(node)}
+                            </AppText>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })
+                  : null}
 
-              {/* Ratio Tap Marker */}
-              {ratioPoint && canvasSize.w > 0 && canvasSize.h > 0 && pickMode !== "box" ? (
-                <View
-                  pointerEvents="none"
-                  style={[
-                    s.ratioDot,
-                    {
-                      left: ratioPoint[0] * canvasSize.w - 10,
-                      top: ratioPoint[1] * canvasSize.h - 10,
-                    },
-                  ]}
-                />
-              ) : null}
-            </Pressable>
+                {/* Ratio Tap Marker */}
+                {ratioPoint && imageRect && pickMode !== "box" ? (
+                  <View
+                    pointerEvents="none"
+                    style={[
+                      s.ratioDot,
+                      {
+                        left: imageRect.x + ratioPoint[0] * imageRect.w - 10,
+                        top: imageRect.y + ratioPoint[1] * imageRect.h - 10,
+                      },
+                    ]}
+                  />
+                ) : null}
+              </Pressable>
+            </ScrollView>
 
-            {/* Bottom Navigation Gesture Bar (Always reachable for Cross-App Switch) */}
+            {/* Floating pick toolbar — 悬在画面上方，不占纵向空间 */}
+            <View style={s.canvasOverlayBar} pointerEvents="box-none">
+              {pickToolbar}
+            </View>
+
+            {/* Bottom Navigation Gesture Bar (floating over the canvas, so it never eats preview height) */}
             <Pressable
               onPress={() => handleAddAction("crossReturn")}
               style={({ pressed }) => [s.gestureBar, pressed && s.gestureBarPressed]}
@@ -435,136 +501,149 @@ export function TapRecordWorkspace({
         )}
       </View>
 
-      {/* Contextual Action Bar */}
-      <View style={s.actionDock}>
-        <View style={s.actionDockHead}>
-          <AppText style={s.actionDockTitle} numberOfLines={1}>
-            {selectedNode
-              ? `已选「${formatNodeLabel(selectedNode)}」，要做什么？`
-              : ratioPoint
-                ? `已选屏幕位置 (${Math.round(ratioPoint[0] * 100)}%, ${Math.round(ratioPoint[1] * 100)}%)`
-                : "点上方布局框或直接添加常用动作"}
-          </AppText>
-
-          <View style={s.dirToggle}>
-            <Pressable
-              onPress={() => setGestureDir("right")}
-              style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
-            >
-              <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
-                右滑切回
+      {/* Contextual Action Bar — 选中后直接浮在画面上，不用往下滑 */}
+      {selectedNode || ratioPoint ? (
+        <View style={[s.actionDock, dockAtTop ? s.actionDockTop : s.actionDockBottom]}>
+          <ScrollView
+            style={{ maxHeight: Math.round(canvasHeight * 0.66) }}
+            nestedScrollEnabled
+            showsVerticalScrollIndicator={false}
+          >
+            <View style={s.actionDockHead}>
+              <AppText style={s.actionDockTitle} numberOfLines={1}>
+                {selectedNode
+                  ? `已选「${formatNodeLabel(selectedNode)}」，要做什么？`
+                  : `已选屏幕位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
               </AppText>
-            </Pressable>
-            <Pressable
-              onPress={() => setGestureDir("left")}
-              style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
-            >
-              <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
-                左滑切回
-              </AppText>
-            </Pressable>
-          </View>
-        </View>
 
-        {selectedNode?.editable ? (
-          <AppTextInput
-            value={inputDraft}
-            onChangeText={setInputDraft}
-            placeholder="输入要填写的文字内容…"
-            placeholderTextColor={STUDIO_COLORS.textMuted}
-            style={s.inlineInput}
-          />
-        ) : null}
-
-        <View style={s.actionButtonsRow}>
-          <StudioButton
-            label="点一下它"
-            variant="primary"
-            size="sm"
-            icon="mouse-pointer"
-            disabled={!selectedNode && !ratioPoint}
-            onPress={() => handleAddAction("click")}
-          />
-          <StudioButton
-            label="识字/比例点"
-            variant="secondary"
-            size="sm"
-            icon="crosshair"
-            disabled={!selectedNode && !ratioPoint}
-            onPress={() => handleAddAction("ocrClick")}
-          />
-          <StudioButton
-            label="逛一会领豆"
-            variant="secondary"
-            size="sm"
-            icon="clock"
-            onPress={() => handleAddAction("browse")}
-          />
-          <StudioButton
-            label="横滑切回App"
-            variant="secondary"
-            size="sm"
-            icon="corner-up-left"
-            onPress={() => handleAddAction("crossReturn")}
-          />
-          <StudioButton
-            label="安全返回"
-            variant="ghost"
-            size="sm"
-            icon="arrow-left"
-            onPress={() => handleAddAction("safeBack")}
-          />
-          {selectedNode?.editable ? (
-            <StudioButton
-              label="填入文字"
-              variant="primary"
-              size="sm"
-              icon="type"
-              onPress={() => handleAddAction("inputText")}
-            />
-          ) : null}
-          {selectedNode ? (
-            <StudioButton
-              label="设为安全主页"
-              variant="ghost"
-              size="sm"
-              icon="anchor"
-              onPress={() => handleAddAction("anchor")}
-            />
-          ) : null}
-        </View>
-
-        {/* Compact Wait & Missing Policy Row */}
-        <View style={s.policyRow}>
-          <View style={s.stepper}>
-            <AppText style={s.policyLabel}>执行后停</AppText>
-            <Pressable onPress={() => setWaitSec((v) => Math.max(0, v - 1))} style={s.stepBtn}>
-              <AppText style={s.stepBtnText}>-</AppText>
-            </Pressable>
-            <AppText style={s.stepVal}>{waitSec}s</AppText>
-            <Pressable onPress={() => setWaitSec((v) => Math.min(30, v + 1))} style={s.stepBtn}>
-              <AppText style={s.stepBtnText}>+</AppText>
-            </Pressable>
-          </View>
-
-          <View style={s.missingRow}>
-            {MISSING_OPTIONS.map((opt) => {
-              const active = onMissing === opt.key;
-              return (
+              <View style={s.dirToggle}>
                 <Pressable
-                  key={opt.key}
-                  onPress={() => setOnMissing(opt.key)}
-                  style={[s.missingChip, active && s.missingChipActive]}
+                  onPress={() => setGestureDir("right")}
+                  style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
                 >
-                  <AppText style={[s.missingText, active && s.missingTextActive]}>
-                    {opt.label}
+                  <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
+                    右滑切回
                   </AppText>
                 </Pressable>
-              );
-            })}
-          </View>
+                <Pressable
+                  onPress={() => setGestureDir("left")}
+                  style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
+                >
+                  <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
+                    左滑切回
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
+
+            {selectedNode?.editable ? (
+              <AppTextInput
+                value={inputDraft}
+                onChangeText={setInputDraft}
+                placeholder="输入要填写的文字内容…"
+                placeholderTextColor={STUDIO_COLORS.textMuted}
+                style={s.inlineInput}
+              />
+            ) : null}
+
+            <View style={s.actionButtonsRow}>
+              <StudioButton
+                label="点一下它"
+                variant="primary"
+                size="sm"
+                icon="mouse-pointer"
+                disabled={!selectedNode && !ratioPoint}
+                onPress={() => handleAddAction("click")}
+              />
+              <StudioButton
+                label="识字/比例点"
+                variant="secondary"
+                size="sm"
+                icon="crosshair"
+                disabled={!selectedNode && !ratioPoint}
+                onPress={() => handleAddAction("ocrClick")}
+              />
+              <StudioButton
+                label="逛一会领豆"
+                variant="secondary"
+                size="sm"
+                icon="clock"
+                onPress={() => handleAddAction("browse")}
+              />
+              <StudioButton
+                label="横滑切回App"
+                variant="secondary"
+                size="sm"
+                icon="corner-up-left"
+                onPress={() => handleAddAction("crossReturn")}
+              />
+              <StudioButton
+                label="安全返回"
+                variant="ghost"
+                size="sm"
+                icon="arrow-left"
+                onPress={() => handleAddAction("safeBack")}
+              />
+              {selectedNode?.editable ? (
+                <StudioButton
+                  label="填入文字"
+                  variant="primary"
+                  size="sm"
+                  icon="type"
+                  onPress={() => handleAddAction("inputText")}
+                />
+              ) : null}
+              {selectedNode ? (
+                <StudioButton
+                  label="设为安全主页"
+                  variant="ghost"
+                  size="sm"
+                  icon="anchor"
+                  onPress={() => handleAddAction("anchor")}
+                />
+              ) : null}
+            </View>
+
+            {/* Compact Wait & Missing Policy Row */}
+            <View style={s.policyRow}>
+              <View style={s.stepper}>
+                <AppText style={s.policyLabel}>执行后停</AppText>
+                <Pressable onPress={() => setWaitSec((v) => Math.max(0, v - 1))} style={s.stepBtn}>
+                  <AppText style={s.stepBtnText}>-</AppText>
+                </Pressable>
+                <AppText style={s.stepVal}>{waitSec}s</AppText>
+                <Pressable onPress={() => setWaitSec((v) => Math.min(30, v + 1))} style={s.stepBtn}>
+                  <AppText style={s.stepBtnText}>+</AppText>
+                </Pressable>
+              </View>
+
+              <View style={s.missingRow}>
+                {MISSING_OPTIONS.map((opt) => {
+                  const active = onMissing === opt.key;
+                  return (
+                    <Pressable
+                      key={opt.key}
+                      onPress={() => setOnMissing(opt.key)}
+                      style={[s.missingChip, active && s.missingChipActive]}
+                    >
+                      <AppText style={[s.missingText, active && s.missingTextActive]}>
+                        {opt.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+          </ScrollView>
         </View>
-      </View>
+      ) : (
+        <View style={s.actionHint}>
+          <Feather name="mouse-pointer" size={13} color={STUDIO_COLORS.textMuted} />
+          <AppText style={s.actionHintText}>
+            点画面里任意绿框选中控件，操作菜单才会出现在这里
+          </AppText>
+        </View>
+      )}
     </View>
   );
 
@@ -936,6 +1015,22 @@ const s = StyleSheet.create({
     fontWeight: "600",
     color: STUDIO_COLORS.textSecondary,
   },
+  previewToggle: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    backgroundColor: STUDIO_COLORS.surface,
+  },
+  previewToggleText: {
+    ...TYPO.caption,
+    fontWeight: "600",
+    color: STUDIO_COLORS.accent,
+  },
   pickSegTextActive: {
     color: STUDIO_COLORS.accent,
   },
@@ -981,29 +1076,37 @@ const s = StyleSheet.create({
     overflow: "hidden",
     minHeight: 300,
   },
-  canvasTouchArea: {
+  canvasSurface: {
     width: "100%",
-    height: 310,
     backgroundColor: STUDIO_COLORS.codeBg,
     position: "relative",
     overflow: "hidden",
   },
+  canvasOverlayBar: {
+    position: "absolute",
+    top: SPACE.sm,
+    left: SPACE.sm,
+    right: SPACE.sm,
+    padding: 5,
+    borderRadius: RADIUS.md,
+    backgroundColor: "rgba(10, 13, 12, 0.82)",
+  },
   layoutBox: {
     position: "absolute",
-    borderWidth: 1,
-    borderStyle: "dashed",
-    borderColor: "rgba(94, 234, 212, 0.45)",
-    backgroundColor: "rgba(255, 255, 255, 0.03)",
-    borderRadius: 6,
+    borderWidth: 1.5,
+    borderStyle: "solid",
+    borderColor: "rgba(0, 230, 118, 0.95)",
+    backgroundColor: "transparent",
+    borderRadius: 1,
     paddingHorizontal: 4,
     justifyContent: "center",
     alignItems: "center",
   },
   layoutBoxSelected: {
-    borderWidth: 2,
-    borderStyle: "solid",
+    borderWidth: 3,
     borderColor: STUDIO_COLORS.accent,
-    backgroundColor: STUDIO_COLORS.accentSoft,
+    backgroundColor: "rgba(198, 243, 106, 0.2)",
+    borderRadius: 3,
     zIndex: 5,
   },
   layoutBoxLabel: {
@@ -1022,16 +1125,20 @@ const s = StyleSheet.create({
     zIndex: 10,
   },
   gestureBar: {
-    paddingVertical: 10,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingVertical: 8,
     paddingHorizontal: SPACE.md,
     alignItems: "center",
-    gap: 5,
-    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    gap: 4,
+    backgroundColor: "rgba(10, 13, 12, 0.82)",
     borderTopWidth: 1,
-    borderTopColor: STUDIO_COLORS.border,
+    borderTopColor: "rgba(255, 255, 255, 0.08)",
   },
   gestureBarPressed: {
-    backgroundColor: STUDIO_COLORS.surfaceHover,
+    backgroundColor: "rgba(24, 30, 28, 0.92)",
   },
   gestureBarPill: {
     width: 86,
@@ -1072,10 +1179,44 @@ const s = StyleSheet.create({
     maxWidth: 320,
   },
   actionDock: {
-    backgroundColor: STUDIO_COLORS.surface,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 20,
+    backgroundColor: "rgba(13, 17, 16, 0.94)",
     borderRadius: RADIUS.lg,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
     padding: SPACE.md,
     gap: SPACE.sm + 2,
+    shadowColor: "#000",
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
+  },
+  actionDockTop: {
+    top: 62,
+  },
+  actionDockBottom: {
+    bottom: 42,
+  },
+  actionHint: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm + 2,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    borderStyle: "dashed",
+    backgroundColor: "transparent",
+  },
+  actionHintText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textMuted,
+    flexShrink: 1,
   },
   actionDockHead: {
     flexDirection: "row",

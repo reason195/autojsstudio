@@ -72,6 +72,8 @@ export class UiTreeError extends Error {
 export type ReadUiTreeOptions = {
   maxDepth?: number;
   maxNodes?: number;
+  /** 截断后走脚本重抓时的节点上限（ui_dump 上限 400，脚本可到 2000）。 */
+  scriptMaxNodes?: number;
   visibleOnly?: boolean;
   withScreenshot?: boolean;
   allowUiautomator?: boolean;
@@ -425,19 +427,31 @@ function area(b: UiBounds): number {
   return Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
 }
 
-/** Smallest-area visible node containing the point. */
+/** 命中点上的可定位节点（优先文案/可点击），同层再取面积最小、层级最深的那一个。 */
 export function findNodeAtPoint(nodes: UiNode[], x: number, y: number): UiNode | undefined {
   let best: UiNode | undefined;
+  let bestLocatable = false;
   for (const n of nodes) {
     const b = n.bounds;
     if (!n.visible || area(b) <= 0) continue;
     if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) continue;
-    if (
-      !best ||
-      area(b) < area(best.bounds) ||
-      (area(b) === area(best.bounds) && n.depth > best.depth)
-    )
+    // 带文案/可点击的节点优先：同一位置上裸 View 容器不该盖掉「特价」这种真标签。
+    const locatable = n.clickable || Boolean(n.text.trim() || n.desc.trim());
+    if (!best) {
       best = n;
+      bestLocatable = locatable;
+      continue;
+    }
+    if (locatable !== bestLocatable) {
+      if (locatable) {
+        best = n;
+        bestLocatable = true;
+      }
+      continue;
+    }
+    if (area(b) < area(best.bounds) || (area(b) === area(best.bounds) && n.depth > best.depth)) {
+      best = n;
+    }
   }
   return best;
 }
@@ -568,7 +582,11 @@ export async function readUiTree(
   session: McpSession,
   opts: ReadUiTreeOptions = {},
 ): Promise<UiSnapshot> {
+  // AutoJs6 Bridge 的 ui_dump 明确限制 maxNodes <= 400，超出会直接 INVALID_ARGUMENTS。
   const maxNodes = clamp(opts.maxNodes ?? 400, 1, 400);
+  // 电商首页动辄上千个节点，400 必被截断（tab 栏这种靠后的节点直接消失）。
+  // 截断时改走自带脚本再抓一次，深度优先也能覆盖到更多分支。
+  const scriptMaxNodes = clamp(opts.scriptMaxNodes ?? 1200, 1, 2000);
   const maxDepth = clamp(opts.maxDepth ?? 32, 1, 32);
   const visibleOnly = opts.visibleOnly !== false;
   const caps = canReadUiTree(session.tools);
@@ -597,6 +615,25 @@ export async function readUiTree(
         maxNodes,
       );
       source = "script";
+    } catch (e) {
+      errors.push(toUiError(e));
+    }
+  }
+  // ui_dump 被 400 上限截断时，用自带脚本补抓更完整的树（更深的节点才画得出框）。
+  if (parsed?.truncated && caps.script && !opts.signal?.aborted) {
+    try {
+      const deeper = parseUiDumpResult(
+        await runScript(
+          session,
+          buildUiTreeScript({ maxNodes: scriptMaxNodes, maxDepth, visibleOnly }),
+          opts,
+        ),
+        scriptMaxNodes,
+      );
+      if (deeper.nodes.length > parsed.nodes.length) {
+        parsed = deeper;
+        source = "script";
+      }
     } catch (e) {
       errors.push(toUiError(e));
     }
