@@ -27,6 +27,7 @@ import { AgentTranscript, type UiEvent } from "./AiAgentTranscript";
 export type AiAgentSectionProps = {
   visible?: boolean;
   session: McpSession | null;
+  proxypinSession?: McpSession | null;
   onOpenDevice: () => void;
   onOpenAiSettings: () => void;
 };
@@ -34,6 +35,7 @@ export type AiAgentSectionProps = {
 export function AiAgentSection({
   visible = true,
   session,
+  proxypinSession = null,
   onOpenDevice,
   onOpenAiSettings,
 }: AiAgentSectionProps) {
@@ -58,6 +60,14 @@ export function AiAgentSection({
 
   const profile = profiles.find((item) => item.id === profileId) ?? profiles[0];
   const turnCount = useMemo(() => history.filter((item) => item.role === "user").length, [history]);
+  const extraSessions = useMemo(
+    () =>
+      proxypinSession && proxypinSession.endpoint !== session?.endpoint
+        ? [{ label: "ProxyPin", prefix: "proxypin_", session: proxypinSession }]
+        : [],
+    [proxypinSession, session?.endpoint],
+  );
+  const hasAnySession = Boolean(session || proxypinSession);
 
   const applyIndex = useCallback((index: AiServiceIndex) => {
     const defaultChanged = index.defaultProfileId !== lastDefaultRef.current;
@@ -180,8 +190,8 @@ export function AiAgentSection({
   const send = async () => {
     if (running) return;
     setError("");
-    if (!session) {
-      setError("尚未连接 MCP Bridge，可前往设备页选择预设或手动连接。");
+    if (!hasAnySession) {
+      setError("尚未连接 AutoJs6 或 ProxyPin MCP，请前往「连接手机」页连接。");
       return;
     }
     if (!autoExecute) {
@@ -230,6 +240,7 @@ export function AiAgentSection({
         profile: credentials.profile,
         apiKey: credentials.apiKey,
         session,
+        extraSessions,
         signal: controller.signal,
         history,
         maxRounds,
@@ -274,19 +285,29 @@ export function AiAgentSection({
           <AppText style={s.eyebrow}>AI DEVICE AGENT</AppText>
           <AppText style={s.pageTitle}>AI 设备助手</AppText>
         </View>
-        <StatusBadge
-          label={session ? `MCP · ${session.tools.length} 工具` : "MCP 未连接"}
-          tone={session ? "online" : "offline"}
-          dot
-          onPress={onOpenDevice}
-        />
+        <View style={s.badgeGroup}>
+          <StatusBadge
+            label={session ? `AutoJs6 · ${session.tools.length}` : "AutoJs6 未连"}
+            tone={session ? "online" : "offline"}
+            dot={Boolean(session)}
+            onPress={onOpenDevice}
+          />
+          {proxypinSession ? (
+            <StatusBadge
+              label={`ProxyPin · ${proxypinSession.tools.length}`}
+              tone="online"
+              dot
+              onPress={onOpenDevice}
+            />
+          ) : null}
+        </View>
       </View>
 
-      {!session ? (
+      {!hasAnySession ? (
         <StudioCard
           tone="warn"
-          title="等待 MCP Bridge 连接"
-          subtitle="连接后 AI 可直接调用设备信息、控件树与脚本工具"
+          title="等待 MCP 连接"
+          subtitle="连接 AutoJs6 或 ProxyPin 后，AI 可直接调用设备控件树、脚本与抓包工具"
           right={
             <StudioButton
               label="去连接"
@@ -298,7 +319,7 @@ export function AiAgentSection({
           }
         >
           <AppText style={s.captionText}>
-            打开应用会自动尝试默认预设；如未连上请到设备页选择或输入地址。
+            可在「连接手机」页同时连接 AutoJs6 与 ProxyPin MCP，AI 会自动合并两者的工具。
           </AppText>
         </StudioCard>
       ) : null}
@@ -307,7 +328,7 @@ export function AiAgentSection({
         expanded={configExpanded}
         profiles={profiles}
         profile={profile}
-        session={session}
+        session={session ?? proxypinSession}
         modelOptions={modelOptions}
         loadingModels={loadingModels}
         modelNotice={modelNotice}
@@ -336,7 +357,7 @@ export function AiAgentSection({
         turnCount={turnCount}
         running={running}
         error={error}
-        canSend={Boolean(session && autoExecute && profile && prompt.trim())}
+        canSend={Boolean(hasAnySession && autoExecute && profile && prompt.trim())}
         onChangePrompt={setPrompt}
         onOpenAiSettings={onOpenAiSettings}
         onSend={() => void send()}
@@ -360,6 +381,12 @@ const s = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 2,
+  },
+  badgeGroup: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: 6,
   },
   eyebrow: {
     ...TYPO.eyebrow,

@@ -6,16 +6,14 @@ import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context"
 import { AiAgentSection } from "@/components/studio/AiAgentSection";
 import AiServiceSettings from "@/components/studio/AiServiceSettings";
 import { BlockEditorSection } from "@/components/studio/BlockEditorSection";
-import { DeviceOverviewSection } from "@/components/studio/DeviceOverviewSection";
+import { DeviceWorkspace } from "@/components/studio/DeviceWorkspace";
 import { DiagnosePanel } from "@/components/studio/DiagnosePanel";
-import { McpBridgePanel } from "@/components/studio/McpBridgePanel";
 import { ProjectLibraryModal } from "@/components/studio/ProjectLibraryModal";
-import { ProxyPinPanel } from "@/components/studio/ProxyPinPanel";
 import { ScriptExportModal } from "@/components/studio/ScriptExportModal";
-import { UiInspectorPanel } from "@/components/studio/UiInspectorPanel";
-import { WritePanel } from "@/components/studio/WritePanel";
+import { TapRecordWorkspace } from "@/components/studio/TapRecordWorkspace";
 import { AppText } from "@/components/ui/app-text";
 import { KeyboardAwareScrollView, useKeyboardHeight } from "@/components/ui/keyboard-aware";
+import { SheetModal } from "@/components/ui/sheet-modal";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { StudioButton } from "@/components/ui/studio-button";
 import { ToastBanner } from "@/components/ui/toast-banner";
@@ -37,25 +35,25 @@ import {
   parseDeviceSummary,
   type DeviceSummary,
 } from "@/lib/mcp/device-info";
-import { isProxypinSession } from "@/lib/mcp/proxypin";
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
 import { formatJson } from "@/lib/shared/json";
 import { generateUniqueBlockId } from "@/lib/studio/block-editor";
 import { getScriptFilename } from "@/lib/studio/export-script";
+import {
+  DEFAULT_STUDIO_GUARDS,
+  wrapScriptWithGuards,
+  type StudioGuards,
+} from "@/lib/studio/tap-builder";
 
-type Panel = "write" | "blocks" | "diagnose" | "agent" | "device";
+type Panel = "record" | "agent" | "device";
 type FeatherName = ComponentProps<typeof Feather>["name"];
 
 const NAV_ITEMS: { key: Panel; icon: FeatherName; label: string }[] = [
-  { key: "write", icon: "terminal", label: "生成" },
-  { key: "blocks", icon: "layers", label: "积木" },
-  { key: "diagnose", icon: "shield", label: "诊断" },
-  { key: "agent", icon: "cpu", label: "助手" },
-  { key: "device", icon: "smartphone", label: "设备" },
+  { key: "record", icon: "mouse-pointer", label: "录脚本" },
+  { key: "agent", icon: "cpu", label: "AI 助手" },
+  { key: "device", icon: "smartphone", label: "连接手机" },
 ];
-
-const DEFAULT_PROMPT = "进入频道签到，识别倒计时并浏览 15 秒，然后关闭弹窗";
 
 function formatRunOutput(value: unknown): string {
   if (typeof value === "string") return value;
@@ -104,15 +102,20 @@ export default function HomeScreen() {
     dismissAiDiff,
   } = useProjectLibrary();
 
-  const [panel, setPanel] = useState<Panel>("write");
-  const [prompt, setPrompt] = useState(DEFAULT_PROMPT);
+  const [panel, setPanel] = useState<Panel>("record");
+  const [advancedBlocksMode, setAdvancedBlocksMode] = useState(false);
+  const [prompt, setPrompt] = useState("");
+  const [guards, setGuards] = useState<StudioGuards>(DEFAULT_STUDIO_GUARDS);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+
   const [libraryVisible, setLibraryVisible] = useState(false);
   const [exportVisible, setExportVisible] = useState(false);
+  const [diagVisible, setDiagVisible] = useState(false);
   const [aiSettingsVisible, setAiSettingsVisible] = useState(false);
 
   const [bridgeReady, setBridgeReady] = useState(false);
   const [mcpSession, setMcpSession] = useState<McpSession | null>(null);
+  const [proxypinSession, setProxypinSession] = useState<McpSession | null>(null);
   const [plugins, setPlugins] = useState<DevicePlugins>(emptyPlugins);
   const [deviceSummary, setDeviceSummary] = useState<DeviceSummary>({});
   const [pluginsRefreshing, setPluginsRefreshing] = useState(false);
@@ -124,16 +127,10 @@ export default function HomeScreen() {
   const runningOnDeviceRef = useRef(false);
 
   const scriptFilename = useMemo(() => getScriptFilename(project), [project]);
-  const { code, blockRanges } = useMemo(() => generateCodeWithMap(project), [project]);
+  const { code: rawCode, blockRanges } = useMemo(() => generateCodeWithMap(project), [project]);
+  const code = useMemo(() => wrapScriptWithGuards(rawCode, guards), [rawCode, guards]);
 
-  const needsDiagnostics =
-    panel === "write" || panel === "blocks" || panel === "diagnose" || exportVisible;
-
-  const diagnostics = useMemo(
-    () => (needsDiagnostics ? diagnoseScript(code, plugins) : []),
-    [needsDiagnostics, code, plugins],
-  );
-
+  const diagnostics = useMemo(() => diagnoseScript(rawCode, plugins), [rawCode, plugins]);
   const diagnosticErrorCount = useMemo(
     () => diagnostics.filter((item) => item.severity === "ERROR").length,
     [diagnostics],
@@ -191,14 +188,18 @@ export default function HomeScreen() {
 
   const handleJumpToBlock = useCallback((blockId: string) => {
     setFocusedBlockId(blockId);
-    setPanel("blocks");
+    setDiagVisible(false);
+    setPanel("record");
+    setAdvancedBlocksMode(true);
   }, []);
 
   const handlePromptHandoff = useCallback(
     (nextPrompt: string) => {
       setPrompt(nextPrompt);
-      setPanel("write");
-      setNotice("已填入指令到生成页，可调整后点击「AI 改写」。", "info");
+      setDiagVisible(false);
+      setPanel("record");
+      setAdvancedBlocksMode(false);
+      setNotice("已填入指令，展开「AI 帮我改」即可应用。", "info");
     },
     [setNotice],
   );
@@ -208,7 +209,13 @@ export default function HomeScreen() {
   }, []);
 
   const handleRunOnDevice = useCallback(async () => {
-    if (!mcpSession || !runnableScriptTool || runningOnDeviceRef.current) return;
+    if (!mcpSession || !runnableScriptTool || runningOnDeviceRef.current) {
+      if (!mcpSession) {
+        setPanel("device");
+        setNotice("请先连接手机后再试跑脚本。", "info");
+      }
+      return;
+    }
     runningOnDeviceRef.current = true;
     setRunningOnDevice(true);
     const startedAt = Date.now();
@@ -227,7 +234,7 @@ export default function HomeScreen() {
       setNotice(
         isErr
           ? `设备执行返回错误（${elapsedMs} ms）`
-          : `已在设备执行 ${scriptFilename}（${elapsedMs} ms）`,
+          : `已在设备试跑 ${scriptFilename}（${elapsedMs} ms）`,
         isErr ? "error" : "success",
       );
     } catch (error) {
@@ -241,7 +248,7 @@ export default function HomeScreen() {
     }
   }, [mcpSession, runnableScriptTool, code, scriptFilename, setNotice]);
 
-  const handleInsertInspectorBlock = useCallback(
+  const handleInsertTapBlock = useCallback(
     (block: { type: BlockType; params: Block["params"] }) => {
       const id = generateUniqueBlockId(project, block.type);
       const nextBlock: Block = {
@@ -254,47 +261,84 @@ export default function HomeScreen() {
     [project, updateActiveProject],
   );
 
-  const handleInsertInspectorCode = useCallback(
-    (snippet: string) => handleInsertInspectorBlock({ type: "rawJs", params: { code: snippet } }),
-    [handleInsertInspectorBlock],
-  );
-
-  const isProxypinOnline = Boolean(
-    mcpSession && isProxypinSession(mcpSession.endpoint, mcpSession.tools),
-  );
-
   return (
     <SafeAreaView style={s.safe} edges={["top"]}>
+      {/* Streamlined Studio Header */}
       <View style={s.header}>
         <View style={s.headerLeft}>
-          <View style={s.brandMark}>
-            <Feather name="terminal" size={16} color={STUDIO_COLORS.onAccent} />
-          </View>
           <Pressable
             onPress={() => setLibraryVisible(true)}
             accessibilityRole="button"
             accessibilityLabel="切换或管理本地项目"
             style={({ pressed }) => [s.projectPill, pressed && s.projectPillPressed]}
           >
+            <View
+              style={[
+                s.connDot,
+                { backgroundColor: bridgeReady ? STUDIO_COLORS.accent : STUDIO_COLORS.textMuted },
+              ]}
+            />
             <AppText style={s.projectPillName} numberOfLines={1}>
               {project.name}
             </AppText>
-            <View style={s.projectCount}>
-              <AppText style={s.projectCountText}>
-                {storageReady ? library.projects.length : "…"}
-              </AppText>
-            </View>
-            <Feather name="chevron-down" size={14} color={STUDIO_COLORS.accent} />
+            <AppText style={s.projectCountText}>
+              {storageReady ? `(${library.projects.length})` : ""}
+            </AppText>
+            <Feather name="chevron-down" size={14} color={STUDIO_COLORS.textSecondary} />
           </Pressable>
+
+          {panel === "record" ? (
+            <View style={s.undoGroup}>
+              <StudioButton
+                variant="ghost"
+                size="sm"
+                icon="rotate-ccw"
+                accessibilityLabel="撤销"
+                disabled={!canUndo}
+                onPress={undo}
+              />
+              <StudioButton
+                variant="ghost"
+                size="sm"
+                icon="rotate-cw"
+                accessibilityLabel="重做"
+                disabled={!canRedo}
+                onPress={redo}
+              />
+            </View>
+          ) : null}
         </View>
 
         <View style={s.headerRight}>
-          <StatusBadge
-            label={bridgeReady ? "Bridge 在线" : "未连接"}
-            tone={bridgeReady ? "online" : "offline"}
-            dot
-            onPress={() => setPanel("device")}
+          {diagnosticErrorCount > 0 || diagnosticWarnCount > 0 ? (
+            <StatusBadge
+              label={
+                diagnosticErrorCount > 0
+                  ? `${diagnosticErrorCount} 错误`
+                  : `${diagnosticWarnCount} 提醒`
+              }
+              tone={diagnosticErrorCount > 0 ? "error" : "warn"}
+              onPress={() => setDiagVisible(true)}
+            />
+          ) : null}
+
+          <StudioButton
+            variant="ghost"
+            size="sm"
+            icon="code"
+            accessibilityLabel="查看或导出脚本"
+            onPress={() => setExportVisible(true)}
           />
+
+          <StudioButton
+            label={runningOnDevice ? "试跑中" : canRunOnDevice ? "试跑" : "连接"}
+            variant={canRunOnDevice ? "primary" : "secondary"}
+            size="sm"
+            icon={canRunOnDevice ? "play" : "smartphone"}
+            loading={runningOnDevice}
+            onPress={() => void handleRunOnDevice()}
+          />
+
           <StudioButton
             variant="ghost"
             size="sm"
@@ -316,8 +360,6 @@ export default function HomeScreen() {
           <View style={s.rail}>
             {NAV_ITEMS.map((item) => {
               const active = panel === item.key;
-              const showDiagBadge =
-                item.key === "diagnose" && (diagnosticErrorCount > 0 || diagnosticWarnCount > 0);
               return (
                 <Pressable
                   key={item.key}
@@ -331,24 +373,11 @@ export default function HomeScreen() {
                   ]}
                 >
                   {active ? <View style={s.railIndicator} /> : null}
-                  <View style={s.iconWrap}>
-                    <Feather
-                      name={item.icon}
-                      size={18}
-                      color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
-                    />
-                    {showDiagBadge ? (
-                      <View
-                        style={[
-                          s.badgeDot,
-                          {
-                            backgroundColor:
-                              diagnosticErrorCount > 0 ? STUDIO_COLORS.danger : STUDIO_COLORS.warn,
-                          },
-                        ]}
-                      />
-                    ) : null}
-                  </View>
+                  <Feather
+                    name={item.icon}
+                    size={18}
+                    color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
+                  />
                   <AppText style={[s.railLabel, active && s.navLabelActive]} numberOfLines={1}>
                     {item.label}
                   </AppText>
@@ -365,117 +394,87 @@ export default function HomeScreen() {
           showsVerticalScrollIndicator={false}
         >
           <View style={[s.inner, isWide && s.innerWide]}>
-            {panel === "write" ? (
-              <WritePanel
-                project={project}
-                code={code}
-                scriptFilename={scriptFilename}
-                blockRanges={blockRanges}
-                prompt={prompt}
-                onChangePrompt={setPrompt}
-                rewriting={rewriting}
-                onRewrite={() => void handleRewrite()}
-                canUndoAi={Boolean(aiUndo && aiUndo.projectId === project.id)}
-                onUndoAi={undoLastAiRewrite}
-                lastAiDiff={lastAiDiff}
-                onDismissAiDiff={dismissAiDiff}
-                corruptedError={corruptedError}
-                onOpenLibrary={() => setLibraryVisible(true)}
-                onOpenBlocks={() => setPanel("blocks")}
-                onJumpToBlock={handleJumpToBlock}
-                onOpenExport={() => setExportVisible(true)}
-                onOpenDevice={() => setPanel("device")}
-                canRunOnDevice={canRunOnDevice}
-                runningOnDevice={runningOnDevice}
-                onRunOnDevice={() => void handleRunOnDevice()}
-                deviceRunResult={deviceRunResult}
-                diagnosticErrorCount={diagnosticErrorCount}
-                diagnosticWarnCount={diagnosticWarnCount}
-                onOpenDiagnose={() => setPanel("diagnose")}
-                onNotice={setNotice}
-              />
-            ) : null}
-
-            {panel === "blocks" ? (
-              <BlockEditorSection
-                project={project}
-                code={code}
-                blockRanges={blockRanges}
-                focusedBlockId={focusedBlockId}
-                onSelectBlock={setFocusedBlockId}
-                onChangeProject={updateActiveProject}
-                onOpenExport={() => setExportVisible(true)}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={undo}
-                onRedo={redo}
-                canRunOnDevice={canRunOnDevice}
-                runningOnDevice={runningOnDevice}
-                onRunOnDevice={() => void handleRunOnDevice()}
-                deviceRunResult={deviceRunResult}
-                hasErrorDiagnostics={diagnosticErrorCount > 0}
-              />
-            ) : null}
-
-            {panel === "diagnose" ? (
-              <DiagnosePanel
-                diagnostics={diagnostics}
-                code={code}
-                blockRanges={blockRanges}
-                project={project}
-                bridgeReady={bridgeReady}
-                pluginsRefreshing={pluginsRefreshing}
-                onLocateBlock={handleJumpToBlock}
-                onRefreshPlugins={handleRefreshPlugins}
-                onFixWithAi={handlePromptHandoff}
-                onOpenDevice={() => setPanel("device")}
-              />
+            {panel === "record" ? (
+              advancedBlocksMode ? (
+                <View style={s.advWrap}>
+                  <View style={s.advBackBar}>
+                    <StudioButton
+                      label="返回零代码点选模式"
+                      variant="secondary"
+                      size="sm"
+                      icon="arrow-left"
+                      onPress={() => setAdvancedBlocksMode(false)}
+                    />
+                  </View>
+                  <BlockEditorSection
+                    project={project}
+                    code={code}
+                    blockRanges={blockRanges}
+                    focusedBlockId={focusedBlockId}
+                    onSelectBlock={setFocusedBlockId}
+                    onChangeProject={updateActiveProject}
+                    onOpenExport={() => setExportVisible(true)}
+                    canUndo={canUndo}
+                    canRedo={canRedo}
+                    onUndo={undo}
+                    onRedo={redo}
+                    canRunOnDevice={canRunOnDevice}
+                    runningOnDevice={runningOnDevice}
+                    onRunOnDevice={() => void handleRunOnDevice()}
+                    deviceRunResult={deviceRunResult}
+                    hasErrorDiagnostics={diagnosticErrorCount > 0}
+                  />
+                </View>
+              ) : (
+                <TapRecordWorkspace
+                  project={project}
+                  session={mcpSession}
+                  guards={guards}
+                  onChangeGuards={setGuards}
+                  onInsertBlock={handleInsertTapBlock}
+                  onChangeProject={updateActiveProject}
+                  prompt={prompt}
+                  onChangePrompt={setPrompt}
+                  rewriting={rewriting}
+                  onRewrite={() => void handleRewrite()}
+                  canUndoAi={Boolean(aiUndo && aiUndo.projectId === project.id)}
+                  onUndoAi={undoLastAiRewrite}
+                  lastAiDiff={lastAiDiff}
+                  onDismissAiDiff={dismissAiDiff}
+                  deviceRunResult={deviceRunResult}
+                  onOpenDevice={() => setPanel("device")}
+                  onOpenAdvancedBlocks={() => setAdvancedBlocksMode(true)}
+                  onNotice={setNotice}
+                />
+              )
             ) : null}
 
             <AiAgentSection
               visible={panel === "agent"}
               session={mcpSession}
+              proxypinSession={proxypinSession}
               onOpenDevice={() => setPanel("device")}
               onOpenAiSettings={() => setAiSettingsVisible(true)}
             />
 
-            {panel === "device" ? (
-              <DeviceOverviewSection
-                bridgeReady={bridgeReady}
-                session={mcpSession}
-                plugins={plugins}
-                deviceSummary={deviceSummary}
-                refreshing={pluginsRefreshing}
-                onRefreshPlugins={handleRefreshPlugins}
-              />
-            ) : null}
-
-            <McpBridgePanel
+            <DeviceWorkspace
               visible={panel === "device"}
+              bridgeReady={bridgeReady}
+              session={mcpSession}
+              proxypinSession={proxypinSession}
+              plugins={plugins}
+              deviceSummary={deviceSummary}
+              refreshing={pluginsRefreshing}
               refreshSignal={pluginRefreshSignal}
+              onRefreshPlugins={handleRefreshPlugins}
               onBridgeReady={setBridgeReady}
               onSessionChanged={handleSessionChanged}
+              onProxypinSessionChanged={setProxypinSession}
               onDeviceInfoUpdated={handleDeviceInfoUpdated}
               onPluginsRefreshingChange={setPluginsRefreshing}
               onNotice={setNotice}
+              onUseInAi={handlePromptHandoff}
             />
-
-            <UiInspectorPanel
-              key={mcpSession?.endpoint ?? "no-session"}
-              visible={panel === "device"}
-              session={mcpSession}
-              onInsertBlock={handleInsertInspectorBlock}
-              onInsertCode={handleInsertInspectorCode}
-              onNotice={setNotice}
-            />
-
-            {panel === "device" && isProxypinOnline && mcpSession ? (
-              <ProxyPinPanel
-                session={mcpSession}
-                onNotice={setNotice}
-                onUseInAi={handlePromptHandoff}
-              />
-            ) : null}
           </View>
         </KeyboardAwareScrollView>
       </View>
@@ -484,8 +483,6 @@ export default function HomeScreen() {
         <View style={[s.dock, { paddingBottom: Math.max(8, insets.bottom + 6) }]}>
           {NAV_ITEMS.map((item) => {
             const active = panel === item.key;
-            const showDiagBadge =
-              item.key === "diagnose" && (diagnosticErrorCount > 0 || diagnosticWarnCount > 0);
             return (
               <Pressable
                 key={item.key}
@@ -497,24 +494,11 @@ export default function HomeScreen() {
                 <View
                   style={[s.dockIndicator, active && { backgroundColor: STUDIO_COLORS.accent }]}
                 />
-                <View style={s.iconWrap}>
-                  <Feather
-                    name={item.icon}
-                    size={18}
-                    color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
-                  />
-                  {showDiagBadge ? (
-                    <View
-                      style={[
-                        s.badgeDot,
-                        {
-                          backgroundColor:
-                            diagnosticErrorCount > 0 ? STUDIO_COLORS.danger : STUDIO_COLORS.warn,
-                        },
-                      ]}
-                    />
-                  ) : null}
-                </View>
+                <Feather
+                  name={item.icon}
+                  size={18}
+                  color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
+                />
                 <AppText style={[s.dockLabel, active && s.navLabelActive]} numberOfLines={1}>
                   {item.label}
                 </AppText>
@@ -523,6 +507,30 @@ export default function HomeScreen() {
           })}
         </View>
       ) : null}
+
+      {/* Diagnostics Bottom Sheet (No longer occupies a permanent top-level Tab) */}
+      <SheetModal
+        visible={diagVisible}
+        title="脚本检查与诊断"
+        subtitle="点击定位对应步骤，或一键交给 AI 修复"
+        onClose={() => setDiagVisible(false)}
+      >
+        <DiagnosePanel
+          diagnostics={diagnostics}
+          code={rawCode}
+          blockRanges={blockRanges}
+          project={project}
+          bridgeReady={bridgeReady}
+          pluginsRefreshing={pluginsRefreshing}
+          onLocateBlock={handleJumpToBlock}
+          onRefreshPlugins={handleRefreshPlugins}
+          onFixWithAi={handlePromptHandoff}
+          onOpenDevice={() => {
+            setDiagVisible(false);
+            setPanel("device");
+          }}
+        />
+      </SheetModal>
 
       <Modal
         visible={aiSettingsVisible}
@@ -584,8 +592,8 @@ const s = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACE.sm,
-    paddingHorizontal: SPACE.lg,
-    paddingVertical: 10,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: 8,
     backgroundColor: STUDIO_COLORS.surface,
     borderBottomWidth: 1,
     borderBottomColor: STUDIO_COLORS.border,
@@ -593,68 +601,57 @@ const s = StyleSheet.create({
   headerLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACE.sm,
+    gap: 6,
     flex: 1,
     minWidth: 0,
-  },
-  brandMark: {
-    width: 34,
-    height: 34,
-    borderRadius: RADIUS.md,
-    backgroundColor: STUDIO_COLORS.accent,
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
   },
   projectPill: {
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    minHeight: 36,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: RADIUS.md,
     backgroundColor: STUDIO_COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.borderStrong,
-    maxWidth: 260,
-    flexShrink: 1,
+    maxWidth: 210,
   },
   projectPillPressed: {
     backgroundColor: STUDIO_COLORS.surfaceHover,
-    borderColor: STUDIO_COLORS.borderAccent,
+  },
+  connDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    flexShrink: 0,
   },
   projectPillName: {
-    ...TYPO.button,
+    ...TYPO.label,
     color: STUDIO_COLORS.text,
     flexShrink: 1,
   },
-  projectCount: {
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: RADIUS.pill,
-    backgroundColor: STUDIO_COLORS.bg,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.border,
-  },
   projectCountText: {
     ...TYPO.caption,
-    fontWeight: "700",
-    color: STUDIO_COLORS.textSecondary,
+    color: STUDIO_COLORS.textMuted,
+  },
+  undoGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
   },
   headerRight: {
     flexDirection: "row",
     alignItems: "center",
-    gap: SPACE.sm,
+    gap: 4,
     flexShrink: 0,
   },
   toastWrap: {
-    paddingHorizontal: SPACE.lg,
+    paddingHorizontal: SPACE.md,
     paddingTop: SPACE.sm,
   },
   workspaceRow: {
     flex: 1,
     flexDirection: "row",
+    minHeight: 0,
   },
   rail: {
     width: LAYOUT.railWidth,
@@ -662,11 +659,11 @@ const s = StyleSheet.create({
     borderRightWidth: 1,
     borderRightColor: STUDIO_COLORS.border,
     paddingVertical: SPACE.md,
-    gap: SPACE.xs,
     alignItems: "center",
+    gap: SPACE.sm,
   },
   railItem: {
-    width: 56,
+    width: 54,
     paddingVertical: 10,
     borderRadius: RADIUS.md,
     alignItems: "center",
@@ -682,27 +679,32 @@ const s = StyleSheet.create({
   },
   railIndicator: {
     position: "absolute",
-    left: -6,
+    left: 0,
     top: 10,
     bottom: 10,
     width: 3,
-    borderRadius: 2,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
     backgroundColor: STUDIO_COLORS.accent,
   },
   railLabel: {
-    ...TYPO.caption,
+    fontSize: 10,
+    fontWeight: "600",
     color: STUDIO_COLORS.textSecondary,
+  },
+  navLabelActive: {
+    color: STUDIO_COLORS.accent,
+    fontWeight: "700",
   },
   scroll: {
     flex: 1,
   },
   content: {
-    padding: SPACE.lg,
+    padding: SPACE.md,
     paddingBottom: SPACE.xxl,
   },
   contentWide: {
-    padding: SPACE.xl,
-    paddingBottom: SPACE.xxl,
+    padding: SPACE.lg,
     alignItems: "center",
   },
   inner: {
@@ -712,50 +714,40 @@ const s = StyleSheet.create({
   innerWide: {
     maxWidth: LAYOUT.maxContentWidth,
   },
-  iconWrap: {
-    position: "relative",
-    alignItems: "center",
-    justifyContent: "center",
+  advWrap: {
+    gap: SPACE.sm,
   },
-  badgeDot: {
-    position: "absolute",
-    top: -2,
-    right: -4,
-    width: 7,
-    height: 7,
-    borderRadius: 4,
+  advBackBar: {
+    flexDirection: "row",
+    alignItems: "center",
   },
   dock: {
     flexDirection: "row",
-    justifyContent: "space-around",
     backgroundColor: STUDIO_COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: STUDIO_COLORS.border,
-    paddingTop: 2,
+    paddingTop: 6,
+    paddingHorizontal: SPACE.sm,
   },
   dockItem: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    paddingTop: 6,
-    gap: 3,
-    minHeight: 48,
+    gap: 4,
+    paddingVertical: 4,
     position: "relative",
   },
   dockIndicator: {
     position: "absolute",
-    top: 0,
+    top: -6,
     width: 24,
-    height: 2,
-    borderRadius: 1,
+    height: 2.5,
+    borderRadius: 2,
     backgroundColor: "transparent",
   },
   dockLabel: {
-    ...TYPO.caption,
+    fontSize: 11,
+    fontWeight: "600",
     color: STUDIO_COLORS.textSecondary,
-  },
-  navLabelActive: {
-    color: STUDIO_COLORS.accent,
-    fontWeight: "700",
   },
 });

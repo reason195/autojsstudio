@@ -10,6 +10,7 @@ export type StudioCardProps = {
   children: ReactNode;
   title?: string;
   subtitle?: string;
+  /** Kept for backward compatibility; rendered subtly only when explicitly needed. */
   eyebrow?: string;
   right?: ReactNode;
   tone?: StudioCardTone;
@@ -18,20 +19,19 @@ export type StudioCardProps = {
   contentStyle?: StyleProp<ViewStyle>;
 };
 
-const TONE_STYLE: Record<StudioCardTone, { bg: string; border: string }> = {
-  default: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.border },
-  elevated: { bg: STUDIO_COLORS.surfaceElevated, border: STUDIO_COLORS.borderStrong },
-  accent: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.borderAccent },
-  warn: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.warnBorder },
-  danger: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.dangerBorder },
-  cyan: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.cyanBorder },
+const TONE_STYLE: Record<StudioCardTone, { bg: string; border: string; borderWidth: number }> = {
+  default: { bg: STUDIO_COLORS.surface, border: "transparent", borderWidth: 0 },
+  elevated: { bg: STUDIO_COLORS.surfaceElevated, border: STUDIO_COLORS.border, borderWidth: 1 },
+  accent: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.borderAccent, borderWidth: 1 },
+  warn: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.warnBorder, borderWidth: 1 },
+  danger: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.dangerBorder, borderWidth: 1 },
+  cyan: { bg: STUDIO_COLORS.surface, border: STUDIO_COLORS.cyanBorder, borderWidth: 1 },
 };
 
 export function StudioCard({
   children,
   title,
   subtitle,
-  eyebrow,
   right,
   tone = "default",
   padded = true,
@@ -39,13 +39,17 @@ export function StudioCard({
   contentStyle,
 }: StudioCardProps) {
   const palette = TONE_STYLE[tone];
-  const hasHeader = Boolean(eyebrow || title || subtitle || right);
+  const hasHeader = Boolean(title || subtitle || right);
 
   return (
     <View
       style={[
         s.card,
-        { backgroundColor: palette.bg, borderColor: palette.border },
+        {
+          backgroundColor: palette.bg,
+          borderColor: palette.border,
+          borderWidth: palette.borderWidth,
+        },
         padded && s.padded,
         style,
       ]}
@@ -53,11 +57,6 @@ export function StudioCard({
       {hasHeader ? (
         <View style={s.header}>
           <View style={s.headerText}>
-            {eyebrow ? (
-              <AppText style={s.eyebrow} numberOfLines={1}>
-                {eyebrow}
-              </AppText>
-            ) : null}
             {title ? (
               <AppText style={s.title} numberOfLines={2}>
                 {title}
@@ -79,7 +78,6 @@ export function StudioCard({
 
 const s = StyleSheet.create({
   card: {
-    borderWidth: 1,
     borderRadius: RADIUS.lg,
     gap: SPACE.md,
   },
@@ -96,10 +94,6 @@ const s = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 3,
-  },
-  eyebrow: {
-    ...TYPO.eyebrow,
-    color: STUDIO_COLORS.cyan,
   },
   title: {
     ...TYPO.cardTitle,

@@ -40,11 +40,25 @@ type CompletionResult = {
   toolCalls: McpAgentToolCall[];
 };
 
+export type ExtraMcpSession = {
+  label: string;
+  prefix?: string;
+  session: McpSession;
+};
+
+export type RegisteredAgentTool = {
+  exposedName: string;
+  tool: McpTool;
+  session: McpSession;
+  sourceLabel: string;
+};
+
 export type RunMcpAgentInput = {
   prompt: string;
   profile: AiServiceProfile;
   apiKey: string;
-  session: McpSession;
+  session?: McpSession | null;
+  extraSessions?: ExtraMcpSession[];
   signal: AbortSignal;
   onEvent: (event: AgentEvent) => void;
   history?: McpAgentMessage[];
@@ -118,6 +132,65 @@ export function toOpenAiTools(tools: McpTool[]): JsonObject[] {
         parameters: toolParameters(tool),
       },
     }));
+}
+
+export function buildAgentToolRegistry(
+  primarySession?: McpSession | null,
+  extraSessions: ExtraMcpSession[] = [],
+): {
+  openAiTools: JsonObject[];
+  lookup: Map<string, RegisteredAgentTool>;
+  sourceLabels: string[];
+} {
+  const lookup = new Map<string, RegisteredAgentTool>();
+  const openAiTools: JsonObject[] = [];
+  const sourceLabels: string[] = [];
+  const seenEndpoints = new Set<string>();
+
+  const registerSession = (session: McpSession, sourceLabel: string, prefix?: string) => {
+    const normalizedEndpoint = session.endpoint.trim().replace(/\/$/, "");
+    if (normalizedEndpoint && seenEndpoints.has(normalizedEndpoint)) return;
+    if (normalizedEndpoint) seenEndpoints.add(normalizedEndpoint);
+
+    let addedForSession = 0;
+    for (const tool of session.tools) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)) continue;
+      let exposedName = tool.name;
+      if (lookup.has(exposedName)) {
+        const candidate =
+          `${prefix || `${sourceLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_")}_`}${tool.name}`.slice(
+            0,
+            64,
+          );
+        if (!/^[A-Za-z0-9_-]{1,64}$/.test(candidate) || lookup.has(candidate)) continue;
+        exposedName = candidate;
+      }
+      lookup.set(exposedName, { exposedName, tool, session, sourceLabel });
+      const descPrefix = sourceLabel && sourceLabel !== "AutoJs6" ? `[${sourceLabel}] ` : "";
+      openAiTools.push({
+        type: "function",
+        function: {
+          name: exposedName,
+          description: `${descPrefix}${tool.description || `${sourceLabel} MCP tool`}`.slice(
+            0,
+            700,
+          ),
+          parameters: toolParameters(tool),
+        },
+      });
+      addedForSession += 1;
+    }
+    if (addedForSession > 0) sourceLabels.push(sourceLabel);
+  };
+
+  if (primarySession) {
+    registerSession(primarySession, "AutoJs6");
+  }
+  for (const extra of extraSessions) {
+    registerSession(extra.session, extra.label, extra.prefix);
+  }
+
+  return { openAiTools, lookup, sourceLabels };
 }
 
 function looksBinary(text: string): boolean {
@@ -232,17 +305,27 @@ export async function runMcpAgent(input: RunMcpAgentInput): Promise<RunMcpAgentR
   const prompt = input.prompt.trim();
   if (!prompt) throw new Error("请先描述要执行的设备任务。");
   if (prompt.length > 4_000) throw new Error("任务描述过长，请控制在 4000 个字符以内。");
-  if (!input.session.tools.length)
-    throw new Error("MCP 还没有可用工具，请先在设备页完成工具发现。");
+  const registry = buildAgentToolRegistry(input.session, input.extraSessions);
+  const totalTools =
+    (input.session?.tools.length ?? 0) +
+    (input.extraSessions?.reduce((sum, item) => sum + item.session.tools.length, 0) ?? 0);
+  if (!totalTools) {
+    throw new Error("MCP 还没有可用工具，请先在设备页完成 AutoJs6 或 ProxyPin 连接。");
+  }
 
   const maxRounds = Math.max(1, Math.min(input.maxRounds ?? 10, 16));
   const maxToolCalls = Math.max(1, Math.min(input.maxToolCalls ?? 20, 40));
-  const tools = toOpenAiTools(input.session.tools);
+  const tools = registry.openAiTools;
   if (!tools.length) throw new Error("MCP 工具名称均不符合模型函数名限制。");
+
+  const hasExtraSource = registry.sourceLabels.some((label) => label !== "AutoJs6");
+  const systemPrompt = hasExtraSource
+    ? `${SYSTEM_PROMPT}\nAdditional MCP servers connected (${registry.sourceLabels.join(", ")}): you may directly call ProxyPin traffic tools (such as list_flows, search_flows, get_flow_detail, get_flow_body) alongside Android device tools to inspect captured HTTP requests and build or debug scripts.`
+    : SYSTEM_PROMPT;
 
   const priorHistory = input.history?.length ? compactAgentHistory(input.history) : [];
   const messages: McpAgentMessage[] = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
     ...priorHistory,
     { role: "user", content: prompt },
   ];
@@ -320,8 +403,8 @@ export async function runMcpAgent(input: RunMcpAgentInput): Promise<RunMcpAgentR
         continue;
       }
 
-      const tool = input.session.tools.find((item) => item.name === name);
-      if (!tool) {
+      const registered = registry.lookup.get(name);
+      if (!registered) {
         log.status = "error";
         log.error = `MCP 工具不存在：${name || "(未命名)"}`;
         input.onEvent({ type: "tool", call: { ...log } });
@@ -334,11 +417,11 @@ export async function runMcpAgent(input: RunMcpAgentInput): Promise<RunMcpAgentR
       }
 
       try {
-        const result = await input.session.client.callTool(
-          tool,
+        const result = await registered.session.client.callTool(
+          registered.tool,
           args,
-          input.session.mode,
-          input.session.protocolVersion,
+          registered.session.mode,
+          registered.session.protocolVersion,
         );
         log.status = "ok";
         log.resultText = toolResultToText(result);
