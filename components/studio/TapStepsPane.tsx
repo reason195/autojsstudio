@@ -38,7 +38,7 @@ export type TapStepsPaneProps = {
 const QUICK_AI_PROMPTS = [
   "每一步多等 2 秒防卡顿",
   "在末尾加一步自动关闭弹窗",
-  "循环浏览 15 秒并检测 +1京豆",
+  "循环浏览 15 秒，看到「已完成」就停",
 ];
 
 export const TapStepsPane = memo(function TapStepsPane({
@@ -67,12 +67,12 @@ export const TapStepsPane = memo(function TapStepsPane({
   };
 
   const handleDuplicateBlock = (id: string) => {
-    onChangeProject(duplicateBlockAtPath(project, [], id), "已复制这一步");
+    onChangeProject(duplicateBlockAtPath(project, [], id), "已复制步骤");
   };
 
   const handleDeleteBlock = (id: string) => {
     if (selectedBlockId === id) setSelectedBlockId(null);
-    onChangeProject(deleteBlockAtPath(project, [], id), "已删除步骤（可点顶部撤销）");
+    onChangeProject(deleteBlockAtPath(project, [], id), "已删除步骤（可撤销）");
   };
 
   const toggleGuard = (key: keyof StudioGuards) => {
@@ -118,7 +118,7 @@ export const TapStepsPane = memo(function TapStepsPane({
             style={[s.guardChip, guards.ratioCoords && s.guardChipCyan]}
           >
             <AppText style={[s.guardChipText, guards.ratioCoords && s.guardChipTextCyan]}>
-              {guards.ratioCoords ? "✓ " : ""}比例坐标+防假点击
+              {guards.ratioCoords ? "✓ " : ""}坐标点击 + 防 H5 点不中
             </AppText>
           </Pressable>
         </View>
@@ -131,7 +131,7 @@ export const TapStepsPane = memo(function TapStepsPane({
             <View style={s.aiBarCollapsedLeft}>
               <Feather name="zap" size={14} color={STUDIO_COLORS.accent} />
               <AppText style={s.aiPlaceholder} numberOfLines={1}>
-                用大白话让 AI 帮你改流程或补步骤…
+                用白话让 AI 改步骤…
               </AppText>
             </View>
             <View style={s.aiPill}>
@@ -222,9 +222,7 @@ export const TapStepsPane = memo(function TapStepsPane({
       >
         {project.root.length === 0 ? (
           <View style={s.emptySteps}>
-            <AppText style={s.emptyStepsText}>
-              还没有步骤，在左侧点一下手机布局框就能自动生成。
-            </AppText>
+            <AppText style={s.emptyStepsText}>暂无步骤，去「点屏幕录步骤」点选控件即可添加</AppText>
           </View>
         ) : (
           project.root.map((block, idx) => {

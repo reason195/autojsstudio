@@ -71,7 +71,7 @@ export function Select<T extends string>({
         )
       : options;
     if (allowCustom && q && !options.some((option) => option.value === q)) {
-      return [{ value: q as T, label: `使用“${q}”`, description: "自定义名称" }, ...base];
+      return [{ value: q as T, label: `使用「${q}」`, description: "自定义名称" }, ...base];
     }
     return base;
   }, [options, query, allowCustom]);

@@ -55,7 +55,7 @@ export const TapActionDock = memo(function TapActionDock({
     return (
       <View style={s.actionHint}>
         <Feather name="mouse-pointer" size={13} color={STUDIO_COLORS.textMuted} />
-        <AppText style={s.actionHintText}>点画面里任意绿框选中控件，操作菜单才会出现在这里</AppText>
+        <AppText style={s.actionHintText}>点选画面上的控件或位置即可添加步骤</AppText>
       </View>
     );
   }
@@ -70,8 +70,8 @@ export const TapActionDock = memo(function TapActionDock({
         <View style={s.actionDockHead}>
           <AppText style={s.actionDockTitle} numberOfLines={1}>
             {selectedNode
-              ? `已选「${formatNodeLabel(selectedNode)}」，要做什么？`
-              : `已选屏幕位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
+              ? `「${formatNodeLabel(selectedNode)}」`
+              : `位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
           </AppText>
 
           <View style={s.actionDockHeadRight}>
@@ -116,7 +116,7 @@ export const TapActionDock = memo(function TapActionDock({
 
         <View style={s.actionButtonsRow}>
           <StudioButton
-            label="点一下它"
+            label="点击控件"
             variant="primary"
             size="sm"
             icon="mouse-pointer"
@@ -124,7 +124,7 @@ export const TapActionDock = memo(function TapActionDock({
             onPress={() => trigger("click")}
           />
           <StudioButton
-            label="识字/比例点"
+            label="找字点击"
             variant="secondary"
             size="sm"
             icon="crosshair"
@@ -132,14 +132,14 @@ export const TapActionDock = memo(function TapActionDock({
             onPress={() => trigger("ocrClick")}
           />
           <StudioButton
-            label="逛一会领豆"
+            label="慢滑浏览"
             variant="secondary"
             size="sm"
             icon="clock"
             onPress={() => trigger("browse")}
           />
           <StudioButton
-            label="横滑切回App"
+            label="切回原 App"
             variant="secondary"
             size="sm"
             icon="corner-up-left"
@@ -163,7 +163,7 @@ export const TapActionDock = memo(function TapActionDock({
           ) : null}
           {selectedNode ? (
             <StudioButton
-              label="设为安全主页"
+              label="设为返回锚点"
               variant="ghost"
               size="sm"
               icon="anchor"

@@ -96,7 +96,7 @@ export async function getAiServiceCredentials(
   if (!profile) return null;
   const apiKey = (await SecureStore.getItemAsync(apiKeyStorageKey(profile.id))) ?? "";
   if (profile.provider === "openai-compatible" && !apiKey) {
-    throw new Error(`“${profile.name}”没有可用的 API Key，请在 AI 设置中更新配置。`);
+    throw new Error(`「${profile.name}」没有可用的 API Key，请在 AI 设置中更新配置。`);
   }
   return { profile, apiKey };
 }

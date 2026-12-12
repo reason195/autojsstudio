@@ -155,7 +155,7 @@ function ScriptExportModalContent({
           />
           {onRunOnDevice ? (
             <StudioButton
-              label="在设备运行"
+              label="真机试跑"
               variant="primary"
               size="sm"
               icon="play"

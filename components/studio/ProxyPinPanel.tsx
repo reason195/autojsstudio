@@ -193,7 +193,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
       say(
         list.length
           ? `${mode === "search" ? "搜索" : "实时"}流量：${list.length} 条${historyId ? "（历史会话）" : ""}。`
-          : "没有匹配流量；请先在 ProxyPin 中触发目标请求。",
+          : "暂无匹配流量，请先在 ProxyPin 触发请求。",
         list.length ? "success" : "warn",
       );
     } catch (error) {
@@ -359,7 +359,7 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
             title="选择实时或历史会话"
             value={historyId ?? "__live__"}
             options={[
-              { value: "__live__", label: "实时捕获缓冲区" },
+              { value: "__live__", label: "实时抓包" },
               ...histories.map((item) => ({ value: String(item.id), label: item.label })),
             ]}
             onChange={(id) => setHistoryId(id === "__live__" ? undefined : id)}

@@ -130,7 +130,7 @@ export function DeviceWorkspace({
                     numberOfLines={1}
                   >
                     {isProxypinOnline
-                      ? `已连 · ${effectiveProxypinSession?.tools.length ?? 0} 工具`
+                      ? `已连接 · ${effectiveProxypinSession?.tools.length ?? 0} 工具`
                       : "点此独立连接"}
                   </AppText>
                 </View>

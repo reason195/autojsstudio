@@ -221,7 +221,7 @@ describe("phase 1 AutoJs6 Bridge contract fixture", () => {
     expect(httpWithToken.isHttp).toBe(true);
     expect(httpWithToken.hasBearerToken).toBe(true);
     expect(httpWithToken.requiresExplicitAck).toBe(true);
-    expect(httpWithToken.warningMessage).toContain("Bearer token");
+    expect(httpWithToken.warningMessage).toContain("Bearer Token");
     expect(httpWithToken.connectionKey).not.toBe(httpNoToken.connectionKey);
   });
 

@@ -126,7 +126,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   if (action === "ocrClick") {
     const keyword = (node?.text || node?.desc || "").trim().slice(0, 12);
     const lines = [
-      `// [TAP:ocrClick] 识字/比例点「${label}」(${Math.round(rxVal * 100)}%, ${Math.round(ryVal * 100)}%)`,
+      `// [TAP:ocrClick] 找字点击「${label}」(${Math.round(rxVal * 100)}%, ${Math.round(ryVal * 100)}%)`,
       `__smartTapImage(${JSON.stringify(keyword)}, ${rxVal}, ${ryVal});`,
       ...(waitMs > 0 ? [`sleep(${waitMs});`] : []),
     ];
@@ -196,7 +196,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
       : `    // 未找到时跳过继续`;
 
   const lines = [
-    `// [TAP:click] 点一下「${label}」`,
+    `// [TAP:click] 点击「${label}」`,
     `(function () {`,
     `  __guardCheck();`,
     `  const __el = ${expr}.findOne(${findTimeout});`,
@@ -234,8 +234,8 @@ export function describeBlockHuman(block: Block): {
     if (firstLine.startsWith("// [TAP:ocrClick]")) {
       return {
         title: firstLine.replace("// [TAP:ocrClick]", "").trim(),
-        subtitle: "OCR 识字优先 + 屏幕比例坐标兜底",
-        tag: "识字/比例",
+        subtitle: "OCR 找字优先 + 比例坐标兜底",
+        tag: "找字/坐标",
         tone: "cyan",
       };
     }
@@ -243,7 +243,7 @@ export function describeBlockHuman(block: Block): {
       return {
         title: firstLine.replace("// [TAP:browse]", "").trim(),
         subtitle: "安全区慢滑 · 自动清理挽留弹窗",
-        tag: "逛一会",
+        tag: "慢滑",
         tone: "cyan",
       };
     }

@@ -118,7 +118,7 @@ export function ScriptPreview({
               )}
             </View>
             <StudioButton
-              label={runningOnDevice ? "运行中…" : "在设备运行"}
+              label={runningOnDevice ? "试跑中…" : "真机试跑"}
               variant="primary"
               size="sm"
               icon="play"
@@ -158,7 +158,7 @@ export function ScriptPreview({
                 },
               ]}
             >
-              {deviceRunResult.ok ? "设备执行返回" : "设备执行失败"}
+              {deviceRunResult.ok ? "试跑完成" : "试跑失败"}
             </AppText>
             {typeof deviceRunResult.elapsedMs === "number" ? (
               <AppText style={s.codeLineMeta}>{deviceRunResult.elapsedMs} ms</AppText>

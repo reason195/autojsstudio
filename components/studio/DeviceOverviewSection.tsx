@@ -140,7 +140,7 @@ export function DeviceOverviewSection({
         <StatusBadge
           tone={isProxypin ? "online" : "neutral"}
           dot={isProxypin}
-          label={isProxypin ? "ProxyPin 已识别" : "屏幕拾取暂未接入"}
+          label={isProxypin ? "ProxyPin 已识别" : "点屏幕可读取界面"}
         />
       </View>
 

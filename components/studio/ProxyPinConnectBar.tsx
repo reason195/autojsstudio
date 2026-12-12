@@ -118,7 +118,7 @@ export function ProxyPinConnectBar({
           dot={Boolean(effectiveSession)}
           label={
             proxypinSession
-              ? `独立在线 · ${proxypinSession.tools.length} 工具`
+              ? `已连接 · ${proxypinSession.tools.length} 工具`
               : sharedIsProxypin
                 ? "复用主连接"
                 : "未连接"

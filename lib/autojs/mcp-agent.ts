@@ -297,7 +297,7 @@ export async function runMcpAgent(input: RunMcpAgentInput): Promise<RunMcpAgentR
     (input.session?.tools.length ?? 0) +
     (input.extraSessions?.reduce((sum, item) => sum + item.session.tools.length, 0) ?? 0);
   if (!totalTools) {
-    throw new Error("MCP 还没有可用工具，请先在设备页完成 AutoJs6 或 ProxyPin 连接。");
+    throw new Error("MCP 还没有可用工具，请先在「连接手机」页连接 AutoJs6 或 ProxyPin。");
   }
 
   const maxRounds = Math.max(1, Math.min(input.maxRounds ?? 10, 16));

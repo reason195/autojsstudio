@@ -53,9 +53,9 @@ type LayoutBoxRect = {
 };
 
 const PICK_MODE_OPTIONS: { key: TapPickMode; label: string }[] = [
-  { key: "box", label: "框选控件" },
-  { key: "ocr", label: "识字点" },
-  { key: "ratio", label: "比例点" },
+  { key: "box", label: "框选" },
+  { key: "ocr", label: "OCR 找字" },
+  { key: "ratio", label: "坐标点" },
 ];
 
 const LayoutBoxesOverlay = memo(function LayoutBoxesOverlay({
@@ -169,7 +169,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       if (pkg && !hostPackage.trim()) {
         onHostPackageDetected(pkg);
       }
-      onNotice?.(`已刷新手机画面（识别到 ${next.nodes.length} 个布局框）`, "success");
+      onNotice?.(`已刷新画面（${next.nodes.length} 个控件）`, "success");
     } catch (err) {
       if (ctrl.signal.aborted) return;
       const msg =
@@ -305,7 +305,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       ) : null}
 
       <StudioButton
-        label={loadingScreen ? "读取中" : snapshot ? "刷新画面" : "获取画面"}
+        label={loadingScreen ? "读取中" : snapshot ? "刷新" : "获取画面"}
         variant={snapshot ? "secondary" : "primary"}
         size="sm"
         icon="refresh-cw"
@@ -403,16 +403,18 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
               {pickToolbar}
             </View>
 
-            {/* Bottom Navigation Gesture Bar (floating over the canvas, so it never eats preview height) */}
-            <Pressable
-              onPress={onCrossReturn}
-              style={({ pressed }) => [s.gestureBar, pressed && s.gestureBarPressed]}
-            >
-              <View style={s.gestureBarPill} />
-              <AppText style={s.gestureBarText}>
-                底部手势条{gestureDir === "left" ? "向左" : "向右"}横滑 → 切回原 App
-              </AppText>
-            </Pressable>
+            {/* 只有真的跳出了主 App 才显示底部手势条，平时不挡手机截图底部的导航栏 */}
+            {isCrossApp ? (
+              <Pressable
+                onPress={onCrossReturn}
+                style={({ pressed }) => [s.gestureBar, pressed && s.gestureBarPressed]}
+              >
+                <View style={s.gestureBarPill} />
+                <AppText style={s.gestureBarText}>
+                  底部手势条{gestureDir === "left" ? "向左" : "向右"}横滑 → 切回原 App
+                </AppText>
+              </Pressable>
+            ) : null}
           </>
         ) : (
           <View style={s.emptyCanvas}>
@@ -428,7 +430,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                 : session
                   ? canCapture
                     ? "读取到手机布局框后，点一下你想操作的按钮，就能自动生成白话步骤。"
-                    : "当前连接的设备未开放界面读取工具，请在「连接手机」检查 Bridge 配置。"
+                    : "未发现 ui_dump 或脚本工具，请在「连接手机」确认 AutoJs6 Bridge 版本。"
                   : "连上手机上的 AutoJs6 后，这里会显示实时布局框，点哪里就自动生成哪一步，不用写代码。"}
             </AppText>
             <StudioButton

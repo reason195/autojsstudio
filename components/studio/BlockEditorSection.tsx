@@ -298,7 +298,7 @@ export function BlockEditorSection({
                 variant="primary"
                 size="sm"
                 icon="play"
-                label="在设备运行"
+                label="真机试跑"
                 loading={runningOnDevice}
                 onPress={onRunOnDevice}
               />
@@ -345,7 +345,7 @@ export function BlockEditorSection({
               <StatusBadge
                 tone={deviceRunResult.ok ? "online" : "error"}
                 dot
-                label={deviceRunResult.ok ? "设备执行完成" : "设备执行失败"}
+                label={deviceRunResult.ok ? "试跑完成" : "试跑失败"}
               />
               {deviceRunResult.elapsedMs !== undefined ? (
                 <AppText style={s.elapsedText}>{deviceRunResult.elapsedMs} ms</AppText>

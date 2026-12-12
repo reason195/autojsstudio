@@ -64,7 +64,7 @@ describe("tap-builder", () => {
     const code = String(block.params?.code ?? "");
     expect(code).toContain("__clickByBounds(__el)");
     expect(code).toContain("sleep(2000)");
-    expect(describeBlockHuman({ id: "b1", ...block }).title).toContain("点一下「立即签到」");
+    expect(describeBlockHuman({ id: "b1", ...block }).title).toContain("点击「立即签到」");
   });
 
   it("builds cross-app return block using bottom gesture bar swipe without launchPackage", () => {
@@ -94,7 +94,7 @@ describe("tap-builder", () => {
 
     const code = String(block.params?.code ?? "");
     expect(code).toContain('__smartTapImage("砸金蛋", 0.5, 0.25)');
-    expect(describeBlockHuman({ id: "b2", ...block }).tag).toBe("识字/比例");
+    expect(describeBlockHuman({ id: "b2", ...block }).tag).toBe("找字/坐标");
   });
 
   it("leaves plain scripts untouched when no studio helpers are referenced", () => {

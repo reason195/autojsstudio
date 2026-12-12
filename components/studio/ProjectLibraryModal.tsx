@@ -109,7 +109,7 @@ function ProjectLibraryModalContent({
       onClose={handleClose}
       eyebrow="LOCAL PROJECT LIBRARY"
       title={`本机项目库（${library.projects.length}）`}
-      subtitle="保存在本机 AsyncStorage，项目相互隔离，不含 API Key 或 MCP Token。"
+      subtitle="仅保存在本地，不含密钥与 Token。"
       scrollable
     >
       {corruptedError ? (

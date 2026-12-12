@@ -328,7 +328,7 @@ export default function HomeScreen() {
               accessibilityLabel={`${
                 diagnosticErrorCount > 0
                   ? `${diagnosticErrorCount} 个诊断错误`
-                  : `${diagnosticWarnCount} 条诊断提醒`
+                  : `${diagnosticWarnCount} 条警告`
               }，点击查看`}
               onPress={() => setDiagVisible(true)}
             />

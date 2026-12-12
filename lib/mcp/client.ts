@@ -663,7 +663,7 @@ export function getTransportSecurityInfo(
     };
   }
   const warningMessage = hasBearerToken
-    ? "当前使用 HTTP 明文传输且配置了 Bearer token，凭证会以明文发送，存在窃听风险。请仅在可信本机或隔离局域网中使用。"
+    ? "当前使用 HTTP 明文传输且配置了 Bearer Token，凭证会以明文发送，存在窃听风险。请仅在可信本机或隔离局域网中使用。"
     : "当前使用 HTTP 明文连接（推荐使用 HTTPS），请求与响应内容未经过传输层加密。请仅在可信本机或隔离局域网中使用。";
   return {
     normalizedEndpoint,
