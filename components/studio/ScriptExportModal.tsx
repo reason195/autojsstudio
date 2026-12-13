@@ -9,6 +9,8 @@ import { StudioButton } from "@/components/ui/studio-button";
 import { ToastBanner, type ToastTone } from "@/components/ui/toast-banner";
 import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import type { Project } from "@/lib/autojs/models";
+import { saveScriptToDevice } from "@/lib/mcp/device-actions";
+import type { McpSession } from "@/lib/mcp/session";
 import { copyTextToClipboard } from "@/lib/studio/clipboard";
 import { buildExportScriptPayload } from "@/lib/studio/export-script";
 
@@ -21,6 +23,10 @@ export type ScriptExportModalProps = {
   onRunOnDevice?: () => void;
   canRunOnDevice?: boolean;
   runningOnDevice?: boolean;
+  session?: McpSession | null;
+  onSaveToDevice?: (filename: string, code: string) => void | Promise<void>;
+  canSaveToDevice?: boolean;
+  savingToDevice?: boolean;
   diagnosticErrorCount?: number;
   diagnosticWarnCount?: number;
 };
@@ -41,12 +47,17 @@ function ScriptExportModalContent({
   onRunOnDevice,
   canRunOnDevice = false,
   runningOnDevice = false,
+  session,
+  onSaveToDevice,
+  canSaveToDevice,
+  savingToDevice = false,
   diagnosticErrorCount = 0,
   diagnosticWarnCount = 0,
 }: ScriptExportModalProps) {
   const [viewMode, setViewMode] = useState<ExportViewMode>("annotated");
   const [status, setStatus] = useState("");
   const [statusTone, setStatusTone] = useState<ToastTone>("info");
+  const [internalSaving, setInternalSaving] = useState(false);
 
   const payload = useMemo(() => buildExportScriptPayload(project, code), [project, code]);
 
@@ -110,6 +121,38 @@ function ScriptExportModalContent({
     }
   };
 
+  const saveToDevice = async () => {
+    if (onSaveToDevice) {
+      setInternalSaving(true);
+      try {
+        await onSaveToDevice(payload.filename, activeScript);
+      } finally {
+        setInternalSaving(false);
+      }
+      return;
+    }
+    if (!session) {
+      setStatus("请先连接 AutoJs6 设备后再保存到手机。");
+      setStatusTone("warn");
+      return;
+    }
+    setInternalSaving(true);
+    try {
+      const res = await saveScriptToDevice(session, payload.filename, activeScript);
+      setStatus(res.message);
+      setStatusTone(res.ok ? "success" : "error");
+      if (res.ok) onExportNotice?.(res.message);
+    } finally {
+      setInternalSaving(false);
+    }
+  };
+
+  const hasFilesWrite = Boolean(
+    session?.tools.some((tool) => tool.name.toLowerCase() === "files_write"),
+  );
+  const saveEnabled = canSaveToDevice ?? Boolean(onSaveToDevice || hasFilesWrite);
+  const isSaving = savingToDevice || internalSaving;
+
   const hasErrors = diagnosticErrorCount > 0;
   const hasWarnings = diagnosticWarnCount > 0;
 
@@ -146,6 +189,15 @@ function ScriptExportModalContent({
               onPress={downloadOnWeb}
             />
           ) : null}
+          <StudioButton
+            label="保存到手机 AutoJs6"
+            variant="secondary"
+            size="sm"
+            icon="smartphone"
+            disabled={!saveEnabled}
+            loading={isSaving}
+            onPress={() => void saveToDevice()}
+          />
           <StudioButton
             label="系统分享"
             variant={onRunOnDevice ? "secondary" : "primary"}

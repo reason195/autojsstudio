@@ -84,6 +84,7 @@ export type UseProjectLibraryResult = {
   canUndoAi: boolean;
   lastAiDiff: AiRewriteDiffState | null;
   rewriteWithAi: (prompt: string) => Promise<{ ok: boolean; needsAiSettings?: boolean }>;
+  cancelAiRewrite: () => void;
   dismissAiDiff: () => void;
 };
 
@@ -118,6 +119,8 @@ export function useProjectLibrary(): UseProjectLibraryResult {
 
   const projectRevisionRef = useRef(0);
   const rewritingRef = useRef(false);
+  const aiAbortControllerRef = useRef<AbortController | null>(null);
+  const aiRequestSeqRef = useRef(0);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const pendingSaveRef = useRef<{ state: ProjectLibraryState; forceOverwrite: boolean } | null>(
     null,
@@ -233,6 +236,10 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setStorageReady(true);
       });
     return () => {
+      aiRequestSeqRef.current += 1;
+      aiAbortControllerRef.current?.abort();
+      aiAbortControllerRef.current = null;
+      rewritingRef.current = false;
       flushPersist();
       mountedRef.current = false;
     };
@@ -323,9 +330,33 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     setNotice("已重做更改", "info");
   }, [commitLibrary, setNotice]);
 
+  const abortInFlightAiRewrite = useCallback(
+    (notifyUser = false) => {
+      const hadInFlight = rewritingRef.current || aiAbortControllerRef.current !== null;
+      aiRequestSeqRef.current += 1;
+      if (aiAbortControllerRef.current) {
+        aiAbortControllerRef.current.abort();
+        aiAbortControllerRef.current = null;
+      }
+      rewritingRef.current = false;
+      if (mountedRef.current) {
+        setRewriting(false);
+        if (notifyUser && hadInFlight) {
+          setNotice("已取消 AI 改写，当前项目未更改。", "info");
+        }
+      }
+    },
+    [setNotice],
+  );
+
+  const cancelAiRewrite = useCallback(() => {
+    abortInFlightAiRewrite(true);
+  }, [abortInFlightAiRewrite]);
+
   const selectProject = useCallback(
     (id: string) => {
       try {
+        abortInFlightAiRewrite(false);
         commitLibrary((current) => switchActiveProject(current, id), {
           resetHistory: true,
         });
@@ -335,12 +366,13 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(error instanceof Error ? error.message : "切换项目失败。", "error");
       }
     },
-    [commitLibrary, setNotice],
+    [abortInFlightAiRewrite, commitLibrary, setNotice],
   );
 
   const createProject = useCallback(
     (kind: "blank" | "sample", name?: string) => {
       try {
+        abortInFlightAiRewrite(false);
         let createdName = "";
         commitLibrary(
           (current) => {
@@ -356,7 +388,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(error instanceof Error ? error.message : "创建项目失败。", "error");
       }
     },
-    [commitLibrary, setNotice],
+    [abortInFlightAiRewrite, commitLibrary, setNotice],
   );
 
   const renameProject = useCallback(
@@ -374,6 +406,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
   const duplicateProject = useCallback(
     (id: string) => {
       try {
+        abortInFlightAiRewrite(false);
         let copyName = "";
         commitLibrary(
           (current) => {
@@ -389,12 +422,13 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(error instanceof Error ? error.message : "复制项目失败。", "error");
       }
     },
-    [commitLibrary, setNotice],
+    [abortInFlightAiRewrite, commitLibrary, setNotice],
   );
 
   const deleteProject = useCallback(
     (id: string) => {
       try {
+        abortInFlightAiRewrite(false);
         commitLibrary((current) => deleteProjectInLibrary(current, id), {
           resetHistory: true,
         });
@@ -404,11 +438,12 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(error instanceof Error ? error.message : "删除项目失败。", "error");
       }
     },
-    [commitLibrary, setNotice],
+    [abortInFlightAiRewrite, commitLibrary, setNotice],
   );
 
   const restoreBackup = useCallback(async () => {
     try {
+      abortInFlightAiRewrite(false);
       const restored = await restoreStoredProjectLibraryBackup();
       if (!mountedRef.current) return;
       cancelPendingPersist();
@@ -426,22 +461,26 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(error instanceof Error ? error.message : "备份恢复失败。", "error");
       }
     }
-  }, [cancelPendingPersist, setNotice]);
+  }, [abortInFlightAiRewrite, cancelPendingPersist, setNotice]);
 
   const resetCorrupted = useCallback(() => {
+    abortInFlightAiRewrite(false);
     const fresh = createInitialLibrary();
     corruptedErrorRef.current = null;
     setCorruptedError(null);
     commitLibrary(() => fresh, { forceOverwrite: true, resetHistory: true });
     setLastAiDiff(null);
     setNotice("已重置为默认示例项目库。", "info");
-  }, [commitLibrary, setNotice]);
+  }, [abortInFlightAiRewrite, commitLibrary, setNotice]);
 
   const rewriteWithAi = useCallback(
     async (prompt: string): Promise<{ ok: boolean; needsAiSettings?: boolean }> => {
       if (rewritingRef.current) {
         return { ok: false };
       }
+      const controller = new AbortController();
+      const requestSeq = ++aiRequestSeqRef.current;
+      aiAbortControllerRef.current = controller;
       rewritingRef.current = true;
       setRewriting(true);
 
@@ -460,8 +499,11 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         const result = await rewriteProjectWithUserConfig({
           prompt,
           project: safeProject,
+          signal: controller.signal,
         });
-        if (!mountedRef.current) return { ok: false };
+        if (!mountedRef.current || controller.signal.aborted || aiRequestSeqRef.current !== requestSeq) {
+          return { ok: false };
+        }
 
         const currentActive = getActiveProject(libraryRef.current);
         if (currentActive.id !== startSnapshot.id) {
@@ -488,7 +530,9 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(`${undoSnapshot.summary} · 已应用改写（可撤销）`, "success");
         return { ok: true };
       } catch (error) {
-        if (!mountedRef.current) return { ok: false };
+        if (!mountedRef.current || controller.signal.aborted || aiRequestSeqRef.current !== requestSeq) {
+          return { ok: false };
+        }
         if (error instanceof AiServiceNotConfiguredError) {
           setNotice(error.message, "warn");
           return { ok: false, needsAiSettings: true };
@@ -499,9 +543,12 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         );
         return { ok: false };
       } finally {
-        rewritingRef.current = false;
-        if (mountedRef.current) {
-          setRewriting(false);
+        if (aiRequestSeqRef.current === requestSeq) {
+          aiAbortControllerRef.current = null;
+          rewritingRef.current = false;
+          if (mountedRef.current) {
+            setRewriting(false);
+          }
         }
       }
     },
@@ -544,6 +591,7 @@ export function useProjectLibrary(): UseProjectLibraryResult {
     canUndoAi,
     lastAiDiff: visibleAiDiff,
     rewriteWithAi,
+    cancelAiRewrite,
     dismissAiDiff,
   };
 }

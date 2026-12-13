@@ -9,20 +9,24 @@ import { StatusBadge, type StatusBadgeTone } from "@/components/ui/status-badge"
 import { StudioButton } from "@/components/ui/studio-button";
 import { StudioCard } from "@/components/ui/studio-card";
 import { MONO_FONT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
+import type { Block, BlockType } from "@/lib/autojs/models";
 import {
+  buildAutoJsHttpRequestBlock,
   extractFlows,
   extractHistories,
   extractTaskList,
   isBusinessFlow,
-  pathOf,
+  JD_DEFAULT_TRAFFIC_KEYWORDS,
   hostOf,
   findProxypinTool,
   formatFlowTitle,
   generateAutoJsHttpSnippet,
   parseMcpResult,
+  summarizeTrafficWindow,
   type ProxyPinFlowDetail,
   type ProxypinFlow,
   type ProxypinHistory,
+  type TrafficWindowSummary,
 } from "@/lib/mcp/proxypin";
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
@@ -33,6 +37,7 @@ export type ProxyPinPanelProps = {
   session: McpSession;
   onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
   onUseInAi?: (prompt: string) => void;
+  onInsertRequestBlock?: (block: { type: BlockType; params: Block["params"] }) => void;
 };
 
 type DetailMode = "detail" | "autojs" | "action" | "tasks";
@@ -66,7 +71,12 @@ function statusBadgeTone(status?: string | number): StatusBadgeTone {
   return "online";
 }
 
-export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelProps) {
+export function ProxyPinPanel({
+  session,
+  onNotice,
+  onUseInAi,
+  onInsertRequestBlock,
+}: ProxyPinPanelProps) {
   const [flows, setFlows] = useState<ProxypinFlow[]>([]);
   const [histories, setHistories] = useState<ProxypinHistory[]>([]);
   const [historyId, setHistoryId] = useState<string | undefined>(undefined);
@@ -86,6 +96,11 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
   const [actionText, setActionText] = useState("");
   const [detailBusy, setDetailBusy] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState("");
+  const [windowStartIso, setWindowStartIso] = useState(() =>
+    new Date(Date.now() - 5 * 60_000).toISOString(),
+  );
+  const [windowKeywords, setWindowKeywords] = useState("");
+  const [windowSummary, setWindowSummary] = useState<TrafficWindowSummary | null>(null);
 
   const panelReqSeqRef = useRef(0);
   const detailReqSeqRef = useRef(0);
@@ -340,6 +355,46 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
     onUseInAi(prompt);
   };
 
+  const handleInsertRequestStep = () => {
+    if (!onInsertRequestBlock || !detail) return;
+    const block = buildAutoJsHttpRequestBlock(detailPayload ?? detail);
+    onInsertRequestBlock(block);
+    closeDetail();
+    say("已插入脱敏 http.request 脚本步骤（敏感凭证已脱敏，运行前请核对）。", "success");
+  };
+
+  const runTrafficWindowCheck = async (useJdPreset = false) => {
+    const seq = ++panelReqSeqRef.current;
+    setBusy("window");
+    setConfirmClear(false);
+    try {
+      const kws = useJdPreset
+        ? [...JD_DEFAULT_TRAFFIC_KEYWORDS]
+        : windowKeywords
+            .split(/[,，\s]+/)
+            .map((k) => k.trim())
+            .filter(Boolean);
+      if (useJdPreset) {
+        setWindowKeywords(JD_DEFAULT_TRAFFIC_KEYWORDS.join(", "));
+      }
+      const summary = await summarizeTrafficWindow(session, windowStartIso, kws, {
+        historyId,
+      });
+      if (panelReqSeqRef.current !== seq) return;
+      setWindowSummary(summary);
+      const errCount = summary.errors.length;
+      say(
+        `时间窗抓包统计：新增 ${summary.totalFlows} 条（命中 ${summary.matchedFlows} 条，业务接口 ${summary.businessFlows} 条${errCount > 0 ? `，异常/风控 ${errCount} 条` : ""}）。`,
+        errCount > 0 ? "warn" : summary.matchedFlows > 0 ? "success" : "warn",
+      );
+    } catch (error) {
+      if (panelReqSeqRef.current !== seq) return;
+      say(error instanceof Error ? error.message : "统计时间窗抓包失败。", "error");
+    } finally {
+      if (panelReqSeqRef.current === seq) setBusy("");
+    }
+  };
+
   const renderFlowRow = (flow: ProxypinFlow, keyPrefix: string) => (
     <Pressable
       key={`${keyPrefix}-${flow.id ?? flow.url}`}
@@ -412,6 +467,15 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
             onPress={() => void loadHistories()}
           />
           <StudioButton
+            variant="secondary"
+            size="sm"
+            icon="bar-chart-2"
+            label="窗口验收"
+            loading={busy === "window"}
+            disabled={Boolean(busy) && busy !== "window"}
+            onPress={() => void runTrafficWindowCheck(false)}
+          />
+          <StudioButton
             variant="danger"
             size="sm"
             icon="trash-2"
@@ -421,6 +485,64 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
             onPress={() => void clearSession()}
           />
         </View>
+
+        <View style={s.scopeNoticeBox}>
+          <AppText style={s.scopeNoticeText}>
+            支持任意 App 通用抓包与接口验收（关键词留空统计全量新增流量），也兼容京东任务词与 3004 风控码识别。
+          </AppText>
+          <View style={s.windowFilterRow}>
+            <AppTextInput
+              value={windowKeywords}
+              onChangeText={setWindowKeywords}
+              placeholder="窗口验收关键词（逗号分隔，留空统计全量）"
+              placeholderTextColor={STUDIO_COLORS.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={s.windowKeywordInput}
+            />
+            <Pressable
+              onPress={() => setWindowStartIso(new Date().toISOString())}
+              style={s.filterChip}
+            >
+              <AppText style={s.filterChipText}>从此刻起</AppText>
+            </Pressable>
+            <Pressable onPress={() => void runTrafficWindowCheck(true)} style={s.filterChip}>
+              <AppText style={s.filterChipText}>仅看京东</AppText>
+            </Pressable>
+          </View>
+        </View>
+
+        {windowSummary ? (
+          <View style={s.windowSummaryCard}>
+            <AppText style={s.windowSummaryTitle}>
+              新增 {windowSummary.totalFlows} 条 · 命中 {windowSummary.matchedFlows} 条 · 业务接口{" "}
+              {windowSummary.businessFlows} 条 · 异常 {windowSummary.errors.length} 条
+            </AppText>
+            {windowSummary.hosts.length > 0 ? (
+              <AppText style={s.windowSummaryMeta} numberOfLines={2}>
+                域名：
+                {windowSummary.hosts
+                  .slice(0, 5)
+                  .map((h) => `${h.host}(${h.count})`)
+                  .join("、")}
+              </AppText>
+            ) : null}
+            {windowSummary.endpoints.length > 0 ? (
+              <AppText style={s.windowSummaryMeta} numberOfLines={2}>
+                接口：
+                {windowSummary.endpoints
+                  .slice(0, 4)
+                  .map((ep) => `${ep.method} ${ep.path}(${ep.count})`)
+                  .join("；")}
+              </AppText>
+            ) : null}
+            {windowSummary.errors.slice(0, 3).map((err, idx) => (
+              <AppText key={`${err.flowId ?? err.url}-${idx}`} style={s.windowErrorText} numberOfLines={2}>
+                异常 [{err.bizCode ?? err.httpStatus ?? err.kind}] {err.message} · {err.url}
+              </AppText>
+            ))}
+          </View>
+        ) : null}
 
         {histories.length > 0 ? (
           <Select
@@ -556,9 +678,19 @@ export function ProxyPinPanel({ session, onNotice, onUseInAi }: ProxyPinPanelPro
                 disabled={!activeDisplayText || detailBusy}
                 onPress={() => void handleCopyCurrent()}
               />
-              {onUseInAi ? (
+              {onInsertRequestBlock ? (
                 <StudioButton
                   variant="primary"
+                  size="sm"
+                  icon="plus-square"
+                  label="插入为脚本步骤"
+                  disabled={!detail || detailBusy}
+                  onPress={handleInsertRequestStep}
+                />
+              ) : null}
+              {onUseInAi ? (
+                <StudioButton
+                  variant={onInsertRequestBlock ? "secondary" : "primary"}
                   size="sm"
                   icon="zap"
                   label="带入 AI"
@@ -890,7 +1022,60 @@ const s = StyleSheet.create({
   },
   footerActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "flex-end",
     gap: SPACE.sm,
+  },
+  scopeNoticeBox: {
+    gap: SPACE.xs,
+    padding: SPACE.sm,
+    borderRadius: RADIUS.md,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+  },
+  scopeNoticeText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textSecondary,
+    lineHeight: 16,
+  },
+  windowFilterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACE.xs,
+    flexWrap: "wrap",
+  },
+  windowKeywordInput: {
+    flex: 1,
+    minWidth: 180,
+    minHeight: 34,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    backgroundColor: STUDIO_COLORS.codeBg,
+    paddingHorizontal: SPACE.sm,
+    color: STUDIO_COLORS.text,
+    ...TYPO.caption,
+  },
+  windowSummaryCard: {
+    gap: 4,
+    padding: SPACE.sm,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.codeBg,
+  },
+  windowSummaryTitle: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.accent,
+    fontWeight: "700",
+  },
+  windowSummaryMeta: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textSecondary,
+  },
+  windowErrorText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.warn,
   },
 });

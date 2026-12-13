@@ -1,13 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  buildAutoJsHttpRequestBlock,
   extractFlows,
   extractHistories,
   findProxypinTool,
   generateAutoJsHttpSnippet,
+  inspectResponseBusinessError,
   isProxypinSession,
+  JD_DEFAULT_TRAFFIC_KEYWORDS,
   parseMcpResult,
+  summarizeTrafficWindow,
 } from "../lib/mcp/proxypin";
 import type { McpTool } from "../lib/mcp/client";
+import type { McpSession } from "../lib/mcp/session";
 
 const tool = (name: string): McpTool => ({ name, inputSchema: { type: "object" } });
 
@@ -138,5 +143,144 @@ describe("ProxyPin MCP helpers", () => {
     });
     expect(formSnippet).toContain('contentType: "application/x-www-form-urlencoded"');
     expect(formSnippet).toContain('body: "a=1&b=hello"');
+  });
+
+  it("builds a rawJs http.request block with [TAP:httpRequest] header and redacted secrets", () => {
+    const block = buildAutoJsHttpRequestBlock({
+      method: "POST",
+      url: "https://api.example.com/do?token=secret123&page=1",
+      headers: { Authorization: "Bearer abc", "Content-Type": "application/json" },
+      body: { sign: "xyz", action: "checkin" },
+    });
+    expect(block.type).toBe("rawJs");
+    const code = String(block.params.code ?? "");
+    expect(code).toContain("// [TAP:httpRequest] POST https://api.example.com/do");
+    expect(code).toContain("token=REDACTED");
+    expect(code).not.toContain("secret123");
+    expect(code).not.toContain("Bearer abc");
+    expect(code).not.toContain('"xyz"');
+  });
+
+  it("inspects HTTP >= 400, business error codes, and JD risk responses", () => {
+    expect(inspectResponseBusinessError('{"code":0,"msg":"ok"}', 200)).toBeNull();
+    expect(inspectResponseBusinessError('{"code":"200","data":{}}', 200)).toBeNull();
+
+    const risk = inspectResponseBusinessError(
+      '{"traceId":"11272794","code":3004,"msg":"活动太火爆，请稍后再试！"}',
+      200,
+    );
+    expect(risk).toMatchObject({
+      bizCode: 3004,
+      kind: "risk_keyword",
+    });
+    expect(risk?.message).toContain("活动太火爆");
+
+    const bizErr = inspectResponseBusinessError('{"errCode":5001,"errMsg":"参数无效"}', 200);
+    expect(bizErr).toMatchObject({
+      bizCode: 5001,
+      kind: "biz_code",
+      message: "参数无效",
+    });
+
+    const httpErr = inspectResponseBusinessError("", 502);
+    expect(httpErr).toMatchObject({ httpStatus: 502, kind: "http" });
+  });
+
+  it("summarizes a ProxyPin traffic window across arbitrary apps and JD keyword presets", async () => {
+    const sinceIso = "2026-12-13T08:00:00.000Z";
+    const callTool = vi.fn(async (t: McpTool, args: Record<string, unknown>) => {
+      if (t.name === "list_flows") {
+        expect(args.since_ms).toBe(Date.parse(sinceIso));
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                flows: [
+                  {
+                    id: "old",
+                    method: "GET",
+                    url: "https://api.other.com/old",
+                    status: 200,
+                    time: "2026-12-13T07:59:00.000Z",
+                  },
+                  {
+                    id: "f1",
+                    method: "POST",
+                    url: "https://api.m.jd.com/client.action?functionId=common_task_list",
+                    host: "api.m.jd.com",
+                    status: 200,
+                    time: "2026-12-13T08:01:00.000Z",
+                  },
+                  {
+                    id: "f2",
+                    method: "POST",
+                    url: "https://api.m.jd.com/api?functionId=jxzy_active_querySign",
+                    host: "api.m.jd.com",
+                    status: 200,
+                    time: "2026-12-13T08:01:05.000Z",
+                  },
+                  {
+                    id: "f3",
+                    method: "GET",
+                    url: "https://shop.otherapp.com/v1/profile",
+                    host: "shop.otherapp.com",
+                    status: 500,
+                    time: "2026-12-13T08:01:10.000Z",
+                  },
+                  {
+                    id: "f4",
+                    method: "GET",
+                    url: "https://img.example.com/banner.png",
+                    host: "img.example.com",
+                    status: 200,
+                    time: "2026-12-13T08:01:12.000Z",
+                  },
+                ],
+              }),
+            },
+          ],
+        };
+      }
+      if (t.name === "get_flow_detail") {
+        if (args.id === "f2") {
+          return {
+            structuredContent: {
+              response: {
+                body: JSON.stringify({ code: 3004, msg: "活动太火爆，请稍后再试！" }),
+              },
+            },
+          };
+        }
+        return { structuredContent: { response: { body: JSON.stringify({ code: 0 }) } } };
+      }
+      return {};
+    });
+
+    const session: McpSession = {
+      client: { callTool } as unknown as McpSession["client"],
+      tools: [tool("list_flows"), tool("get_flow_detail")],
+      mode: "modern",
+      protocolVersion: "2026-07-28",
+      endpoint: "http://127.0.0.1:9127/mcp",
+    };
+
+    // 全量（不传关键词）：忽略 old，包含 f1, f2, f3, f4
+    const full = await summarizeTrafficWindow(session, sinceIso);
+    expect(full.totalFlows).toBe(4);
+    expect(full.matchedFlows).toBe(4);
+    expect(full.businessFlows).toBe(3);
+    expect(full.hosts[0]).toEqual({ host: "api.m.jd.com", count: 2 });
+    expect(full.endpoints.some((e) => e.path.includes("functionId=common_task_list"))).toBe(true);
+    expect(full.errors).toHaveLength(2);
+    expect(full.errors.some((e) => e.bizCode === 3004)).toBe(true);
+    expect(full.errors.some((e) => e.httpStatus === 500)).toBe(true);
+
+    // 京东预设关键词过滤
+    const jdOnly = await summarizeTrafficWindow(session, sinceIso, [...JD_DEFAULT_TRAFFIC_KEYWORDS]);
+    expect(jdOnly.totalFlows).toBe(4);
+    expect(jdOnly.matchedFlows).toBe(2);
+    expect(jdOnly.errors).toHaveLength(1);
+    expect(jdOnly.errors[0].bizCode).toBe(3004);
   });
 });
