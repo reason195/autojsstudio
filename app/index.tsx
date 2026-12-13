@@ -1,6 +1,14 @@
 import { Feather } from "@expo/vector-icons";
-import { type ComponentProps, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Modal, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  type ComponentProps,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AiAgentSection } from "@/components/studio/AiAgentSection";
@@ -67,11 +75,22 @@ function formatRunOutput(value: unknown): string {
   return formatJson(value);
 }
 
+const emptySubscribe = () => () => {};
+
+function useIsHydrated(): boolean {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
+
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const keyboardHeight = useKeyboardHeight();
   const { width } = useWindowDimensions();
-  const isWide = width >= LAYOUT.wideBreakpoint;
+  const isHydrated = useIsHydrated();
+  const isWide = (Platform.OS !== "web" || isHydrated) && width >= LAYOUT.wideBreakpoint;
 
   const {
     library,

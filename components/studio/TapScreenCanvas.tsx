@@ -47,6 +47,9 @@ export type TapScreenCanvasProps = {
   dockAtTop?: boolean;
   liveSync?: boolean;
   onToggleLiveSync?: (next: boolean) => void;
+  isSyncing?: boolean;
+  onOpenSteps?: () => void;
+  stepsCount?: number;
   /** 外部触发的自动刷新信号（liveSync 真机执行完成后递增触发）。 */
   refreshSignal?: number;
   onOpenDevice: () => void;
@@ -63,12 +66,75 @@ type LayoutBoxRect = {
 };
 
 const ZOOM_FACTOR = 1.8;
+const DRAG_TAP_COOLDOWN_MS = 150;
 
 const PICK_MODE_OPTIONS: { key: TapPickMode; label: string }[] = [
   { key: "box", label: "框选" },
   { key: "ocr", label: "OCR" },
   { key: "ratio", label: "坐标" },
 ];
+
+function resolveSurfacePoint(
+  e: GestureResponderEvent,
+): { locX: number; locY: number } | null {
+  const ne = e.nativeEvent as unknown as {
+    locationX?: number;
+    locationY?: number;
+    offsetX?: number;
+    offsetY?: number;
+    clientX?: number;
+    clientY?: number;
+    changedTouches?: { clientX?: number; clientY?: number }[];
+  };
+
+  if (
+    typeof ne.locationX === "number" &&
+    Number.isFinite(ne.locationX) &&
+    typeof ne.locationY === "number" &&
+    Number.isFinite(ne.locationY)
+  ) {
+    return { locX: ne.locationX, locY: ne.locationY };
+  }
+
+  const target = e.currentTarget as unknown as {
+    getBoundingClientRect?: () => { left: number; top: number };
+  } | null;
+  const touch = ne.changedTouches?.[0];
+  const clientX =
+    typeof ne.clientX === "number" && Number.isFinite(ne.clientX)
+      ? ne.clientX
+      : touch?.clientX;
+  const clientY =
+    typeof ne.clientY === "number" && Number.isFinite(ne.clientY)
+      ? ne.clientY
+      : touch?.clientY;
+
+  if (
+    target?.getBoundingClientRect &&
+    typeof clientX === "number" &&
+    Number.isFinite(clientX) &&
+    typeof clientY === "number" &&
+    Number.isFinite(clientY)
+  ) {
+    const rect = target.getBoundingClientRect();
+    const locX = clientX - rect.left;
+    const locY = clientY - rect.top;
+    if (Number.isFinite(locX) && Number.isFinite(locY)) {
+      return { locX, locY };
+    }
+  }
+
+  if (
+    typeof ne.offsetX === "number" &&
+    Number.isFinite(ne.offsetX) &&
+    typeof ne.offsetY === "number" &&
+    Number.isFinite(ne.offsetY)
+  ) {
+    return { locX: ne.offsetX, locY: ne.offsetY };
+  }
+
+  return null;
+}
 
 const LayoutBoxesOverlay = memo(function LayoutBoxesOverlay({
   boxes,
@@ -113,6 +179,9 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
   onCrossReturn,
   liveSync,
   onToggleLiveSync,
+  isSyncing = false,
+  onOpenSteps,
+  stepsCount = 0,
   refreshSignal,
   onOpenDevice,
   onNotice,
@@ -123,6 +192,16 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
   const [loadingScreen, setLoadingScreen] = useState(false);
   const [screenError, setScreenError] = useState<string | null>(null);
   const [shellSize, setShellSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  const isDraggingRef = useRef(false);
+  const lastDragEndAtRef = useRef(0);
+  const handleScrollBeginDrag = useCallback(() => {
+    isDraggingRef.current = true;
+  }, []);
+  const handleScrollEndDrag = useCallback(() => {
+    isDraggingRef.current = false;
+    lastDragEndAtRef.current = Date.now();
+  }, []);
 
   const effectiveLiveSync = liveSync ?? internalLiveSync;
   const handleToggleLiveSync = useCallback(() => {
@@ -306,20 +385,30 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
 
   const handleSurfacePress = useCallback(
     (e: GestureResponderEvent) => {
+      e.stopPropagation?.();
+      if (isDraggingRef.current || Date.now() - lastDragEndAtRef.current < DRAG_TAP_COOLDOWN_MS) {
+        return;
+      }
       if (!snapshot || !imageRect) return;
-      const { locationX, locationY } = e.nativeEvent;
-      const rawX = (locationX - imageRect.x) / imageRect.w;
-      const rawY = (locationY - imageRect.y) / imageRect.h;
+      const point = resolveSurfacePoint(e);
+      if (!point || !Number.isFinite(point.locX) || !Number.isFinite(point.locY)) {
+        return;
+      }
+      const rawX = (point.locX - imageRect.x) / imageRect.w;
+      const rawY = (point.locY - imageRect.y) / imageRect.h;
+      if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return;
       if (rawX < 0 || rawX > 1 || rawY < 0 || rawY > 1) {
         onClearSelection();
         return;
       }
       const rx = Math.max(0.01, Math.min(0.99, Math.round(rawX * 1000) / 1000));
       const ry = Math.max(0.01, Math.min(0.99, Math.round(rawY * 1000) / 1000));
+      if (!Number.isFinite(rx) || !Number.isFinite(ry)) return;
 
       if (pickMode === "box" || pickMode === "ocr") {
         const devX = Math.round(rx * screenW);
         const devY = Math.round(ry * screenH);
+        if (!Number.isFinite(devX) || !Number.isFinite(devY)) return;
         const hitNodes = findNodesAtPoint(snapshot.nodes, devX, devY).slice(0, 12);
         const hit = hitNodes[0] ?? findNodeAtPoint(snapshot.nodes, devX, devY);
         if (!hit) {
@@ -380,7 +469,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
           >
             <Feather
               name={isZoomed ? "zoom-out" : "zoom-in"}
-              size={12}
+              size={11}
               color={isZoomed ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
             />
             <AppText style={[s.previewToggleText, isZoomed && s.previewToggleTextActive]}>
@@ -391,23 +480,25 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
 
         <Pressable
           onPress={handleToggleLiveSync}
+          disabled={isSyncing}
           accessibilityRole="switch"
-          accessibilityState={{ checked: effectiveLiveSync }}
+          accessibilityState={{ checked: effectiveLiveSync, disabled: isSyncing }}
           accessibilityLabel="同步手机执行并自动刷新"
           style={({ pressed }) => [
             s.liveSyncBtn,
             effectiveLiveSync && s.liveSyncBtnActive,
-            pressed && { opacity: 0.8 },
+            isSyncing && s.liveSyncBtnSyncing,
+            pressed && !isSyncing && { opacity: 0.8 },
           ]}
         >
           <View style={[s.liveSyncDot, effectiveLiveSync && s.liveSyncDotActive]} />
           <AppText style={[s.liveSyncText, effectiveLiveSync && s.liveSyncTextActive]}>
-            同步
+            {isSyncing ? "同步中" : "同步"}
           </AppText>
         </Pressable>
 
         <StudioButton
-          label={loadingScreen ? "刷新中" : snapshot ? "刷新" : "获取画面"}
+          label={loadingScreen ? "刷新" : snapshot ? "刷新" : "获取"}
           variant={snapshot ? "secondary" : "primary"}
           size="sm"
           icon="refresh-cw"
@@ -415,6 +506,18 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
           onPress={() => void handleCaptureScreen()}
           style={s.toolbarCaptureBtn}
         />
+
+        {onOpenSteps ? (
+          <Pressable
+            onPress={onOpenSteps}
+            accessibilityRole="button"
+            accessibilityLabel={`查看已录步骤，共 ${stepsCount} 步`}
+            style={({ pressed }) => [s.stepsSwitchChip, pressed && { opacity: 0.8 }]}
+          >
+            <Feather name="list" size={11} color={STUDIO_COLORS.accent} />
+            <AppText style={s.stepsSwitchChipText}>步骤({stepsCount})</AppText>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   );
@@ -472,6 +575,9 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
 
   return (
     <>
+      {/* 独立超紧凑 34px 工具条，位于画布上方，绝不遮挡手机状态栏或顶部搜索栏 */}
+      <View style={s.canvasTopBar}>{pickToolbar}</View>
+
       {/* Cross-App Banner */}
       {isCrossApp ? (
         <View style={s.crossBanner}>
@@ -500,6 +606,9 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                 contentContainerStyle={s.zoomContent}
                 showsVerticalScrollIndicator
                 bounces={false}
+                onScrollBeginDrag={handleScrollBeginDrag}
+                onScrollEndDrag={handleScrollEndDrag}
+                onMomentumScrollEnd={handleScrollEndDrag}
               >
                 <ScrollView
                   horizontal
@@ -507,22 +616,30 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                   bounces={false}
                   nestedScrollEnabled
                   contentContainerStyle={s.zoomContent}
+                  onScrollBeginDrag={handleScrollBeginDrag}
+                  onScrollEndDrag={handleScrollEndDrag}
+                  onMomentumScrollEnd={handleScrollEndDrag}
                 >
-                  <Pressable onPress={onClearSelection} style={s.zoomStage}>
+                  <View style={s.zoomStage}>
+                    <Pressable
+                      onPress={onClearSelection}
+                      accessibilityLabel="关闭操作浮层"
+                      style={StyleSheet.absoluteFill}
+                    />
                     {surfaceElement}
-                  </Pressable>
+                  </View>
                 </ScrollView>
               </ScrollView>
             ) : (
-              <Pressable onPress={onClearSelection} style={s.canvasStage}>
+              <View style={s.canvasStage}>
+                <Pressable
+                  onPress={onClearSelection}
+                  accessibilityLabel="关闭操作浮层"
+                  style={StyleSheet.absoluteFill}
+                />
                 {surfaceElement}
-              </Pressable>
+              </View>
             )}
-
-            {/* Floating pick toolbar — 紧凑半透明悬浮条 */}
-            <View style={s.canvasOverlayBar} pointerEvents="box-none">
-              {pickToolbar}
-            </View>
 
             {/* 只有真的跳出了主 App 才显示底部手势条，平时不挡手机截图底部的导航栏 */}
             {isCrossApp ? (
@@ -538,35 +655,30 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
             ) : null}
           </>
         ) : (
-          <>
-            <View style={s.canvasOverlayBar} pointerEvents="box-none">
-              {pickToolbar}
+          <View style={s.emptyCanvas}>
+            <View style={s.emptyIconWrap}>
+              <Feather name="smartphone" size={26} color={STUDIO_COLORS.accent} />
             </View>
-            <View style={s.emptyCanvas}>
-              <View style={s.emptyIconWrap}>
-                <Feather name="smartphone" size={26} color={STUDIO_COLORS.accent} />
-              </View>
-              <AppText style={s.emptyTitle}>
-                {session ? "尚未获取手机画面" : "先连接你的手机"}
-              </AppText>
-              <AppText style={s.emptyDesc}>
-                {screenError
-                  ? screenError
-                  : session
-                    ? canCapture
-                      ? "获取画面后点选控件，就能自动生成白话步骤。"
-                      : "未发现 ui_dump 或脚本工具，请在「连接手机」确认 AutoJs6 Bridge 版本。"
-                    : "连接 AutoJs6 后可点选控件，自动生成步骤，不用写代码。"}
-              </AppText>
-              <StudioButton
-                label={session ? "立即获取手机画面" : "去连接手机"}
-                variant="primary"
-                size="sm"
-                icon={session ? "refresh-cw" : "link"}
-                onPress={session ? () => void handleCaptureScreen() : onOpenDevice}
-              />
-            </View>
-          </>
+            <AppText style={s.emptyTitle}>
+              {session ? "尚未获取手机画面" : "先连接你的手机"}
+            </AppText>
+            <AppText style={s.emptyDesc}>
+              {screenError
+                ? screenError
+                : session
+                  ? canCapture
+                    ? "获取画面后点选控件，就能自动生成白话步骤。"
+                    : "未发现 ui_dump 或脚本工具，请在「连接手机」确认 AutoJs6 Bridge 版本。"
+                  : "连接 AutoJs6 后可点选控件，自动生成步骤，不用写代码。"}
+            </AppText>
+            <StudioButton
+              label={session ? "立即获取手机画面" : "去连接手机"}
+              variant="primary"
+              size="sm"
+              icon={session ? "refresh-cw" : "link"}
+              onPress={session ? () => void handleCaptureScreen() : onOpenDevice}
+            />
+          </View>
         )}
       </View>
     </>

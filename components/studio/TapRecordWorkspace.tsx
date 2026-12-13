@@ -27,6 +27,11 @@ import {
   type TapActionKind,
 } from "@/lib/studio/tap-builder";
 
+type ExtendedTapActionDockOptions = TapActionDockOptions & {
+  targetNode?: UiNode | null;
+  targetRatioPoint?: [number, number] | null;
+};
+
 export type TapRecordWorkspaceProps = {
   project: Project;
   session: McpSession | null;
@@ -87,6 +92,7 @@ export function TapRecordWorkspace({
   const [paneHeight, setPaneHeight] = useState<number>(520);
   const [internalLiveSync, setInternalLiveSync] = useState<boolean>(true);
   const [refreshSignal, setRefreshSignal] = useState<number>(0);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
 
   const liveSync = controlledLiveSync ?? internalLiveSync;
   const handleToggleLiveSync = useCallback(
@@ -101,9 +107,11 @@ export function TapRecordWorkspace({
 
   const liveSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveSyncEpochRef = useRef(0);
+  const syncingRef = useRef(false);
   useEffect(() => {
     return () => {
       liveSyncEpochRef.current += 1;
+      syncingRef.current = false;
       if (liveSyncTimerRef.current) {
         clearTimeout(liveSyncTimerRef.current);
         liveSyncTimerRef.current = null;
@@ -162,44 +170,56 @@ export function TapRecordWorkspace({
   }, []);
 
   const handleExecuteOnDevice = useCallback(
-    async (action: DeviceTapAction, opts: TapActionDockOptions) => {
-      if (!session || !liveSync) return;
+    async (action: DeviceTapAction, opts: ExtendedTapActionDockOptions) => {
+      if (!session || !liveSync || syncingRef.current) return;
+      const targetNode = opts.targetNode !== undefined ? opts.targetNode : selectedNode;
+      const targetRatioPoint =
+        opts.targetRatioPoint !== undefined ? opts.targetRatioPoint : ratioPoint;
+      syncingRef.current = true;
+      setIsSyncing(true);
       const epoch = ++liveSyncEpochRef.current;
       if (liveSyncTimerRef.current) {
         clearTimeout(liveSyncTimerRef.current);
         liveSyncTimerRef.current = null;
       }
-      const res = await executeTapActionOnDevice(session, action, {
-        node: selectedNode,
-        snapshot,
-        ratioPoint:
-          ratioPoint ??
-          (selectedNode ? computeNodeRatio(selectedNode, snapshot?.screen) : [0.5, 0.5]),
-        inputText: opts.inputText,
-        waitSec: opts.waitSec,
-        swipeDir: opts.swipeDir,
-        gestureDir,
-        packageName:
-          opts.packageName ??
-          selectedNode?.packageName?.trim() ??
-          snapshot?.window?.packageName?.trim() ??
+      try {
+        const res = await executeTapActionOnDevice(session, action, {
+          node: targetNode,
+          snapshot,
+          ratioPoint:
+            targetRatioPoint ??
+            (targetNode ? computeNodeRatio(targetNode, snapshot?.screen) : [0.5, 0.5]),
+          inputText: opts.inputText,
+          waitSec: opts.waitSec,
+          swipeDir: opts.swipeDir,
+          gestureDir,
+          packageName:
+            opts.packageName ??
+            targetNode?.packageName?.trim() ??
+            snapshot?.window?.packageName?.trim() ??
+            hostPackage,
           hostPackage,
-        hostPackage,
-      });
-      if (liveSyncEpochRef.current !== epoch) return;
-      if (!res.ok) {
-        onNotice?.(res.message, "warn");
-        return;
-      }
-      if (!res.skipped && action !== "anchor") {
-        // 留出动画与界面过渡时间再自动拉取下一帧画面与控件树。
-        const settleMs = action === "launchApp" ? 1300 : action === "crossReturn" ? 900 : 700;
-        liveSyncTimerRef.current = setTimeout(() => {
-          liveSyncTimerRef.current = null;
-          if (liveSyncEpochRef.current === epoch) {
-            setRefreshSignal((v) => v + 1);
-          }
-        }, settleMs);
+        });
+        if (liveSyncEpochRef.current !== epoch) return;
+        if (!res.ok) {
+          onNotice?.(res.message, "warn");
+          return;
+        }
+        if (!res.skipped && action !== "anchor") {
+          // 留出动画与界面过渡时间再自动拉取下一帧画面与控件树。
+          const settleMs = action === "launchApp" ? 1300 : action === "crossReturn" ? 900 : 700;
+          liveSyncTimerRef.current = setTimeout(() => {
+            liveSyncTimerRef.current = null;
+            if (liveSyncEpochRef.current === epoch) {
+              setRefreshSignal((v) => v + 1);
+            }
+          }, settleMs);
+        }
+      } finally {
+        if (liveSyncEpochRef.current === epoch) {
+          syncingRef.current = false;
+          setIsSyncing(false);
+        }
       }
     },
     [session, liveSync, selectedNode, snapshot, ratioPoint, gestureDir, hostPackage, onNotice],
@@ -216,15 +236,19 @@ export function TapRecordWorkspace({
   const currentPkg = snapshot?.window?.packageName?.trim() ?? "";
   const isCrossApp = Boolean(currentPkg && hostPackage && currentPkg !== hostPackage);
 
-  const handleAddAction = (action: TapActionKind, opts?: TapActionDockOptions) => {
-    if (action === "anchor" && selectedNode) {
-      const lbl = formatNodeLabel(selectedNode);
+  const handleAddAction = (action: TapActionKind, opts?: ExtendedTapActionDockOptions) => {
+    const targetNode = opts?.targetNode !== undefined ? opts.targetNode : selectedNode;
+    const targetRatioPoint =
+      opts?.targetRatioPoint !== undefined ? opts.targetRatioPoint : ratioPoint;
+
+    if (action === "anchor" && targetNode) {
+      const lbl = formatNodeLabel(targetNode);
       setAnchorText(lbl);
-      const expr = buildSelectorExprForNode(selectedNode, snapshot?.nodes ?? []);
+      const expr = buildSelectorExprForNode(targetNode, snapshot?.nodes ?? []);
       onInsertBlock(
         buildTapBlock({
           action: "anchor",
-          node: selectedNode,
+          node: targetNode,
           snapshot,
           anchorExpr: expr || lbl,
         }),
@@ -240,11 +264,11 @@ export function TapRecordWorkspace({
 
     const block = buildTapBlock({
       action,
-      node: selectedNode,
+      node: targetNode,
       snapshot,
       ratioPoint:
-        ratioPoint ??
-        (selectedNode ? computeNodeRatio(selectedNode, snapshot?.screen) : [0.5, 0.5]),
+        targetRatioPoint ??
+        (targetNode ? computeNodeRatio(targetNode, snapshot?.screen) : [0.5, 0.5]),
       waitSec:
         action === "browse" ? Math.max(waitSec, 10) : action === "crossReturn" ? 10 : waitSec,
       inputText,
@@ -262,6 +286,13 @@ export function TapRecordWorkspace({
   // =========================================================================
   // LEFT PANE: Live Device Layout Box Canvas + Contextual Action Bar
   // =========================================================================
+  const topOffset = isCrossApp ? 74 : 40;
+  const bottomOffset = isCrossApp ? 40 : 6;
+  const dockMaxHeight = Math.min(
+    Math.round(paneHeight * 0.46),
+    Math.max(180, paneHeight - topOffset - bottomOffset),
+  );
+
   const screenPane = (
     <View style={[s.pane, isWide && s.leftPane]} onLayout={handleScreenPaneLayout}>
       <TapScreenCanvas
@@ -279,6 +310,9 @@ export function TapRecordWorkspace({
         dockAtTop={dockAtTop}
         liveSync={liveSync}
         onToggleLiveSync={handleToggleLiveSync}
+        isSyncing={isSyncing}
+        onOpenSteps={isWide ? undefined : () => setMobilePane("steps")}
+        stepsCount={project.root.length}
         refreshSignal={refreshSignal}
         onOpenDevice={onOpenDevice}
         onNotice={onNotice}
@@ -291,9 +325,9 @@ export function TapRecordWorkspace({
         gestureDir={gestureDir}
         onGestureDirChange={setGestureDir}
         dockAtTop={dockAtTop}
-        bottomOffset={isCrossApp ? 40 : 6}
-        topOffset={isCrossApp ? 82 : 44}
-        maxHeight={Math.round(paneHeight * 0.62)}
+        bottomOffset={bottomOffset}
+        topOffset={topOffset}
+        maxHeight={dockMaxHeight}
         hitNodes={hitNodes}
         activeNodeIdx={selectedNode?.index}
         allNodes={snapshot?.nodes}
@@ -350,38 +384,24 @@ export function TapRecordWorkspace({
 
   return (
     <View style={s.narrowRoot}>
-      <View style={s.mobileSwitch}>
-        <Pressable
-          onPress={() => setMobilePane("screen")}
-          style={[s.mobileSwitchBtn, mobilePane === "screen" && s.mobileSwitchBtnActive]}
-        >
-          <Feather
-            name="smartphone"
-            size={12}
-            color={mobilePane === "screen" ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
-          />
-          <AppText
-            style={[s.mobileSwitchText, mobilePane === "screen" && s.mobileSwitchTextActive]}
-          >
-            点屏幕录步骤
-          </AppText>
-        </Pressable>
-        <Pressable
-          onPress={() => setMobilePane("steps")}
-          style={[s.mobileSwitchBtn, mobilePane === "steps" && s.mobileSwitchBtnActive]}
-        >
-          <Feather
-            name="list"
-            size={12}
-            color={mobilePane === "steps" ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
-          />
-          <AppText style={[s.mobileSwitchText, mobilePane === "steps" && s.mobileSwitchTextActive]}>
-            已录步骤（{project.root.length}）
-          </AppText>
-        </Pressable>
+      <View style={mobilePane === "screen" ? s.narrowPaneVisible : s.narrowPaneHidden}>
+        {screenPane}
       </View>
-
-      {mobilePane === "screen" ? screenPane : stepsPane}
+      <View style={mobilePane === "steps" ? s.narrowPaneVisible : s.narrowPaneHidden}>
+        <View style={s.narrowStepsBar}>
+          <Pressable
+            onPress={() => setMobilePane("screen")}
+            accessibilityRole="button"
+            accessibilityLabel="返回点屏幕录步骤"
+            style={({ pressed }) => [s.narrowBackBtn, pressed && { opacity: 0.8 }]}
+          >
+            <Feather name="arrow-left" size={12} color={STUDIO_COLORS.accent} />
+            <AppText style={s.narrowBackText}>返回点屏幕</AppText>
+          </Pressable>
+          <AppText style={s.narrowStepsCount}>已录步骤（{project.root.length}）</AppText>
+        </View>
+        <View style={s.narrowStepsBody}>{stepsPane}</View>
+      </View>
     </View>
   );
 }
