@@ -162,9 +162,15 @@ describe("device-actions", () => {
 
     expect(buildSwipeCoordinates("up", { width: 1080, height: 2400 })).toMatchObject({
       x1: 540,
+      y1: 1488,
+      x2: 540,
+      y2: 912,
+    });
+    expect(buildSwipeCoordinates("up", { width: 1080, height: 2400 }, "half")).toMatchObject({
+      x1: 540,
       y1: 1728,
       x2: 540,
-      y2: 720,
+      y2: 672,
     });
 
     await executeTapActionOnDevice(session, "swipeDir", { snapshot: snap, swipeDir: "left" });
@@ -244,5 +250,32 @@ describe("device-actions", () => {
     const noTool = makeSession([], () => ({})).session;
     const fail = await saveScriptToDevice(noTool, "a.js", "1");
     expect(fail.ok).toBe(false);
+  });
+
+  it("uses ~24% step stride by default and ~44% for half-screen swipe, and skips waitSec/waitCountdown on live sync", async () => {
+    const stepUp = buildSwipeCoordinates("up", { width: 1080, height: 2400 });
+    expect(stepUp.y1 - stepUp.y2).toBe(Math.round(2400 * 0.62) - Math.round(2400 * 0.38));
+
+    const halfUp = buildSwipeCoordinates("up", { width: 1080, height: 2400 }, "half");
+    expect(halfUp.y1 - halfUp.y2).toBe(Math.round(2400 * 0.72) - Math.round(2400 * 0.28));
+
+    const snap = makeSnapshot([makeNode()]);
+    const { session, calls } = makeSession(["ui_swipe"], () => ({ structuredContent: { ok: true } }));
+
+    await executeTapActionOnDevice(session, "swipeDir", {
+      snapshot: snap,
+      swipeDir: "up",
+      swipeSpan: "half",
+    });
+    expect(calls[0].args).toMatchObject({
+      y1: Math.round(2400 * 0.72),
+      y2: Math.round(2400 * 0.28),
+    });
+
+    const waitRes = await executeTapActionOnDevice(session, "waitSec", { waitSec: 5 });
+    const cdRes = await executeTapActionOnDevice(session, "waitCountdown", { waitSec: 15 });
+    expect(waitRes.skipped).toBe(true);
+    expect(cdRes.skipped).toBe(true);
+    expect(calls).toHaveLength(1);
   });
 });

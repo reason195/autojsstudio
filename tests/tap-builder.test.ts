@@ -10,6 +10,8 @@ import {
   computeNodeRatio,
   DEFAULT_STUDIO_GUARDS,
   describeBlockHuman,
+  detectLandingContext,
+  isTaskEntryNode,
   wrapScriptWithGuards,
 } from "../lib/studio/tap-builder";
 
@@ -432,7 +434,7 @@ describe("tap-builder", () => {
 
     const swipeLeft = buildTapBlock({ action: "swipeDir", swipeDir: "left", waitSec: 1 });
     expect(swipeLeft.type).toBe("rawJs");
-    expect(String(swipeLeft.params?.code ?? "")).toContain('__swipeDir("left", 450)');
+    expect(String(swipeLeft.params?.code ?? "")).toContain('__swipeDir("left", 420, "step")');
     expect(describeBlockHuman({ id: "sw1", ...swipeLeft }).tag).toBe("滑动");
 
     const httpBlock1 = buildHttpRequestBlock({
@@ -589,5 +591,94 @@ describe("tap-builder", () => {
 
     env.__guardCheck();
     expect(nodeClicks).toContain("loc-cancel");
+  });
+
+  it("supports step/half swipeDir, waitSec, waitCountdown, and landing-page detection in Rhino ES5", () => {
+    const stepBlock = buildTapBlock({ action: "swipeDir", swipeDir: "up" });
+    const halfBlock = buildTapBlock({ action: "swipeDir", swipeDir: "down", swipeSpan: "half" });
+    const waitBlock = buildTapBlock({ action: "waitSec", waitSec: 8 });
+    const cdBlock = buildTapBlock({ action: "waitCountdown", waitSec: 15, scrollWhileWait: true });
+
+    expect(String(stepBlock.params?.code)).toContain('__swipeDir("up", 420, "step")');
+    expect(String(halfBlock.params?.code)).toContain('__swipeDir("down", 500, "half")');
+    expect(String(waitBlock.params?.code)).toContain("sleep(8000);");
+    expect(String(cdBlock.params?.code)).toContain("__waitCountdown(15, true);");
+
+    const script = wrapScriptWithGuards(
+      [
+        stepBlock.params?.code,
+        halfBlock.params?.code,
+        waitBlock.params?.code,
+        cdBlock.params?.code,
+      ].join("\n"),
+      { autoDismissPopups: true, pauseOnCaptcha: true, ratioCoords: true },
+    );
+    const diags = diagnoseScript(script, emptyPlugins);
+    expect(
+      diags.filter((d) => d.code !== "STATIC_LIMIT" && (d.severity === "ERROR" || d.severity === "WARN")),
+    ).toEqual([]);
+
+    const swipes: number[][] = [];
+    const header = script.split("// [TAP:swipeDir]")[0];
+    let hasDone = false;
+    let hasCountdown = true;
+    let scrollCalls = 0;
+
+    const env = new Function(
+      "device",
+      "swipe",
+      "sleep",
+      "textMatches",
+      "descMatches",
+      "textContains",
+      "descContains",
+      "currentPackage",
+      `${header}\nreturn { __swipeDir: __swipeDir, __waitCountdown: __waitCountdown };`,
+    )(
+      { width: 1080, height: 2400 },
+      (x1: number, y1: number, x2: number, y2: number, d: number) => {
+        swipes.push([x1, y1, x2, y2, d]);
+        scrollCalls++;
+        if (scrollCalls >= 1) {
+          hasCountdown = false;
+          hasDone = true;
+        }
+      },
+      () => undefined,
+      () => ({
+        find: () =>
+          hasCountdown
+            ? [
+                {
+                  bounds: () => ({ left: 100, top: 200, right: 300, bottom: 260 }),
+                },
+              ]
+            : [],
+      }),
+      () => ({ find: () => [] }),
+      (kw: string) => ({ exists: () => hasDone && kw === "已完成" }),
+      () => ({ exists: () => false }),
+      () => "com.jingdong.app.mall",
+    ) as {
+      __swipeDir: (dir: string, dur?: number, span?: string) => void;
+      __waitCountdown: (sec: number, scroll: boolean) => boolean;
+    };
+
+    env.__swipeDir("up");
+    env.__swipeDir("down", 500, "half");
+    expect(swipes[0]).toEqual([540, Math.round(2400 * 0.62), 540, Math.round(2400 * 0.38), 420]);
+    expect(swipes[1]).toEqual([540, Math.round(2400 * 0.28), 540, Math.round(2400 * 0.72), 500]);
+
+    hasDone = true;
+    hasCountdown = false;
+    expect(env.__waitCountdown(12, true)).toBe(true);
+
+    const taskBtn = makeNode({ text: "去完成", bounds: { left: 700, top: 1200, right: 980, bottom: 1280 } });
+    expect(isTaskEntryNode(taskBtn)).toBe(true);
+
+    const landingSnap = makeSnapshot([makeNode({ text: "浏览15秒可得京豆" })]);
+    const landing = detectLandingContext(landingSnap);
+    expect(landing.detected).toBe(true);
+    expect(landing.suggestedSec).toBe(17);
   });
 });

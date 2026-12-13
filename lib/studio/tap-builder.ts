@@ -9,6 +9,8 @@ export type TapActionKind =
   | "click"
   | "ocrClick"
   | "browse"
+  | "waitSec"
+  | "waitCountdown"
   | "safeBack"
   | "crossReturn"
   | "anchor"
@@ -22,6 +24,8 @@ export type OnMissingPolicy = "skip" | "retry" | "pause";
 export type GestureDirection = "right" | "left";
 
 export type SwipeDirection = "up" | "down" | "left" | "right";
+
+export type SwipeSpan = "step" | "half";
 
 export type BrowsePreset = "generic" | "ecommerce" | "jd";
 
@@ -68,6 +72,10 @@ export type BuildTapBlockOptions = {
   gestureDir?: GestureDirection;
   /** Screen swipe direction when action === "swipeDir". */
   swipeDir?: SwipeDirection;
+  /** Swipe stride span: "step" (~24% height) or "half" (~44% height). */
+  swipeSpan?: SwipeSpan;
+  /** Whether to gently scroll while waiting for countdown. */
+  scrollWhileWait?: boolean;
   /** Host app package name for cross-app detection/return. */
   hostPackage?: string;
   /** Explicit package name when action === "launchApp". */
@@ -148,6 +156,98 @@ export function formatNodeLabel(node: UiNode): string {
   return raw.replace(/\s+/g, " ").trim().slice(0, 28) || "控件";
 }
 
+export const TASK_ENTRY_TEXT_RE =
+  /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与/;
+
+const LANDING_COUNTDOWN_RE =
+  /(?:还剩|倒计时|浏览\s*(\d+)\s*秒|(\d+)\s*秒(?:后|领|完|得)|已完成|点击立即返回)/;
+
+/** Returns true when a UI node looks like a task entry button that opens a landing page. */
+export function isTaskEntryNode(node: UiNode | null | undefined): boolean {
+  if (!node) return false;
+  return TASK_ENTRY_TEXT_RE.test(`${node.text} ${node.desc}`);
+}
+
+export type LandingContextMatch = {
+  detected: boolean;
+  reason: string;
+  suggestedSec: number;
+};
+
+/** Computes a compact text signature of the first few visible nodes for page-jump detection. */
+export function snapshotTextSignature(snapshot: UiSnapshot | null | undefined): string {
+  if (!snapshot) return "";
+  const parts: string[] = [];
+  for (let i = 0; i < snapshot.nodes.length && parts.length < 5; i++) {
+    const label = (snapshot.nodes[i].text || snapshot.nodes[i].desc || "").trim();
+    if (label && label.length >= 2) parts.push(label.slice(0, 16));
+  }
+  return parts.join("|");
+}
+
+/** Inspects a UI snapshot and optional recent task-button click to detect whether a landing page is active. */
+export function detectLandingContext(
+  snapshot: UiSnapshot | null | undefined,
+  pendingTaskClick?: {
+    isTaskEntry: boolean;
+    prevActivity: string;
+    prevPkg: string;
+    prevSignature?: string;
+    clickedAt: number;
+  } | null,
+): LandingContextMatch {
+  if (!snapshot) return { detected: false, reason: "", suggestedSec: 15 };
+  let countdownSec = 0;
+  let hasCountdownToken = false;
+  const maxNodes = Math.min(snapshot.nodes.length, 400);
+  for (let i = 0; i < maxNodes; i++) {
+    const n = snapshot.nodes[i];
+    const combined = `${n.text} ${n.desc}`.trim();
+    if (!combined) continue;
+    const m = LANDING_COUNTDOWN_RE.exec(combined);
+    if (m) {
+      hasCountdownToken = true;
+      const parsed = Number(m[1] || m[2] || 0);
+      if (parsed > 0 && parsed <= 60) {
+        countdownSec = Math.max(countdownSec, parsed);
+      }
+      if (countdownSec > 0) break;
+    }
+  }
+
+  const curPkg = snapshot.window?.packageName?.trim() ?? "";
+  const curAct = snapshot.window?.activity?.trim() ?? "";
+  const curSig = snapshotTextSignature(snapshot);
+  const signatureChanged = Boolean(
+    pendingTaskClick?.prevSignature && curSig && curSig !== pendingTaskClick.prevSignature,
+  );
+  const recentTaskJump = Boolean(
+    pendingTaskClick &&
+      pendingTaskClick.isTaskEntry &&
+      Date.now() - pendingTaskClick.clickedAt < 18_000 &&
+      ((curAct && pendingTaskClick.prevActivity && curAct !== pendingTaskClick.prevActivity) ||
+        (curPkg && pendingTaskClick.prevPkg && curPkg !== pendingTaskClick.prevPkg) ||
+        signatureChanged ||
+        hasCountdownToken),
+  );
+
+  if (hasCountdownToken) {
+    return {
+      detected: true,
+      reason: countdownSec > 0 ? `识别到约 ${countdownSec}s 浏览倒计时` : "识别到倒计时 / 完成提示",
+      suggestedSec: countdownSec > 0 ? Math.min(30, countdownSec + 2) : 15,
+    };
+  }
+  if (recentTaskJump) {
+    return {
+      detected: true,
+      reason: "已跳转到任务落地页",
+      suggestedSec: 15,
+    };
+  }
+  return { detected: false, reason: "", suggestedSec: 15 };
+}
+
 export function computeNodeRatio(
   node: UiNode,
   screen?: { width: number; height: number },
@@ -205,6 +305,8 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
     onMissing = "skip",
     gestureDir = "right",
     swipeDir = "up",
+    swipeSpan = "step",
+    scrollWhileWait = true,
     anchorExpr = "",
   } = options;
 
@@ -288,15 +390,32 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
 
   if (action === "swipeDir") {
     const dirLabels: Record<SwipeDirection, string> = {
-      up: "向上滑动",
-      down: "向下滑动",
-      left: "向左滑动",
-      right: "向右滑动",
+      up: "向上",
+      down: "向下",
+      left: "向左",
+      right: "向右",
     };
+    const spanLabel = swipeSpan === "half" ? "半屏滑动" : "轻滑（1/4屏）";
+    const dur = swipeSpan === "half" ? 500 : 420;
     const lines = [
-      `// [TAP:swipeDir] ${dirLabels[swipeDir]}屏幕`,
-      `__swipeDir(${JSON.stringify(swipeDir)}, 450);`,
+      `// [TAP:swipeDir] ${dirLabels[swipeDir]}${spanLabel}`,
+      `__swipeDir(${JSON.stringify(swipeDir)}, ${dur}, ${JSON.stringify(swipeSpan)});`,
       ...(waitMs > 0 ? [`sleep(${waitMs});`] : []),
+    ];
+    return { type: "rawJs", params: { code: lines.join("\n") } };
+  }
+
+  if (action === "waitSec") {
+    const sec = Math.max(1, Math.round(waitSec || 5));
+    const lines = [`// [TAP:waitSec] 等待 ${sec} 秒`, `sleep(${sec * 1000});`];
+    return { type: "rawJs", params: { code: lines.join("\n") } };
+  }
+
+  if (action === "waitCountdown") {
+    const maxSec = Math.max(3, Math.round(waitSec || 15));
+    const lines = [
+      `// [TAP:waitCountdown] 等待倒计时结束（最多 ${maxSec} 秒${scrollWhileWait ? " · 边看边轻滑" : ""}）`,
+      `__waitCountdown(${maxSec}, ${scrollWhileWait ? "true" : "false"});`,
     ];
     return { type: "rawJs", params: { code: lines.join("\n") } };
   }
@@ -572,6 +691,22 @@ export function describeBlockHuman(block: Block): {
         tone: "cyan",
       };
     }
+    if (firstLine.startsWith("// [TAP:waitSec]")) {
+      return {
+        title: firstLine.replace("// [TAP:waitSec]", "").trim(),
+        subtitle: "页面静态停留，等待加载或计时",
+        tag: "等待",
+        tone: "cyan",
+      };
+    }
+    if (firstLine.startsWith("// [TAP:waitCountdown]")) {
+      return {
+        title: firstLine.replace("// [TAP:waitCountdown]", "").trim(),
+        subtitle: "监测页面倒计时/已完成提示，结束后自动继续",
+        tag: "倒计时",
+        tone: "cyan",
+      };
+    }
     if (firstLine.startsWith("// [TAP:httpRequest]")) {
       return {
         title: firstLine.replace("// [TAP:httpRequest]", "").trim(),
@@ -648,7 +783,7 @@ export function describeBlockHuman(block: Block): {
  */
 export function wrapScriptWithGuards(code: string, guards: StudioGuards): string {
   const needsHelpers =
-    /__rx\(|__ry\(|__clickByBounds\(|__clickRatioFallback\(|__findVisibleOne\(|__isInScreen\(|__waitAndReturn\(|__smartTapImage\(|__safeScrollUp\(|__swipeDir\(|__guardCheck\(|__safeBackToAnchor\(|__matchesAnchor\(|__hasAnyText\(|__anchorExpr\b/.test(
+    /__rx\(|__ry\(|__clickByBounds\(|__clickRatioFallback\(|__findVisibleOne\(|__isInScreen\(|__waitAndReturn\(|__waitCountdown\(|__hasActiveCountdown\(|__smartTapImage\(|__safeScrollUp\(|__swipeDir\(|__guardCheck\(|__safeBackToAnchor\(|__matchesAnchor\(|__hasAnyText\(|__anchorExpr\b/.test(
       code,
     );
 
@@ -715,13 +850,63 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "}",
     "function __rx(r) { return Math.round(__screenSize().w * r); }",
     "function __ry(r) { return Math.round(__screenSize().h * r); }",
-    "function __safeScrollUp() { swipe(__rx(0.5), __ry(0.72), __rx(0.5), __ry(0.32), 550); }",
-    "function __swipeDir(dir, duration) {",
-    "  var d = duration || 450;",
-    '  if (dir === "down") return swipe(__rx(0.5), __ry(0.28), __rx(0.5), __ry(0.75), d);',
-    '  if (dir === "left") return swipe(__rx(0.82), __ry(0.5), __rx(0.18), __ry(0.5), d);',
-    '  if (dir === "right") return swipe(__rx(0.18), __ry(0.5), __rx(0.82), __ry(0.5), d);',
-    "  return swipe(__rx(0.5), __ry(0.75), __rx(0.5), __ry(0.28), d);",
+    "function __safeScrollUp() { swipe(__rx(0.5), __ry(0.62), __rx(0.5), __ry(0.38), 420); }",
+    "function __swipeDir(dir, duration, span) {",
+    '  var isHalf = span === "half";',
+    "  var d = duration || (isHalf ? 500 : 420);",
+    "  var vLo = isHalf ? 0.28 : 0.38;",
+    "  var vHi = isHalf ? 0.72 : 0.62;",
+    "  var hLo = isHalf ? 0.18 : 0.28;",
+    "  var hHi = isHalf ? 0.82 : 0.72;",
+    '  if (dir === "down") return swipe(__rx(0.5), __ry(vLo), __rx(0.5), __ry(vHi), d);',
+    '  if (dir === "left") return swipe(__rx(hHi), __ry(0.5), __rx(hLo), __ry(0.5), d);',
+    '  if (dir === "right") return swipe(__rx(hLo), __ry(0.5), __rx(hHi), __ry(0.5), d);',
+    "  return swipe(__rx(0.5), __ry(vHi), __rx(0.5), __ry(vLo), d);",
+    "}",
+    "function __hasActiveCountdown() {",
+    "  var re = /(还剩|倒计时|浏览\\s*\\d+\\s*[秒sS]|\\d+\\s*[秒sS](后|领|完|得)|^\\d{1,2}\\s*[秒sS]$)/;",
+    "  try {",
+    '    if (typeof textMatches === "function" && __findVisibleOne(textMatches(re), 0)) return true;',
+    "  } catch (e1) {}",
+    "  try {",
+    '    if (typeof descMatches === "function" && __findVisibleOne(descMatches(re), 0)) return true;',
+    "  } catch (e2) {}",
+    "  return false;",
+    "}",
+    "function __waitCountdown(maxSec, scrollWhileWait) {",
+    "  var totalMs = Math.max(3, maxSec || 15) * 1000;",
+    "  var startAt = Date.now();",
+    "  var endAt = startAt + totalMs;",
+    '  var doneWords = ["已完成", "点击立即返回", "任务完成", "浏览完成", "已领取", "去领取"];',
+    "  var sawCountdown = false;",
+    "  var lastSwipeAt = startAt;",
+    "  for (var wk = 0; wk < 300; wk++) {",
+    "    __guardCheck();",
+    "    var hasCd = __hasActiveCountdown();",
+    "    if (hasCd) sawCountdown = true;",
+    "    var elapsed = Date.now() - startAt;",
+    "    if (__hasAnyText(doneWords) && (!hasCd || elapsed >= 2000)) {",
+    "      sleep(800);",
+    "      return true;",
+    "    }",
+    "    if (Date.now() >= endAt) break;",
+    "    if (scrollWhileWait && Date.now() - lastSwipeAt >= 2600) {",
+    '      var cur = "";',
+    '      try { if (typeof currentPackage === "function") cur = String(currentPackage() || ""); } catch (eP) {}',
+    "      if (!cur || !__isSelfPkg(cur)) {",
+    "        __safeScrollUp();",
+    "        lastSwipeAt = Date.now();",
+    "      }",
+    "    }",
+    "    sleep(900);",
+    "  }",
+    "  if (sawCountdown && __hasActiveCountdown()) {",
+    "    for (var gk = 0; gk < 6; gk++) {",
+    "      sleep(800);",
+    "      if (__hasAnyText(doneWords) || !__hasActiveCountdown()) break;",
+    "    }",
+    "  }",
+    "  return true;",
     "}",
     "function __clickRatioFallback(rxVal, ryVal) {",
     "  if (!__RATIO_COORDS_ENABLED) return false;",

@@ -293,4 +293,21 @@ describe("ProxyPin MCP helpers", () => {
     expect(jdOnly.errors).toHaveLength(1);
     expect(jdOnly.errors[0].bizCode).toBe(3004);
   });
+
+  it("wraps multiple httpRequest blocks in isolated ES5 IIFEs with try/catch without const collisions", () => {
+    const b1 = buildAutoJsHttpRequestBlock({
+      method: "GET",
+      url: "https://api.m.jd.com/api?functionId=ping1",
+    });
+    const b2 = buildAutoJsHttpRequestBlock({
+      method: "GET",
+      url: "https://api.m.jd.com/api?functionId=ping2",
+    });
+    const combined = [String(b1.params.code), String(b2.params.code)].join("\n\n");
+    expect(combined).not.toContain("const res =");
+    expect(combined).toContain("var res = http.request(");
+    expect(combined).toContain("(function () {");
+    expect(combined).toContain("} catch (e) {");
+    expect(() => new Function(combined)).not.toThrow();
+  });
 });

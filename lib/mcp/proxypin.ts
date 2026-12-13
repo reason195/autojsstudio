@@ -604,7 +604,7 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
 
   return [
     ...comments,
-    `const res = http.request(${JSON.stringify(safeUrl)}, {`,
+    `var res = http.request(${JSON.stringify(safeUrl)}, {`,
     ...optionsLines,
     "});",
     'console.log("status:", res.statusCode);',
@@ -618,11 +618,23 @@ export function buildAutoJsHttpRequestBlock(
   const { method, url } = extractRequestParts(detail);
   const { url: safeUrl } = redactSensitiveUrl(url);
   const headerComment = `// [TAP:httpRequest] ${method} ${safeUrl || "HTTP 请求"}`;
-  const snippet = generateAutoJsHttpSnippet(detail);
+  const snippet = generateAutoJsHttpSnippet(detail)
+    .split("\n")
+    .map((line) => `    ${line}`)
+    .join("\n");
   return {
     type: "rawJs",
     params: {
-      code: `${headerComment}\n${snippet}`,
+      code: [
+        headerComment,
+        "(function () {",
+        "  try {",
+        snippet,
+        "  } catch (e) {",
+        '    console.error("HTTP 请求失败:", e);',
+        "  }",
+        "})();",
+      ].join("\n"),
     },
   };
 }

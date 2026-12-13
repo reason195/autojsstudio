@@ -675,6 +675,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                 contentContainerStyle={s.zoomContent}
                 showsVerticalScrollIndicator
                 bounces={false}
+                decelerationRate={Platform.OS === "ios" ? 0.99 : 0.92}
                 scrollEventThrottle={16}
                 onScroll={handleVerticalScroll}
                 onScrollBeginDrag={handleScrollBeginDrag}
@@ -712,6 +713,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                 showsVerticalScrollIndicator
                 showsHorizontalScrollIndicator={false}
                 bounces={false}
+                decelerationRate={Platform.OS === "ios" ? 0.99 : 0.92}
                 scrollEventThrottle={16}
                 onScroll={handleVerticalScroll}
                 onScrollBeginDrag={handleScrollBeginDrag}

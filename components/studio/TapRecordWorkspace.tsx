@@ -21,7 +21,10 @@ import {
   buildTapBlock,
   computeNodeRatio,
   describeBlockHuman,
+  detectLandingContext,
   formatNodeLabel,
+  isTaskEntryNode,
+  snapshotTextSignature,
   type GestureDirection,
   type StudioGuards,
   type TapActionKind,
@@ -123,6 +126,41 @@ export function TapRecordWorkspace({
   const [hostPackageByEndpoint, setHostPackageByEndpoint] = useState<Record<string, string>>({});
   const [anchorText, setAnchorText] = useState<string>("");
   const [gestureDir, setGestureDir] = useState<GestureDirection>("right");
+  const [landingBar, setLandingBar] = useState<{ visible: boolean; reason: string }>({
+    visible: false,
+    reason: "",
+  });
+  const [landingSec, setLandingSec] = useState<number>(15);
+  const pendingTaskClickRef = useRef<{
+    isTaskEntry: boolean;
+    prevActivity: string;
+    prevPkg: string;
+    prevSignature: string;
+    clickedAt: number;
+  } | null>(null);
+
+  const handleSnapshotChange = useCallback((nextSnap: UiSnapshot | null) => {
+    setSnapshot(nextSnap);
+    if (!nextSnap) {
+      setLandingBar({ visible: false, reason: "" });
+      return;
+    }
+    const detection = detectLandingContext(nextSnap, pendingTaskClickRef.current);
+    if (detection.detected) {
+      setLandingBar({ visible: true, reason: detection.reason });
+      setLandingSec(detection.suggestedSec);
+      return;
+    }
+    const pending = pendingTaskClickRef.current;
+    if (
+      pending &&
+      nextSnap.window?.activity &&
+      nextSnap.window.activity === pending.prevActivity &&
+      nextSnap.window.packageName === pending.prevPkg
+    ) {
+      setLandingBar((prev) => (prev.visible ? { visible: false, reason: "" } : prev));
+    }
+  }, []);
 
   const sessionEndpoint = session?.endpoint ?? null;
   const hostPackage = sessionEndpoint ? (hostPackageByEndpoint[sessionEndpoint] ?? "") : "";
@@ -200,6 +238,7 @@ export function TapRecordWorkspace({
           inputText: opts.inputText,
           waitSec: opts.waitSec,
           swipeDir: opts.swipeDir,
+          swipeSpan: opts.swipeSpan,
           gestureDir,
           packageName:
             opts.packageName ??
@@ -212,6 +251,18 @@ export function TapRecordWorkspace({
         if (!res.ok) {
           onNotice?.(res.message, "warn");
           return;
+        }
+        if ((action === "click" || action === "ocrClick") && snapshot) {
+          pendingTaskClickRef.current = {
+            isTaskEntry: isTaskEntryNode(targetNode),
+            prevActivity: snapshot.window?.activity?.trim() ?? "",
+            prevPkg: snapshot.window?.packageName?.trim() ?? "",
+            prevSignature: snapshotTextSignature(snapshot),
+            clickedAt: Date.now(),
+          };
+        } else if (action === "safeBack" || action === "crossReturn") {
+          pendingTaskClickRef.current = null;
+          setLandingBar({ visible: false, reason: "" });
         }
         if (!res.skipped && action !== "anchor") {
           // 留出动画与界面过渡时间再自动拉取下一帧画面与控件树。
@@ -270,6 +321,19 @@ export function TapRecordWorkspace({
     const onMissing = opts?.onMissing ?? "skip";
     const inputText = opts?.inputText ?? "";
 
+    const resolvedWaitSec =
+      action === "browse"
+        ? Math.max(waitSec, 10)
+        : action === "crossReturn"
+          ? 10
+          : action === "waitCountdown"
+            ? waitSec >= 3
+              ? waitSec
+              : 15
+            : action === "waitSec"
+              ? Math.max(1, waitSec || 5)
+              : waitSec;
+
     const block = buildTapBlock({
       action,
       node: targetNode,
@@ -277,11 +341,13 @@ export function TapRecordWorkspace({
       ratioPoint:
         targetRatioPoint ??
         (targetNode ? computeNodeRatio(targetNode, snapshot?.screen) : [0.5, 0.5]),
-      waitSec:
-        action === "browse" ? Math.max(waitSec, 10) : action === "crossReturn" ? 10 : waitSec,
+      waitSec: resolvedWaitSec,
       inputText,
       onMissing,
       gestureDir,
+      swipeDir: opts?.swipeDir,
+      swipeSpan: opts?.swipeSpan,
+      scrollWhileWait: opts?.scrollWhileWait,
       hostPackage,
       anchorExpr: anchorText,
     });
@@ -291,10 +357,73 @@ export function TapRecordWorkspace({
     clearSelection();
   };
 
+  const handleLandingAction = (
+    kind: "waitSec" | "waitCountdown" | "browseAndBack" | "safeBack",
+  ) => {
+    if (kind === "waitSec") {
+      handleAddAction("waitSec", {
+        waitSec: landingSec,
+        onMissing: "skip",
+        inputText: "",
+      });
+      return;
+    }
+    if (kind === "waitCountdown") {
+      handleAddAction("waitCountdown", {
+        waitSec: landingSec,
+        onMissing: "skip",
+        inputText: "",
+        scrollWhileWait: true,
+      });
+      return;
+    }
+    if (kind === "browseAndBack") {
+      const browseBlock = buildTapBlock({
+        action: "browse",
+        snapshot,
+        waitSec: landingSec,
+        hostPackage,
+        anchorExpr: anchorText,
+      });
+      const backBlock = buildTapBlock({
+        action: "safeBack",
+        snapshot,
+        hostPackage,
+        anchorExpr: anchorText,
+      });
+      onInsertBlock(browseBlock);
+      onInsertBlock(backBlock);
+      onNotice?.(`已添加组合：轻滑浏览 ${landingSec}s 并安全返回`, "success");
+      if (liveSync && session) {
+        void handleExecuteOnDevice("safeBack", {
+          waitSec: 1,
+          onMissing: "skip",
+          inputText: "",
+        });
+      }
+      setLandingBar({ visible: false, reason: "" });
+      return;
+    }
+    handleAddAction("safeBack", {
+      waitSec: 1,
+      onMissing: "skip",
+      inputText: "",
+    });
+    if (liveSync && session) {
+      void handleExecuteOnDevice("safeBack", {
+        waitSec: 1,
+        onMissing: "skip",
+        inputText: "",
+      });
+    }
+    setLandingBar({ visible: false, reason: "" });
+  };
+
   // =========================================================================
   // LEFT PANE: Live Device Layout Box Canvas + Contextual Action Bar
   // =========================================================================
-  const topOffset = isCrossApp ? 74 : 40;
+  const baseTopOffset = isCrossApp ? 74 : 40;
+  const topOffset = baseTopOffset + (landingBar.visible ? 74 : 0);
   const bottomOffset = isCrossApp ? 40 : 6;
   const dockMaxHeight = Math.min(
     Math.round(paneHeight * 0.46),
@@ -306,7 +435,7 @@ export function TapRecordWorkspace({
       <TapScreenCanvas
         session={session}
         snapshot={snapshot}
-        onSnapshotChange={setSnapshot}
+        onSnapshotChange={handleSnapshotChange}
         selectedNode={selectedNode}
         ratioPoint={ratioPoint}
         onSelectPoint={handleSelectPoint}
@@ -325,6 +454,69 @@ export function TapRecordWorkspace({
         onOpenDevice={onOpenDevice}
         onNotice={onNotice}
       />
+
+      {landingBar.visible ? (
+        <View style={[s.landingBar, { top: baseTopOffset }]}>
+          <View style={s.landingHeader}>
+            <View style={s.landingTitleWrap}>
+              <Feather name="zap" size={12} color={STUDIO_COLORS.accent} />
+              <AppText style={s.landingTitle} numberOfLines={1}>
+                落地页助手 · {landingBar.reason || "可插入等待/倒计时/安全返回"}
+              </AppText>
+            </View>
+            <View style={s.landingRight}>
+              {[5, 10, 15].map((sec) => {
+                const active = landingSec === sec;
+                return (
+                  <Pressable
+                    key={sec}
+                    onPress={() => setLandingSec(sec)}
+                    style={[s.landingSecChip, active && s.landingSecChipActive]}
+                  >
+                    <AppText style={[s.landingSecText, active && s.landingSecTextActive]}>
+                      {sec}s
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                onPress={() => setLandingBar({ visible: false, reason: "" })}
+                accessibilityRole="button"
+                accessibilityLabel="关闭落地页助手"
+                hitSlop={6}
+              >
+                <Feather name="x" size={14} color={STUDIO_COLORS.textSecondary} />
+              </Pressable>
+            </View>
+          </View>
+          <View style={s.landingActions}>
+            <Pressable
+              onPress={() => handleLandingAction("waitCountdown")}
+              style={({ pressed }) => [s.landingBtnPrimary, pressed && { opacity: 0.85 }]}
+            >
+              <AppText style={s.landingBtnPrimaryText}>等倒计时({landingSec}s)</AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => handleLandingAction("waitSec")}
+              style={({ pressed }) => [s.landingBtn, pressed && { opacity: 0.85 }]}
+            >
+              <AppText style={s.landingBtnText}>等 {landingSec}s</AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => handleLandingAction("browseAndBack")}
+              style={({ pressed }) => [s.landingBtn, pressed && { opacity: 0.85 }]}
+            >
+              <AppText style={s.landingBtnText}>轻滑浏览并返回</AppText>
+            </Pressable>
+            <Pressable
+              onPress={() => handleLandingAction("safeBack")}
+              style={({ pressed }) => [s.landingBtn, pressed && { opacity: 0.85 }]}
+            >
+              <AppText style={s.landingBtnText}>安全返回</AppText>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
 
       {/* Contextual Action Bar — 选中后直接浮在画面上，不用往下滑 */}
       <TapActionDock

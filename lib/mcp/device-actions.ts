@@ -8,6 +8,8 @@ import type { UiNode, UiSnapshot } from "./ui-tree";
 
 export type SwipeDirection = "up" | "down" | "left" | "right";
 
+export type SwipeSpan = "step" | "half";
+
 export type DeviceTapAction = TapActionKind | "swipeDir" | "waitForElement" | "launchApp";
 
 export type ExecuteTapActionOptions = {
@@ -17,6 +19,7 @@ export type ExecuteTapActionOptions = {
   inputText?: string;
   waitSec?: number;
   swipeDir?: SwipeDirection;
+  swipeSpan?: SwipeSpan;
   gestureDir?: GestureDirection;
   packageName?: string;
   appName?: string;
@@ -214,41 +217,78 @@ export function nodeToMcpSelector(
 export function buildSwipeCoordinates(
   dir: SwipeDirection,
   screen: { width: number; height: number },
+  span: SwipeSpan = "step",
 ): { x1: number; y1: number; x2: number; y2: number; durationMs: number } {
   const w = screen.width > 0 ? screen.width : 1080;
   const h = screen.height > 0 ? screen.height : 2400;
+  if (span === "half") {
+    switch (dir) {
+      case "up":
+        return {
+          x1: Math.round(w * 0.5),
+          y1: Math.round(h * 0.72),
+          x2: Math.round(w * 0.5),
+          y2: Math.round(h * 0.28),
+          durationMs: 500,
+        };
+      case "down":
+        return {
+          x1: Math.round(w * 0.5),
+          y1: Math.round(h * 0.28),
+          x2: Math.round(w * 0.5),
+          y2: Math.round(h * 0.72),
+          durationMs: 500,
+        };
+      case "left":
+        return {
+          x1: Math.round(w * 0.82),
+          y1: Math.round(h * 0.5),
+          x2: Math.round(w * 0.18),
+          y2: Math.round(h * 0.5),
+          durationMs: 450,
+        };
+      case "right":
+        return {
+          x1: Math.round(w * 0.18),
+          y1: Math.round(h * 0.5),
+          x2: Math.round(w * 0.82),
+          y2: Math.round(h * 0.5),
+          durationMs: 450,
+        };
+    }
+  }
   switch (dir) {
     case "up":
       return {
         x1: Math.round(w * 0.5),
-        y1: Math.round(h * 0.72),
+        y1: Math.round(h * 0.62),
         x2: Math.round(w * 0.5),
-        y2: Math.round(h * 0.3),
-        durationMs: 500,
+        y2: Math.round(h * 0.38),
+        durationMs: 420,
       };
     case "down":
       return {
         x1: Math.round(w * 0.5),
-        y1: Math.round(h * 0.3),
+        y1: Math.round(h * 0.38),
         x2: Math.round(w * 0.5),
-        y2: Math.round(h * 0.72),
-        durationMs: 500,
+        y2: Math.round(h * 0.62),
+        durationMs: 420,
       };
     case "left":
       return {
-        x1: Math.round(w * 0.8),
+        x1: Math.round(w * 0.72),
         y1: Math.round(h * 0.5),
-        x2: Math.round(w * 0.2),
+        x2: Math.round(w * 0.28),
         y2: Math.round(h * 0.5),
-        durationMs: 450,
+        durationMs: 380,
       };
     case "right":
       return {
-        x1: Math.round(w * 0.2),
+        x1: Math.round(w * 0.28),
         y1: Math.round(h * 0.5),
-        x2: Math.round(w * 0.8),
+        x2: Math.round(w * 0.72),
         y2: Math.round(h * 0.5),
-        durationMs: 450,
+        durationMs: 380,
       };
   }
 }
@@ -387,6 +427,7 @@ export async function executeTapActionOnDevice(
     inputText = "",
     waitSec = 2,
     swipeDir = "up",
+    swipeSpan = "step",
     gestureDir = "right",
     packageName,
     appName,
@@ -403,6 +444,17 @@ export async function executeTapActionOnDevice(
       ok: true,
       skipped: true,
       message: "已在本地设为返回锚点。",
+    };
+  }
+
+  if (action === "waitSec" || action === "waitCountdown") {
+    return {
+      ok: true,
+      skipped: true,
+      message:
+        action === "waitCountdown"
+          ? "已录制等待倒计时步骤（真机试跑时生效）。"
+          : "已录制等待步骤（真机试跑时生效）。",
     };
   }
 
@@ -465,7 +517,12 @@ export async function executeTapActionOnDevice(
   if (action === "swipeDir" || action === "browse") {
     const tool = findToolByName(session.tools, "ui_swipe");
     if (!tool) return { ok: false, message: "设备未提供 ui_swipe 工具。" };
-    const coords = buildSwipeCoordinates(action === "browse" ? "up" : swipeDir, screen);
+    const effectiveSpan: SwipeSpan = action === "browse" ? "step" : swipeSpan;
+    const coords = buildSwipeCoordinates(
+      action === "browse" ? "up" : swipeDir,
+      screen,
+      effectiveSpan,
+    );
     const res = await invokeDeviceTool(session, tool, coords, timeoutMs, signal);
     return {
       ok: res.ok,

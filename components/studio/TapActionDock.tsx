@@ -9,19 +9,19 @@ import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import type { Block, BlockType } from "@/lib/autojs/models";
 import { shortClass, shortId } from "@/lib/autojs/selector-codegen";
 import {
-  buildSwipeCoordinates,
   checkSelectorMatches,
   executeTapActionOnDevice,
-  getScreenBounds,
   nodeToMcpSelector,
   type DeviceTapAction,
   type SelectorCheckResult,
   type SwipeDirection,
+  type SwipeSpan,
 } from "@/lib/mcp/device-actions";
 import type { McpSession } from "@/lib/mcp/session";
 import type { UiNode, UiSnapshot } from "@/lib/mcp/ui-tree";
 import {
   formatNodeLabel,
+  isTaskEntryNode,
   type GestureDirection,
   type OnMissingPolicy,
   type TapActionKind,
@@ -32,6 +32,8 @@ export type TapActionDockOptions = {
   onMissing: OnMissingPolicy;
   inputText: string;
   swipeDir?: SwipeDirection;
+  swipeSpan?: SwipeSpan;
+  scrollWhileWait?: boolean;
   packageName?: string;
   targetNode?: UiNode | null;
   targetRatioPoint?: [number, number] | null;
@@ -134,6 +136,7 @@ export const TapActionDock = memo(function TapActionDock({
   const [inputDraft, setInputDraft] = useState<string>("");
   const [forceShowInput, setForceShowInput] = useState<boolean>(false);
   const [moreExpanded, setMoreExpanded] = useState<boolean>(false);
+  const [swipeSpan, setSwipeSpan] = useState<SwipeSpan>("step");
   const [selectorCheck, setSelectorCheck] = useState<{
     nodeKey: string;
     loading: boolean;
@@ -206,6 +209,7 @@ export const TapActionDock = memo(function TapActionDock({
         inputText: opts.inputText,
         waitSec: opts.waitSec,
         swipeDir: opts.swipeDir,
+        swipeSpan: opts.swipeSpan ?? swipeSpan,
         gestureDir,
         packageName: opts.packageName ?? activePackage,
         hostPackage,
@@ -215,18 +219,46 @@ export const TapActionDock = memo(function TapActionDock({
     }
   };
 
-  const trigger = (action: TapActionKind) => {
+  const trigger = (action: TapActionKind, overrides?: Partial<TapActionDockOptions>) => {
     const targetNode = selectedNode;
     const targetRatioPoint = ratioPoint;
     const opts: TapActionDockOptions = {
       waitSec,
       onMissing,
       inputText: inputDraft,
+      swipeSpan,
+      scrollWhileWait: true,
       targetNode,
       targetRatioPoint,
+      ...overrides,
     };
     onAddAction(action, opts);
     runLiveSync(action, opts);
+  };
+
+  const triggerTaskWithFollowUp = (followUp: "waitCountdown" | "waitSec") => {
+    const targetNode = selectedNode;
+    const targetRatioPoint = ratioPoint;
+    const followWaitSec = followUp === "waitCountdown" ? 15 : Math.max(5, waitSec);
+    const clickOpts: TapActionDockOptions = {
+      waitSec: 2,
+      onMissing,
+      inputText: inputDraft,
+      targetNode,
+      targetRatioPoint,
+    };
+    const followOpts: TapActionDockOptions = {
+      waitSec: followWaitSec,
+      onMissing,
+      inputText: inputDraft,
+      scrollWhileWait: true,
+      targetNode,
+      targetRatioPoint,
+    };
+    onAddAction("click", clickOpts);
+    onAddAction(followUp, followOpts);
+    // 同步模式只真实点击进入落地页；后续等倒计时/等待已在步骤里记录，等待真机页面刷新后再由落地页助手衔接。
+    runLiveSync("click", clickOpts);
   };
 
   const handleInputAction = () => {
@@ -247,23 +279,11 @@ export const TapActionDock = memo(function TapActionDock({
       onMissing,
       inputText: inputDraft,
       swipeDir: dir,
+      swipeSpan,
       targetNode,
       targetRatioPoint,
     };
-    if (onInsertBlock) {
-      const coords = buildSwipeCoordinates(dir, getScreenBounds(snapshot));
-      onInsertBlock({
-        type: "swipe",
-        params: {
-          x1: coords.x1,
-          y1: coords.y1,
-          x2: coords.x2,
-          y2: coords.y2,
-          duration: coords.durationMs,
-        },
-      });
-      onNotice?.(`已添加${SWIPE_DIRS.find((d) => d.dir === dir)?.label ?? "滑动"}步骤`, "success");
-    }
+    onAddAction("swipeDir", opts);
     runLiveSync("swipeDir", opts);
     onClose();
   };
@@ -326,6 +346,8 @@ export const TapActionDock = memo(function TapActionDock({
   };
 
   const showInputBox = Boolean(selectedNode?.editable || forceShowInput);
+  const isTaskEntry = isTaskEntryNode(selectedNode);
+  const quickWaitSec = Math.max(5, waitSec || 5);
   const activeCheck =
     selectorCheck && selectorCheck.nodeKey === currentNodeKey ? selectorCheck : null;
   const checkCount = activeCheck?.result?.count ?? null;
@@ -465,7 +487,32 @@ export const TapActionDock = memo(function TapActionDock({
             />
           ) : null}
 
-          {/* 高频主动作行：最多 5 个常用动作 + 紧凑更多动作折叠入口 */}
+          {isTaskEntry ? (
+            <View style={local.taskComboRow}>
+              <AppText style={local.taskComboLabel}>落地页任务推荐</AppText>
+              <View style={local.taskComboBtns}>
+                <Pressable
+                  onPress={() => triggerTaskWithFollowUp("waitCountdown")}
+                  style={({ pressed }) => [local.taskComboBtnPrimary, pressed && { opacity: 0.85 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="点完等倒计时"
+                >
+                  <Feather name="clock" size={11} color={STUDIO_COLORS.onAccent} />
+                  <AppText style={local.taskComboBtnPrimaryText}>点完等倒计时(15s)</AppText>
+                </Pressable>
+                <Pressable
+                  onPress={() => triggerTaskWithFollowUp("waitSec")}
+                  style={({ pressed }) => [local.taskComboBtn, pressed && { opacity: 0.85 }]}
+                  accessibilityRole="button"
+                  accessibilityLabel="点完等指定秒数"
+                >
+                  <AppText style={local.taskComboBtnText}>点完等 {quickWaitSec}s</AppText>
+                </Pressable>
+              </View>
+            </View>
+          ) : null}
+
+          {/* 高频主动作行：点击/找字 + 等待/倒计时 + 安全返回 + 更多动作 */}
           <View style={local.primaryRow}>
             <StudioButton
               label="点击控件"
@@ -483,22 +530,34 @@ export const TapActionDock = memo(function TapActionDock({
               disabled={!selectedNode && !ratioPoint}
               onPress={() => trigger("ocrClick")}
             />
-            <StudioButton
-              label={showInputBox ? "确认填入" : "填入文字"}
-              variant={selectedNode?.editable || showInputBox ? "primary" : "secondary"}
-              size="sm"
-              icon="type"
-              onPress={handleInputAction}
-            />
-            {selectedNode ? (
+            {showInputBox ? (
               <StudioButton
-                label="等待控件"
-                variant="secondary"
+                label="确认填入"
+                variant="primary"
                 size="sm"
-                icon="loader"
-                onPress={handleWaitForElement}
+                icon="type"
+                onPress={handleInputAction}
               />
             ) : null}
+            <StudioButton
+              label={`等 ${quickWaitSec}s`}
+              variant="secondary"
+              size="sm"
+              icon="clock"
+              onPress={() => trigger("waitSec", { waitSec: quickWaitSec })}
+            />
+            <StudioButton
+              label="等倒计时"
+              variant="secondary"
+              size="sm"
+              icon="activity"
+              onPress={() =>
+                trigger("waitCountdown", {
+                  waitSec: Math.max(12, waitSec || 15),
+                  scrollWhileWait: true,
+                })
+              }
+            />
             <StudioButton
               label="安全返回"
               variant="ghost"
@@ -521,6 +580,24 @@ export const TapActionDock = memo(function TapActionDock({
           {moreExpanded ? (
             <View style={local.moreSection}>
               <View style={local.primaryRow}>
+                {!showInputBox ? (
+                  <StudioButton
+                    label="填入文字"
+                    variant="secondary"
+                    size="sm"
+                    icon="type"
+                    onPress={handleInputAction}
+                  />
+                ) : null}
+                {selectedNode ? (
+                  <StudioButton
+                    label="等待控件"
+                    variant="secondary"
+                    size="sm"
+                    icon="loader"
+                    onPress={handleWaitForElement}
+                  />
+                ) : null}
                 {activePackage ? (
                   <StudioButton
                     label="启动当前 App"
@@ -574,7 +651,31 @@ export const TapActionDock = memo(function TapActionDock({
               </View>
 
               <View style={local.swipeRow}>
-                <AppText style={s.policyLabel}>方向滑动</AppText>
+                <View style={local.swipeSpanWrap}>
+                  <AppText style={s.policyLabel}>方向滑动</AppText>
+                  <View style={local.spanToggle}>
+                    <Pressable
+                      onPress={() => setSwipeSpan("step")}
+                      style={[local.spanBtn, swipeSpan === "step" && local.spanBtnActive]}
+                    >
+                      <AppText
+                        style={[local.spanBtnText, swipeSpan === "step" && local.spanBtnTextActive]}
+                      >
+                        轻滑1/4屏
+                      </AppText>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setSwipeSpan("half")}
+                      style={[local.spanBtn, swipeSpan === "half" && local.spanBtnActive]}
+                    >
+                      <AppText
+                        style={[local.spanBtnText, swipeSpan === "half" && local.spanBtnTextActive]}
+                      >
+                        半屏
+                      </AppText>
+                    </Pressable>
+                  </View>
+                </View>
                 <View style={local.swipeChips}>
                   {SWIPE_DIRS.map((item) => (
                     <Pressable
@@ -748,6 +849,89 @@ const local = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACE.sm,
+    flexWrap: "wrap",
+  },
+  swipeSpanWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  spanToggle: {
+    flexDirection: "row",
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    backgroundColor: STUDIO_COLORS.bg,
+    padding: 2,
+    gap: 2,
+  },
+  spanBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADIUS.sm - 2,
+  },
+  spanBtnActive: {
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  spanBtnText: {
+    fontSize: 10,
+    fontWeight: "600",
+    color: STUDIO_COLORS.textMuted,
+  },
+  spanBtnTextActive: {
+    color: STUDIO_COLORS.accent,
+    fontWeight: "700",
+  },
+  taskComboRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 6,
+    flexWrap: "wrap",
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderAccent,
+  },
+  taskComboLabel: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: STUDIO_COLORS.accent,
+  },
+  taskComboBtns: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+  taskComboBtnPrimary: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: STUDIO_COLORS.accent,
+  },
+  taskComboBtnPrimaryText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: STUDIO_COLORS.onAccent,
+  },
+  taskComboBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+  },
+  taskComboBtnText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: STUDIO_COLORS.text,
   },
   swipeChips: {
     flexDirection: "row",
