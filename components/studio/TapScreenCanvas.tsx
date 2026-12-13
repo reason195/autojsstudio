@@ -1,13 +1,16 @@
 import { Feather } from "@expo/vector-icons";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
   type GestureResponderEvent,
   type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from "react-native";
 
 import { tapStyles as s } from "@/components/studio/tap-record-styles";
@@ -26,6 +29,8 @@ import {
 } from "@/lib/mcp/ui-tree";
 import { formatNodeLabel, type GestureDirection, type TapPickMode } from "@/lib/studio/tap-builder";
 
+export type CanvasViewMode = "width" | "fit" | "zoom";
+
 export type TapScreenCanvasProps = {
   session: McpSession | null;
   snapshot: UiSnapshot | null;
@@ -36,6 +41,7 @@ export type TapScreenCanvasProps = {
     nodeIndex: number | null,
     ratio: [number, number],
     hitNodes?: UiNode[],
+    viewportRatioY?: number,
   ) => void;
   onClearSelection: () => void;
   hostPackage: string;
@@ -67,6 +73,16 @@ type LayoutBoxRect = {
 
 const ZOOM_FACTOR = 1.8;
 const DRAG_TAP_COOLDOWN_MS = 150;
+const VIEW_MODE_CYCLE: CanvasViewMode[] = ["width", "fit", "zoom"];
+const VIEW_MODE_META: Record<
+  CanvasViewMode,
+  { label: string; icon: "maximize-2" | "minimize-2" | "zoom-in" }
+> = {
+  width: { label: "同宽", icon: "maximize-2" },
+  fit: { label: "全屏", icon: "minimize-2" },
+  zoom: { label: "1.8x", icon: "zoom-in" },
+};
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
 const PICK_MODE_OPTIONS: { key: TapPickMode; label: string }[] = [
   { key: "box", label: "框选" },
@@ -186,15 +202,34 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
   onOpenDevice,
   onNotice,
 }: TapScreenCanvasProps) {
-  const [isZoomed, setIsZoomed] = useState(false);
+  const [viewMode, setViewMode] = useState<CanvasViewMode>("width");
   const [internalLiveSync, setInternalLiveSync] = useState(true);
   const [pickMode, setPickMode] = useState<TapPickMode>("box");
   const [loadingScreen, setLoadingScreen] = useState(false);
   const [screenError, setScreenError] = useState<string | null>(null);
   const [shellSize, setShellSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
 
+  const vScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const hScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollOffsetYRef = useRef(0);
   const isDraggingRef = useRef(false);
   const lastDragEndAtRef = useRef(0);
+
+  const cycleViewMode = useCallback(() => {
+    setViewMode((prev) => {
+      const idx = VIEW_MODE_CYCLE.indexOf(prev);
+      return VIEW_MODE_CYCLE[(idx + 1) % VIEW_MODE_CYCLE.length];
+    });
+  }, []);
+
+  const handleVerticalScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const nextY = e.nativeEvent.contentOffset.y;
+    if (Platform.OS === "web" && Math.abs(nextY - scrollOffsetYRef.current) > 2) {
+      lastDragEndAtRef.current = Date.now();
+    }
+    scrollOffsetYRef.current = nextY;
+  }, []);
+
   const handleScrollBeginDrag = useCallback(() => {
     isDraggingRef.current = true;
   }, []);
@@ -229,7 +264,8 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
     abortRef.current = null;
     setLoadingScreen(false);
     setScreenError(null);
-    setIsZoomed(false);
+    setViewMode("width");
+    scrollOffsetYRef.current = 0;
     onSnapshotChange(null);
     onClearSelection();
   }, [sessionEndpoint, onSnapshotChange, onClearSelection]);
@@ -237,19 +273,39 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
   const screenW = snapshot?.screen.width || 1080;
   const screenH = snapshot?.screen.height || 2340;
 
-  // 默认 1x Fit-Max：按容器实际宽高比例最大化贴合可用区域，零黑边且 1:1 严格对齐；
-  // 开启 1.8x 放大后等比放大表面尺寸，激活双向滚动以细看微小控件。
+  // 切图或切换视图模式时归零画布滚动位置，确保坐标与视口避让基准一致。
+  useEffect(() => {
+    scrollOffsetYRef.current = 0;
+    isDraggingRef.current = false;
+    vScrollRef.current?.scrollTo({ y: 0, animated: false });
+    hScrollRef.current?.scrollTo({ x: 0, animated: false });
+  }, [snapshot?.signature, snapshot?.capturedAt, screenW, screenH, viewMode]);
+
+  // 默认「同宽」：画布宽度 100% 铺满可用容器宽度（0 左右黑边），超出高度可竖向滑动查看；
+  // 「全屏」一镜看全无滚动；「1.8x」等比放大并启用双向平移滚动。
   const surfaceSize = useMemo(() => {
-    if (shellSize.w <= 0 || shellSize.h <= 0) return null;
+    if (shellSize.w <= 0 || shellSize.h <= 0 || screenW <= 0 || screenH <= 0) return null;
+    const aspect = screenH / screenW;
+    if (viewMode === "width") {
+      const w = Math.max(1, Math.floor(shellSize.w));
+      const h = Math.max(1, Math.round(w * aspect));
+      return { w, h };
+    }
+    if (viewMode === "zoom") {
+      const w = Math.max(1, Math.round(shellSize.w * ZOOM_FACTOR));
+      const h = Math.max(1, Math.round(w * aspect));
+      return { w, h };
+    }
     const scale = Math.min(shellSize.w / screenW, shellSize.h / screenH);
     const fitW = Math.max(1, Math.floor(screenW * scale));
     const fitH = Math.max(1, Math.floor(screenH * scale));
-    if (!isZoomed) return { w: fitW, h: fitH };
-    return {
-      w: Math.round(fitW * ZOOM_FACTOR),
-      h: Math.round(fitH * ZOOM_FACTOR),
-    };
-  }, [shellSize.w, shellSize.h, screenW, screenH, isZoomed]);
+    return { w: fitW, h: fitH };
+  }, [shellSize.w, shellSize.h, screenW, screenH, viewMode]);
+
+  const needsBothScroll = viewMode === "zoom";
+  const needsVerticalScroll =
+    viewMode === "width" && Boolean(surfaceSize && surfaceSize.h > shellSize.h);
+  const isVerticallyScrollable = needsBothScroll || needsVerticalScroll;
 
   const imageRect = useMemo(() => {
     if (!surfaceSize) return null;
@@ -405,6 +461,15 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       const ry = Math.max(0.01, Math.min(0.99, Math.round(rawY * 1000) / 1000));
       if (!Number.isFinite(rx) || !Number.isFinite(ry)) return;
 
+      const computeViewportRatioY = (targetRatioY: number) => {
+        if (!surfaceSize || shellSize.h <= 0) return targetRatioY;
+        const targetSurfaceY = targetRatioY * surfaceSize.h;
+        const visibleY = isVerticallyScrollable
+          ? targetSurfaceY - scrollOffsetYRef.current
+          : (shellSize.h - surfaceSize.h) / 2 + targetSurfaceY;
+        return clamp01(visibleY / shellSize.h);
+      };
+
       if (pickMode === "box" || pickMode === "ocr") {
         const devX = Math.round(rx * screenW);
         const devY = Math.round(ry * screenH);
@@ -416,18 +481,23 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
           if (selectedNode || ratioPoint) {
             onClearSelection();
           } else {
-            onSelectPoint(null, [rx, ry], hitNodes);
+            onSelectPoint(null, [rx, ry], hitNodes, computeViewportRatioY(ry));
           }
           return;
         }
-        onSelectPoint(hit.index, [rx, ry], hitNodes);
+        const nodeCenterRatioY =
+          ((hit.bounds.top + hit.bounds.bottom) / 2) / (screenH || 2340);
+        onSelectPoint(hit.index, [rx, ry], hitNodes, computeViewportRatioY(nodeCenterRatioY));
       } else {
-        onSelectPoint(null, [rx, ry], []);
+        onSelectPoint(null, [rx, ry], [], computeViewportRatioY(ry));
       }
     },
     [
       snapshot,
       imageRect,
+      surfaceSize,
+      shellSize.h,
+      isVerticallyScrollable,
       pickMode,
       screenW,
       screenH,
@@ -437,6 +507,8 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       onSelectPoint,
     ],
   );
+
+  const modeMeta = VIEW_MODE_META[viewMode];
 
   const pickToolbar = (
     <View style={s.toolbarRow}>
@@ -458,22 +530,18 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       <View style={s.toolbarActionsRight}>
         {snapshot ? (
           <Pressable
-            onPress={() => setIsZoomed((v) => !v)}
+            onPress={cycleViewMode}
             accessibilityRole="button"
-            accessibilityLabel={isZoomed ? "还原适应屏幕" : "放大 1.8 倍"}
+            accessibilityLabel={`切换画布视图，当前：${modeMeta.label}`}
             style={({ pressed }) => [
               s.previewToggle,
-              isZoomed && s.previewToggleActive,
+              s.previewToggleActive,
               pressed && { opacity: 0.8 },
             ]}
           >
-            <Feather
-              name={isZoomed ? "zoom-out" : "zoom-in"}
-              size={11}
-              color={isZoomed ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
-            />
-            <AppText style={[s.previewToggleText, isZoomed && s.previewToggleTextActive]}>
-              {isZoomed ? "1x" : "1.8x"}
+            <Feather name={modeMeta.icon} size={11} color={STUDIO_COLORS.accent} />
+            <AppText style={[s.previewToggleText, s.previewToggleTextActive]}>
+              {modeMeta.label}
             </AppText>
           </Pressable>
         ) : null}
@@ -596,21 +664,26 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
         </View>
       ) : null}
 
-      {/* Device Screen Canvas — flex:1 + onLayout 自适应剩余视口，默认 1x 零滚动无黑边 */}
+      {/* Device Screen Canvas — 默认同宽铺满容器无黑边，超出可竖向滚动查看 */}
       <View style={s.canvasShell} onLayout={handleShellLayout}>
         {snapshot ? (
           <>
-            {isZoomed ? (
+            {needsBothScroll ? (
               <ScrollView
+                ref={vScrollRef}
                 style={s.zoomScroll}
                 contentContainerStyle={s.zoomContent}
                 showsVerticalScrollIndicator
                 bounces={false}
+                scrollEventThrottle={16}
+                onScroll={handleVerticalScroll}
                 onScrollBeginDrag={handleScrollBeginDrag}
                 onScrollEndDrag={handleScrollEndDrag}
+                onMomentumScrollBegin={handleScrollBeginDrag}
                 onMomentumScrollEnd={handleScrollEndDrag}
               >
                 <ScrollView
+                  ref={hScrollRef}
                   horizontal
                   showsHorizontalScrollIndicator
                   bounces={false}
@@ -618,6 +691,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                   contentContainerStyle={s.zoomContent}
                   onScrollBeginDrag={handleScrollBeginDrag}
                   onScrollEndDrag={handleScrollEndDrag}
+                  onMomentumScrollBegin={handleScrollBeginDrag}
                   onMomentumScrollEnd={handleScrollEndDrag}
                 >
                   <View style={s.zoomStage}>
@@ -629,6 +703,30 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
                     {surfaceElement}
                   </View>
                 </ScrollView>
+              </ScrollView>
+            ) : needsVerticalScroll ? (
+              <ScrollView
+                ref={vScrollRef}
+                style={s.zoomScroll}
+                contentContainerStyle={s.verticalScrollContent}
+                showsVerticalScrollIndicator
+                showsHorizontalScrollIndicator={false}
+                bounces={false}
+                scrollEventThrottle={16}
+                onScroll={handleVerticalScroll}
+                onScrollBeginDrag={handleScrollBeginDrag}
+                onScrollEndDrag={handleScrollEndDrag}
+                onMomentumScrollBegin={handleScrollBeginDrag}
+                onMomentumScrollEnd={handleScrollEndDrag}
+              >
+                <View style={s.verticalStage}>
+                  <Pressable
+                    onPress={onClearSelection}
+                    accessibilityLabel="关闭操作浮层"
+                    style={StyleSheet.absoluteFill}
+                  />
+                  {surfaceElement}
+                </View>
               </ScrollView>
             ) : (
               <View style={s.canvasStage}>

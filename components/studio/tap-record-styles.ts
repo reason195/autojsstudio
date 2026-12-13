@@ -300,6 +300,14 @@ export const tapStyles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  verticalScrollContent: {
+    flexGrow: 1,
+    alignItems: "stretch",
+  },
+  verticalStage: {
+    width: "100%",
+    alignItems: "center",
+  },
   zoomStage: {
     alignItems: "center",
     justifyContent: "center",
@@ -316,9 +324,6 @@ export const tapStyles = StyleSheet.create({
     backgroundColor: STUDIO_COLORS.codeBg,
     position: "relative",
     overflow: "hidden",
-    borderRadius: RADIUS.md,
-    borderWidth: 1,
-    borderColor: STUDIO_COLORS.borderStrong,
   },
   layoutBox: {
     position: "absolute",

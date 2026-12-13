@@ -1,13 +1,13 @@
 import { Feather } from "@expo/vector-icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { Pressable, View, type LayoutChangeEvent } from "react-native";
 
 import { TapActionDock, type TapActionDockOptions } from "@/components/studio/TapActionDock";
 import { TapScreenCanvas } from "@/components/studio/TapScreenCanvas";
 import { TapStepsPane } from "@/components/studio/TapStepsPane";
 import { tapStyles as s } from "@/components/studio/tap-record-styles";
 import { AppText } from "@/components/ui/app-text";
-import { LAYOUT, STUDIO_COLORS } from "@/constants/studio-theme";
+import { STUDIO_COLORS } from "@/constants/studio-theme";
 import type { AiRewriteDiffState } from "@/hooks/use-project-library";
 import type { Block, BlockType, DeviceRunResult, Project } from "@/lib/autojs/models";
 import {
@@ -33,6 +33,7 @@ type ExtendedTapActionDockOptions = TapActionDockOptions & {
 };
 
 export type TapRecordWorkspaceProps = {
+  isWide?: boolean;
   project: Project;
   session: McpSession | null;
   guards: StudioGuards;
@@ -58,6 +59,7 @@ export type TapRecordWorkspaceProps = {
 };
 
 export function TapRecordWorkspace({
+  isWide = false,
   project,
   session,
   guards,
@@ -81,13 +83,11 @@ export function TapRecordWorkspace({
   liveSync: controlledLiveSync,
   onToggleLiveSync,
 }: TapRecordWorkspaceProps) {
-  const { width } = useWindowDimensions();
-  const isWide = width >= LAYOUT.wideBreakpoint;
-
   const [mobilePane, setMobilePane] = useState<"screen" | "steps">("screen");
   const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number | null>(null);
   const [ratioPoint, setRatioPoint] = useState<[number, number] | null>(null);
+  const [selectionViewportRatioY, setSelectionViewportRatioY] = useState<number>(0.5);
   const [hitNodes, setHitNodes] = useState<UiNode[]>([]);
   const [paneHeight, setPaneHeight] = useState<number>(520);
   const [internalLiveSync, setInternalLiveSync] = useState<boolean>(true);
@@ -132,19 +132,26 @@ export function TapRecordWorkspace({
     return snapshot.nodes[selectedNodeIdx] ?? null;
   }, [snapshot, selectedNodeIdx]);
 
-  // 选中后弹出的操作菜单浮在画面上：节点偏上就贴底，偏下就贴顶，始终避让选中框。
-  const selectionRatioY = snapshot
-    ? ((selectedNode?.bounds.top ?? 0) + (selectedNode?.bounds.bottom ?? 0)) /
-      2 /
-      (snapshot.screen.height || 2340)
-    : 0.5;
-  const dockAtTop = selectedNode ? selectionRatioY > 0.5 : (ratioPoint?.[1] ?? 0.5) > 0.5;
+  // 选中后弹出的操作菜单浮在画面上：优先按节点在当前可见画布视口中的位置避让，避免滚动后算反遮挡选中框。
+  const dockAtTop = Number.isFinite(selectionViewportRatioY)
+    ? selectionViewportRatioY > 0.5
+    : (ratioPoint?.[1] ?? 0.5) > 0.5;
 
   const handleSelectPoint = useCallback(
-    (nodeIndex: number | null, ratio: [number, number], nextHitNodes?: UiNode[]) => {
+    (
+      nodeIndex: number | null,
+      ratio: [number, number],
+      nextHitNodes?: UiNode[],
+      viewportRatioY?: number,
+    ) => {
       setSelectedNodeIdx(nodeIndex);
       setRatioPoint(ratio);
       setHitNodes(nextHitNodes ?? []);
+      setSelectionViewportRatioY(
+        typeof viewportRatioY === "number" && Number.isFinite(viewportRatioY)
+          ? viewportRatioY
+          : ratio[1],
+      );
     },
     [],
   );
@@ -162,6 +169,7 @@ export function TapRecordWorkspace({
   const clearSelection = useCallback(() => {
     setSelectedNodeIdx(null);
     setRatioPoint(null);
+    setSelectionViewportRatioY(0.5);
     setHitNodes([]);
   }, []);
 

@@ -470,6 +470,7 @@ export default function HomeScreen() {
         {isZeroScrollRecord ? (
           <View style={s.zeroScrollViewport}>
             <TapRecordWorkspace
+              isWide={isWide}
               project={project}
               session={mcpSession}
               guards={guards}

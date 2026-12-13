@@ -485,4 +485,109 @@ describe("tap-builder", () => {
     const diags = diagnoseScript(combined, emptyPlugins).filter((d) => d.code !== "STATIC_LIMIT");
     expect(diags).toEqual([]);
   });
+
+  it("filters off-screen ghost nodes in __findVisibleOne, excludes AutoJs6 pkg, and intercepts location/leave popups", () => {
+    const clickBlock = buildTapBlock({
+      action: "click",
+      node: makeNode(),
+      snapshot: makeSnapshot([makeNode()]),
+    });
+    const rawCode = String(clickBlock.params?.code ?? "");
+    expect(rawCode).toContain("__findVisibleOne");
+    const wrapped = wrapScriptWithGuards(rawCode, DEFAULT_STUDIO_GUARDS);
+    expect(diagnoseScript(wrapped, emptyPlugins).filter((d) => d.code !== "STATIC_LIMIT")).toEqual(
+      [],
+    );
+
+    const header = wrapped.split("// [TAP:click]")[0];
+    const clickedPts: [number, number][] = [];
+    const nodeClicks: string[] = [];
+    const makeWidget = (opts: {
+      rect: { left: number; top: number; right: number; bottom: number };
+      clickable?: boolean;
+      clickResult?: boolean;
+      parent?: unknown;
+      idLabel?: string;
+      cls?: string;
+    }) => ({
+      className: () => opts.cls ?? "android.widget.TextView",
+      bounds: () => ({
+        ...opts.rect,
+        width: () => opts.rect.right - opts.rect.left,
+        height: () => opts.rect.bottom - opts.rect.top,
+        centerX: () => Math.round((opts.rect.left + opts.rect.right) / 2),
+        centerY: () => Math.round((opts.rect.top + opts.rect.bottom) / 2),
+      }),
+      clickable: () => Boolean(opts.clickable),
+      click: () => {
+        if (opts.idLabel) nodeClicks.push(opts.idLabel);
+        return opts.clickResult !== undefined ? opts.clickResult : true;
+      },
+      parent: () => opts.parent ?? null,
+    });
+
+    const ghostRight = makeWidget({ rect: { left: 1500, top: 300, right: 1800, bottom: 420 } });
+    const ghostZero = makeWidget({ rect: { left: 100, top: 100, right: 100, bottom: 100 } });
+    const visibleNode = makeWidget({
+      rect: { left: 120, top: 600, right: 420, bottom: 720 },
+      clickable: true,
+      idLabel: "visible-btn",
+    });
+
+    const cancelLocBtn = makeWidget({
+      rect: { left: 200, top: 1600, right: 450, bottom: 1720 },
+      clickable: true,
+      idLabel: "loc-cancel",
+    });
+    const locPrompt = makeWidget({ rect: { left: 100, top: 1300, right: 900, bottom: 1500 } });
+
+    const env = new Function(
+      "device",
+      "click",
+      "textMatches",
+      "textContains",
+      "descContains",
+      "sleep",
+      "toastLog",
+      "swipe",
+      "gesture",
+      "back",
+      "currentPackage",
+      `${header}\nreturn { __findVisibleOne: __findVisibleOne, __clickByBounds: __clickByBounds, __guardCheck: __guardCheck, __isSelfPkg: __isSelfPkg, __getInitialHostPkg: __getInitialHostPkg };`,
+    )(
+      { width: 1440, height: 3168 },
+      (x: number, y: number) => clickedPts.push([x, y]),
+      (re: RegExp) => ({
+        find: () => {
+          if (re.test("定位服务未开启")) return [locPrompt];
+          if (re.test("取消")) return [cancelLocBtn];
+          return [];
+        },
+      }),
+      () => ({ exists: () => false }),
+      () => ({ exists: () => false }),
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      () => "org.autojs.autojs6",
+    ) as {
+      __findVisibleOne: (sel: unknown, ms: number) => unknown;
+      __clickByBounds: (node: unknown) => boolean;
+      __guardCheck: () => void;
+      __isSelfPkg: (pkg: string) => boolean;
+      __getInitialHostPkg: () => string;
+    };
+
+    expect(env.__findVisibleOne({ find: () => [ghostRight, ghostZero, visibleNode] }, 0)).toBe(
+      visibleNode,
+    );
+    expect(env.__isSelfPkg("org.autojs.autojs6")).toBe(true);
+    expect(env.__isSelfPkg("com.jingdong.app.mall")).toBe(false);
+    expect(env.__getInitialHostPkg()).toBe("");
+
+    env.__guardCheck();
+    expect(nodeClicks).toContain("loc-cancel");
+  });
 });
