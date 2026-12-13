@@ -23,6 +23,7 @@ import {
   describeNodeRoleTag,
   formatNodeSemanticLabel,
   isTaskEntryNode,
+  resolveEffectiveClickTarget,
   type GestureDirection,
   type OnMissingPolicy,
   type TapActionKind,
@@ -211,6 +212,11 @@ export const TapActionDock = memo(function TapActionDock({
     [selectedNode, treeNodes, hitNodes, snapshot?.screen],
   );
 
+  const effectiveResolution = useMemo(
+    () => (selectedNode ? resolveEffectiveClickTarget(selectedNode, treeNodes) : null),
+    [selectedNode, treeNodes],
+  );
+
   const activePackage =
     selectedNode?.packageName?.trim() ||
     snapshot?.window?.packageName?.trim() ||
@@ -377,11 +383,21 @@ export const TapActionDock = memo(function TapActionDock({
   };
 
   const showInputBox = Boolean(selectedNode?.editable || forceShowInput);
-  const isTaskEntry = isTaskEntryNode(selectedNode);
+  const isTaskEntry =
+    isTaskEntryNode(selectedNode) || isTaskEntryNode(effectiveResolution?.target ?? null);
   const quickWaitSec = Math.max(5, waitSec || 5);
   const activeCheck =
     selectorCheck && selectorCheck.nodeKey === currentNodeKey ? selectorCheck : null;
   const checkCount = activeCheck?.result?.count ?? null;
+  const rowAnchorLabel = effectiveResolution?.anchorText ?? "";
+  const effectiveTargetLabel = effectiveResolution?.target
+    ? formatNodeSemanticLabel(effectiveResolution.target, treeNodes)
+    : "";
+  const showAnchorBadge = Boolean(
+    rowAnchorLabel &&
+      effectiveTargetLabel &&
+      (effectiveResolution?.redirectedFromParent || (checkCount !== null && checkCount !== 1)),
+  );
 
   // 默认收紧高度（约占可用画布 46% 以内），避免半屏遮挡；展开更多动作时适度放宽。
   const compactCap = Math.max(180, Math.round(maxHeight * 0.74));
@@ -412,7 +428,13 @@ export const TapActionDock = memo(function TapActionDock({
                   ? `「${formatNodeSemanticLabel(selectedNode, treeNodes)}」`
                   : `位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
               </AppText>
-              {activeCheck ? (
+              {showAnchorBadge ? (
+                <View style={[local.matchBadge, local.matchOk]}>
+                  <AppText style={[local.matchText, { color: STUDIO_COLORS.accent }]} numberOfLines={1}>
+                    {`同行定位 · 「${rowAnchorLabel}」→「${effectiveTargetLabel}」`}
+                  </AppText>
+                </View>
+              ) : activeCheck ? (
                 <View
                   style={[
                     local.matchBadge,

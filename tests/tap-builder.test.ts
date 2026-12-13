@@ -339,6 +339,7 @@ describe("tap-builder", () => {
       __clickRatioFallback: (x: number, y: number) => boolean;
     };
 
+    // ratioCoords enabled: safe-area bounds prioritize coordinate click(cx, cy) over node.click()
     expect(
       runnerEnabled.__clickByBounds({
         className: () => "android.widget.Button",
@@ -350,8 +351,8 @@ describe("tap-builder", () => {
         },
       }),
     ).toBe(true);
-    expect(nativeNodeClicks).toEqual(["native.click"]);
-    expect(enabledClicks).toEqual([]);
+    expect(nativeNodeClicks).toEqual([]);
+    expect(enabledClicks).toEqual([[540, 600]]);
 
     // WebView node uses safe-area bounds center click
     expect(
@@ -362,12 +363,15 @@ describe("tap-builder", () => {
         click: () => true,
       }),
     ).toBe(true);
-    expect(enabledClicks).toEqual([[540, 600]]);
+    expect(enabledClicks).toEqual([
+      [540, 600],
+      [540, 600],
+    ]);
 
-    // Out-of-safe-area bounds (e.g. status bar y=20) are skipped in favor of node.click()
+    // Out-of-safe-area bounds (e.g. status bar y=20) on native Button are skipped in favor of node.click()
     expect(
       runnerEnabled.__clickByBounds({
-        className: () => "android.webkit.WebView",
+        className: () => "android.widget.Button",
         clickable: () => true,
         bounds: () => ({ centerX: () => 540, centerY: () => 20, width: () => 100, height: () => 40 }),
         click: () => {
@@ -376,11 +380,15 @@ describe("tap-builder", () => {
         },
       }),
     ).toBe(true);
-    expect(nativeNodeClicks).toEqual(["native.click", "fallback.click"]);
-    expect(enabledClicks).toEqual([[540, 600]]);
+    expect(nativeNodeClicks).toEqual(["fallback.click"]);
+    expect(enabledClicks).toEqual([
+      [540, 600],
+      [540, 600],
+    ]);
 
     expect(runnerEnabled.__clickRatioFallback(0.5, 0.25)).toBe(true);
     expect(enabledClicks).toEqual([
+      [540, 600],
       [540, 600],
       [540, 600],
     ]);
@@ -591,8 +599,12 @@ describe("tap-builder", () => {
     expect(env.__isSelfPkg("com.jingdong.app.mall")).toBe(false);
     expect(env.__getInitialHostPkg()).toBe("");
 
+    expect(env.__clickByBounds(visibleNode)).toBe(true);
+    expect(clickedPts).toContainEqual([270, 660]);
+    expect(nodeClicks).not.toContain("visible-btn");
+
     env.__guardCheck();
-    expect(nodeClicks).toContain("loc-cancel");
+    expect(clickedPts).toContainEqual([325, 1660]);
   });
 
   it("supports step/half swipeDir, waitSec, waitCountdown, and landing-page detection in Rhino ES5", () => {
@@ -728,5 +740,162 @@ describe("tap-builder", () => {
     const code = String(block.params?.code ?? "");
     expect(code).toContain("浏览惊喜好物");
     expect(code).not.toContain('className("android.view.View")');
+  });
+
+  it("prioritizes coordinate click in __clickByBounds and targets duplicate buttons via __findNearAnchor", () => {
+    const row1Card = makeNode({
+      index: 0,
+      parentIndex: -1,
+      depth: 27,
+      text: "",
+      desc: "",
+      id: "",
+      className: "android.view.View",
+      clickable: true,
+      bounds: { left: 28, top: 2220, right: 1412, bottom: 2480 },
+    });
+    const row1Title = makeNode({
+      index: 1,
+      parentIndex: 0,
+      depth: 28,
+      id: "",
+      text: "分享得红包",
+      clickable: false,
+      bounds: { left: 260, top: 2280, right: 800, bottom: 2350 },
+    });
+    const row1Btn = makeNode({
+      index: 2,
+      parentIndex: 0,
+      depth: 28,
+      id: "",
+      className: "android.widget.TextView",
+      text: "去看看",
+      clickable: false,
+      bounds: { left: 1156, top: 2316, right: 1308, bottom: 2376 },
+    });
+    const row2Card = makeNode({
+      index: 3,
+      parentIndex: -1,
+      depth: 27,
+      text: "",
+      desc: "",
+      id: "",
+      className: "android.view.View",
+      clickable: true,
+      bounds: { left: 28, top: 2736, right: 1412, bottom: 3000 },
+    });
+    const row2Title = makeNode({
+      index: 4,
+      parentIndex: 3,
+      depth: 28,
+      id: "",
+      text: "浏览惊喜好物(2/20)",
+      clickable: false,
+      bounds: { left: 260, top: 2792, right: 1028, bottom: 2860 },
+    });
+    const row2Btn = makeNode({
+      index: 5,
+      parentIndex: 3,
+      depth: 28,
+      id: "",
+      className: "android.widget.TextView",
+      text: "去看看",
+      clickable: false,
+      bounds: { left: 1156, top: 2836, right: 1308, bottom: 2900 },
+    });
+
+    const row2ImgHash = makeNode({
+      index: 6,
+      parentIndex: 3,
+      depth: 29,
+      id: "",
+      className: "android.widget.Image",
+      text: "015306c06c04d45a.png",
+      clickable: false,
+      bounds: { left: 60, top: 2784, right: 232, bottom: 2956 },
+    });
+
+    const snap: UiSnapshot = {
+      nodes: [row1Card, row1Title, row1Btn, row2Card, row2ImgHash, row2Title, row2Btn],
+      window: { packageName: "com.jingdong.app.mall" },
+      screen: { width: 1440, height: 3168 },
+      source: "ui_dump",
+      truncated: false,
+      capturedAt: Date.now(),
+      signature: "sig-anchor",
+    };
+
+    const block = buildTapBlock({
+      action: "click",
+      node: row2Card,
+      snapshot: snap,
+    });
+    const rawCode = String(block.params?.code ?? "");
+    expect(rawCode).toContain('__findNearAnchor(textContains("浏览惊喜好物")');
+    expect(rawCode).toContain("去看看");
+
+    const wrapped = wrapScriptWithGuards(rawCode, DEFAULT_STUDIO_GUARDS);
+    expect(
+      diagnoseScript(wrapped, emptyPlugins).filter((d) => d.code !== "STATIC_LIMIT"),
+    ).toEqual([]);
+
+    const clicked: [number, number][] = [];
+    const makeW = (b: { left: number; top: number; right: number; bottom: number }) => ({
+      className: () => "android.widget.TextView",
+      bounds: () => ({
+        ...b,
+        width: () => b.right - b.left,
+        height: () => b.bottom - b.top,
+        centerX: () => Math.round((b.left + b.right) / 2),
+        centerY: () => Math.round((b.top + b.bottom) / 2),
+      }),
+      clickable: () => false,
+      click: () => false,
+      parent: () => null,
+    });
+    const wAnchor = makeW(row2Title.bounds);
+    const wBtn1 = makeW(row1Btn.bounds);
+    const wBtn2 = makeW(row2Btn.bounds);
+
+    const makeSelector = (matches: unknown[]) => {
+      const sel: Record<string, unknown> = {
+        exists: () => matches.length > 0,
+        find: () => matches,
+      };
+      sel.className = () => sel;
+      sel.depth = () => sel;
+      return sel;
+    };
+
+    new Function(
+      "device",
+      "click",
+      "text",
+      "textContains",
+      "descContains",
+      "textMatches",
+      "sleep",
+      "toastLog",
+      "swipe",
+      "gesture",
+      "back",
+      "currentPackage",
+      wrapped,
+    )(
+      { width: 1440, height: 3168 },
+      (x: number, y: number) => clicked.push([x, y]),
+      (kw: string) => makeSelector(kw === "去看看" ? [wBtn1, wBtn2] : []),
+      (kw: string) => makeSelector(kw === "浏览惊喜好物" ? [wAnchor] : []),
+      () => makeSelector([]),
+      () => makeSelector([]),
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      () => undefined,
+      () => "com.jingdong.app.mall",
+    );
+
+    expect(clicked).toEqual([[1232, 2868]]);
   });
 });

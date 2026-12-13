@@ -1,6 +1,11 @@
 import { proposeSelectors, shortId } from "../autojs/selector-codegen";
 import { isRecord } from "../shared/guards";
-import type { GestureDirection, TapActionKind } from "../studio/tap-builder";
+import {
+  formatNodeSemanticLabel,
+  resolveEffectiveClickTarget,
+  type GestureDirection,
+  type TapActionKind,
+} from "../studio/tap-builder";
 import type { McpTool } from "./client";
 import { parseToolResultText } from "./device-info";
 import type { McpSession } from "./session";
@@ -608,15 +613,49 @@ export async function executeTapActionOnDevice(
     };
   }
 
+const WEBVIEW_CLASS_RE = /WebView|X5WebView/i;
+
+function isInsideWebView(node: UiNode, allNodes: UiNode[]): boolean {
+  if (WEBVIEW_CLASS_RE.test(node.className)) return true;
+  let p = node.parentIndex;
+  const seen = new Set<number>([node.index]);
+  for (let i = 0; i < 16 && p >= 0 && p < allNodes.length; i++) {
+    if (seen.has(p)) break;
+    seen.add(p);
+    const anc = allNodes[p];
+    if (WEBVIEW_CLASS_RE.test(anc.className)) return true;
+    p = anc.parentIndex;
+  }
+  return false;
+}
+
   // click / ocrClick
   const clickTool = findToolByName(session.tools, "ui_click");
   if (!clickTool) return { ok: false, message: "设备未提供 ui_click 工具。" };
 
-  const point = resolveDevicePoint({ node, snapshot, ratioPoint });
-  const nodeLabel = node ? node.text.trim() || node.desc.trim() || shortId(node.id.trim()) : "";
-  if (action === "click" && node?.clickable) {
-    const hasOwnSemantic = Boolean(nodeLabel);
-    const uniqueSemantic = proposeSelectors(node, allNodes).find(
+  const resolvedClick =
+    action === "click" && node ? resolveEffectiveClickTarget(node, allNodes) : null;
+  const clickNode = resolvedClick?.target ?? node;
+  const rowAnchor = resolvedClick?.anchorText ?? "";
+  const point = resolveDevicePoint({ node: clickNode, snapshot, ratioPoint });
+  const nodeLabel = clickNode
+    ? clickNode.text.trim() ||
+      clickNode.desc.trim() ||
+      shortId(clickNode.id.trim()) ||
+      formatNodeSemanticLabel(clickNode, allNodes)
+    : "";
+  const displayTarget =
+    rowAnchor && nodeLabel && rowAnchor !== nodeLabel
+      ? `${rowAnchor} · ${nodeLabel}`
+      : nodeLabel || "控件";
+  const inWebView = clickNode ? isInsideWebView(clickNode, allNodes) : false;
+
+  // WebView/H5 控件与非唯一父容器必须走物理手势坐标点击，否则 Android 无障碍 node.click() 经常静默失效。
+  if (action === "click" && clickNode?.clickable && !inWebView) {
+    const hasOwnSemantic = Boolean(
+      clickNode.text.trim() || clickNode.desc.trim() || clickNode.id.trim(),
+    );
+    const uniqueSemantic = proposeSelectors(clickNode, allNodes).find(
       (cand) =>
         cand.strategy !== "bounds" &&
         cand.strategy !== "structure" &&
@@ -625,8 +664,8 @@ export async function executeTapActionOnDevice(
         cand.spec.every((cond) => ALLOWED_MCP_SELECTOR_KEYS.has(cond.key)),
     );
     let primaryArgs: Record<string, unknown> | null = null;
-    if (node.ref && hasOwnSemantic && (uniqueSemantic || allNodes.length <= 1)) {
-      primaryArgs = { nodeRef: node.ref };
+    if (clickNode.ref && hasOwnSemantic && (uniqueSemantic || allNodes.length <= 1)) {
+      primaryArgs = { nodeRef: clickNode.ref };
     } else if (uniqueSemantic) {
       const sel: Record<string, string | number | boolean> = {};
       for (const cond of uniqueSemantic.spec) sel[cond.key] = cond.value;
@@ -639,7 +678,7 @@ export async function executeTapActionOnDevice(
           ok: true,
           toolName: clickTool.name,
           raw: res.raw,
-          message: `已在真机点击「${nodeLabel || "控件"}」。`,
+          message: `已在真机点击「${displayTarget}」。`,
         };
       }
     }
@@ -654,7 +693,7 @@ export async function executeTapActionOnDevice(
     toolName: clickTool.name,
     raw: res.raw,
     message: res.ok
-      ? `已在真机点击${nodeLabel ? `「${nodeLabel}」` : ""} (${point.x}, ${point.y})。`
+      ? `已在真机坐标点击${nodeLabel || rowAnchor ? `「${displayTarget}」` : ""} (${point.x}, ${point.y})。`
       : res.error || "真机点击失败。",
   };
 }

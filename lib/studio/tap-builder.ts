@@ -158,6 +158,8 @@ export function formatNodeLabel(node: UiNode): string {
 
 const OPAQUE_CARD_ID_RE = /(?:^skuId[_-]?\d+|[0-9a-f]{8,}|\d{5,})/i;
 const PUNCT_ONLY_RE = /^[\s¥$￥+\-\d,.\/():：%]+$/;
+const NOISE_ASSET_TEXT_RE = /(?:\.(?:png|jpe?g|webp|gif|svg|bmp)$|^[0-9a-f_-]{8,}$)/i;
+const HAS_CJK_RE = /[\u4e00-\u9fa5]/;
 
 /** Finds the most informative visible descendant text/desc node inside a container card. */
 export function findRepresentativeChildText(node: UiNode, allNodes: UiNode[]): UiNode | null {
@@ -166,8 +168,9 @@ export function findRepresentativeChildText(node: UiNode, allNodes: UiNode[]): U
   const candidates: { child: UiNode; score: number }[] = [];
   for (const child of descendants) {
     const raw = (child.text || child.desc).replace(/\s+/g, " ").trim();
-    if (raw.length < 2 || PUNCT_ONLY_RE.test(raw)) continue;
+    if (raw.length < 2 || PUNCT_ONLY_RE.test(raw) || NOISE_ASSET_TEXT_RE.test(raw)) continue;
     let score = raw.length >= 3 && raw.length <= 24 ? 30 : 15;
+    if (HAS_CJK_RE.test(raw)) score += 15;
     if (!isVolatileText(raw)) score += 20;
     if (child.text.trim()) score += 10;
     if (child.clickable) score += 5;
@@ -215,8 +218,130 @@ export function describeNodeRoleTag(node: UiNode, selected?: UiNode | null): str
   return "父容器";
 }
 
+/** Strips dynamic counters like `(2/20)` or `1/4` to yield a stable row anchor prefix. */
+export function stripDynamicProgress(text: string): string {
+  return text
+    .replace(/[(（]\s*\d+\s*\/\s*\d+\s*[）)]/g, "")
+    .replace(/\b\d+\s*\/\s*\d+\b/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getRowCardAncestor(node: UiNode, allNodes: UiNode[]): UiNode | null {
+  let p = node.parentIndex;
+  const seen = new Set<number>([node.index]);
+  let best: UiNode | null = null;
+  for (let i = 0; i < 6 && p >= 0 && p < allNodes.length; i++) {
+    if (seen.has(p)) break;
+    seen.add(p);
+    const anc = allNodes[p];
+    const w = anc.bounds.right - anc.bounds.left;
+    const h = anc.bounds.bottom - anc.bounds.top;
+    if (w >= 300 && h >= 60 && h <= 560) {
+      best = anc;
+      if (anc.clickable) return anc;
+    } else if (h > 650) {
+      break;
+    }
+    p = anc.parentIndex;
+  }
+  return best;
+}
+
+/** Finds a task action button inside an unlabeled row container card (e.g. `去看看`). */
+export function findRowActionButton(node: UiNode, allNodes: UiNode[]): UiNode | null {
+  if (!allNodes.length) return null;
+  if (node.text.trim() || node.desc.trim()) return null;
+  const w = node.bounds.right - node.bounds.left;
+  const h = node.bounds.bottom - node.bounds.top;
+  if (w < 260 || h <= 0 || h > 620) return null;
+
+  const hits = getDescendants(allNodes, node, 4).filter((c) => {
+    const raw = (c.text || c.desc).replace(/\s+/g, " ").trim();
+    return raw.length > 0 && raw.length <= 12 && ROW_ACTION_BTN_RE.test(raw);
+  });
+  if (!hits.length) return null;
+
+  hits.sort((a, b) => {
+    const clickDiff = Number(b.clickable) - Number(a.clickable);
+    if (clickDiff !== 0) return clickDiff;
+    const rightDiff = b.bounds.right - a.bounds.right;
+    if (rightDiff !== 0) return rightDiff;
+    return (
+      (a.bounds.right - a.bounds.left) * (a.bounds.bottom - a.bounds.top) -
+      (b.bounds.right - b.bounds.left) * (b.bounds.bottom - b.bounds.top)
+    );
+  });
+  return hits[0];
+}
+
+/** Finds a stable horizontal-row text anchor (like `浏览惊喜好物`) to disambiguate duplicate buttons. */
+export function findRowAnchorText(node: UiNode, allNodes: UiNode[]): string {
+  if (!allNodes.length) return "";
+  const nodeCy = (node.bounds.top + node.bounds.bottom) / 2;
+  const nodeCx = (node.bounds.left + node.bounds.right) / 2;
+  const card = getRowCardAncestor(node, allNodes);
+  const pool = card
+    ? getDescendants(allNodes, card, 4)
+    : allNodes.filter((n) => {
+        if (!n.visible) return false;
+        const bh = n.bounds.bottom - n.bounds.top;
+        const bw = n.bounds.right - n.bounds.left;
+        if (bw <= 0 || bh <= 0 || bh > 220) return false;
+        const cy = (n.bounds.top + n.bounds.bottom) / 2;
+        return Math.abs(cy - nodeCy) <= 120;
+      });
+
+  const cands: { text: string; score: number }[] = [];
+  for (const c of pool) {
+    if (c.index === node.index) continue;
+    const raw = (c.text || c.desc).replace(/\s+/g, " ").trim();
+    if (!raw || raw.length < 2 || PUNCT_ONLY_RE.test(raw) || NOISE_ASSET_TEXT_RE.test(raw)) {
+      continue;
+    }
+    if (ROW_ACTION_BTN_RE.test(raw) && raw.length <= 10) continue;
+    const stripped = stripDynamicProgress(raw);
+    if (stripped.length < 2 || PUNCT_ONLY_RE.test(stripped) || NOISE_ASSET_TEXT_RE.test(stripped)) {
+      continue;
+    }
+    const cx = (c.bounds.left + c.bounds.right) / 2;
+    let score = stripped.length >= 3 && stripped.length <= 20 ? 30 : 12;
+    if (HAS_CJK_RE.test(stripped)) score += 15;
+    if (c.text.trim()) score += 12;
+    if (!isVolatileText(stripped)) score += 20;
+    if (cx <= nodeCx) score += 10;
+    score -= Math.round(Math.abs((c.bounds.top + c.bounds.bottom) / 2 - nodeCy) / 20);
+    cands.push({ text: stripped.slice(0, 16), score });
+  }
+  if (!cands.length) return "";
+  cands.sort((a, b) => b.score - a.score);
+  return cands[0].text;
+}
+
+/** Resolves unlabeled row cards to their actionable button and sibling anchor when available. */
+export function resolveEffectiveClickTarget(
+  node: UiNode,
+  allNodes: UiNode[],
+): { target: UiNode; anchorText: string; redirectedFromParent: boolean } {
+  const actionBtn = findRowActionButton(node, allNodes);
+  if (actionBtn) {
+    const rep = findRepresentativeChildText(node, allNodes);
+    const repAnchor = rep ? stripDynamicProgress((rep.text || rep.desc).trim()) : "";
+    const anchor = findRowAnchorText(actionBtn, allNodes) || repAnchor;
+    return { target: actionBtn, anchorText: anchor, redirectedFromParent: true };
+  }
+  return {
+    target: node,
+    anchorText: findRowAnchorText(node, allNodes),
+    redirectedFromParent: false,
+  };
+}
+
 export const TASK_ENTRY_TEXT_RE =
   /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与/;
+
+const ROW_ACTION_BTN_RE =
+  /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与|去领取|去使用|去购买/;
 
 const LANDING_COUNTDOWN_RE =
   /(?:还剩|倒计时|浏览\s*(\d+)\s*秒|(\d+)\s*秒(?:后|领|完|得)|已完成|点击立即返回)/;
@@ -553,12 +678,27 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   }
 
   // Default: click with bounds-center + ratio fallback when ratioCoords guard is enabled
-  const expr = node ? buildSelectorExprForNode(node, allNodes) : "";
+  const resolved = node ? resolveEffectiveClickTarget(node, allNodes) : null;
+  const effectiveNode = resolved?.target ?? node;
+  const rowAnchor = resolved?.anchorText ?? "";
+  const effectiveRatio = effectiveNode
+    ? computeNodeRatio(effectiveNode, snapshot?.screen)
+    : [rxVal, ryVal];
+  const [erx, ery] = effectiveRatio;
+  const effectiveLabel = effectiveNode
+    ? formatNodeSemanticLabel(effectiveNode, allNodes)
+    : label;
+  const clickTitle =
+    rowAnchor && effectiveLabel && rowAnchor !== effectiveLabel
+      ? `${rowAnchor} · ${effectiveLabel}`
+      : effectiveLabel;
+
+  const expr = effectiveNode ? buildSelectorExprForNode(effectiveNode, allNodes) : "";
   const findTimeout = onMissing === "retry" ? 6000 : 3000;
   if (!expr) {
     const lines = [
-      `// [TAP:click] 比例坐标点「${label}」`,
-      `__clickRatioFallback(${rxVal}, ${ryVal});`,
+      `// [TAP:click] 比例坐标点「${clickTitle}」`,
+      `__clickRatioFallback(${erx}, ${ery});`,
       ...(waitMs > 0 ? [`sleep(${waitMs});`] : []),
     ];
     return { type: "rawJs", params: { code: lines.join("\n") } };
@@ -567,38 +707,53 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   const missingLines =
     onMissing === "pause"
       ? [
-          `    toastLog(${JSON.stringify(`未找到「${label}」，请手动处理后继续`)});`,
+          `    toastLog(${JSON.stringify(`未找到「${clickTitle}」，请手动处理后继续`)});`,
           `    sleep(8000);`,
         ]
       : [
-          `    if (__clickRatioFallback(${rxVal}, ${ryVal})) {`,
+          `    if (__clickRatioFallback(${erx}, ${ery})) {`,
           ...(waitMs > 0 ? [`      sleep(${waitMs});`] : []),
           `    }`,
         ];
 
-  // 同一个控件在不同页面状态下可能只剩 desc / text / id 其中一种，逐级回退而不是一次没中就放弃。
-  const fallbackExprs = node
-    ? [
-        node.desc.trim() ? `desc(${JSON.stringify(node.desc.trim())})` : "",
-        node.text.trim() ? `text(${JSON.stringify(node.text.trim())})` : "",
-        node.text.trim() ? `textContains(${JSON.stringify(node.text.trim().slice(0, 12))})` : "",
-        node.id.trim() ? `id(${JSON.stringify(shortId(node.id.trim()))})` : "",
-      ].filter((item) => item && item !== expr)
-    : [];
+  const primaryLocalCount = effectiveNode
+    ? (proposeSelectors(effectiveNode, allNodes)[0]?.localCount ?? 1)
+    : 1;
+  const useNearAnchor = Boolean(
+    effectiveNode &&
+      rowAnchor &&
+      (resolved?.redirectedFromParent || primaryLocalCount > 1),
+  );
+  const primaryFind = useNearAnchor
+    ? `__findNearAnchor(textContains(${JSON.stringify(rowAnchor)}), ${expr}, 160, ${findTimeout})`
+    : `__findVisibleOne(${expr}, ${findTimeout})`;
+
+  // 非重名/非锚点定位才做普通降级选择器，避免同名按钮降级点到屏幕第一个。
+  const fallbackExprs =
+    effectiveNode && !useNearAnchor
+      ? [
+          effectiveNode.desc.trim() ? `desc(${JSON.stringify(effectiveNode.desc.trim())})` : "",
+          effectiveNode.text.trim() ? `text(${JSON.stringify(effectiveNode.text.trim())})` : "",
+          effectiveNode.text.trim()
+            ? `textContains(${JSON.stringify(effectiveNode.text.trim().slice(0, 12))})`
+            : "",
+          effectiveNode.id.trim() ? `id(${JSON.stringify(shortId(effectiveNode.id.trim()))})` : "",
+        ].filter((item) => item && item !== expr)
+      : [];
   const uniqueFallbacks = fallbackExprs.filter((item, idx) => fallbackExprs.indexOf(item) === idx);
 
   const lines = [
-    `// [TAP:click] 点击「${label}」`,
+    `// [TAP:click] 点击「${clickTitle}」`,
     `(function () {`,
     `  __guardCheck();`,
     `  var __el = null;`,
-    `  try { __el = __findVisibleOne(${expr}, ${findTimeout}); } catch (e) {}`,
+    `  try { __el = ${primaryFind}; } catch (e) {}`,
     ...uniqueFallbacks.map(
       (item) =>
         `  if (!__el) { try { __el = __findVisibleOne(${item}, 1200); } catch (e) {} }`,
     ),
     `  if (__el) {`,
-    `    if (!__clickByBounds(__el)) __clickRatioFallback(${rxVal}, ${ryVal});`,
+    `    if (!__clickByBounds(__el)) __clickRatioFallback(${erx}, ${ery});`,
     ...(waitMs > 0 ? [`    sleep(${waitMs});`] : []),
     `  } else {`,
     ...missingLines,
@@ -858,7 +1013,7 @@ export function describeBlockHuman(block: Block): {
  */
 export function wrapScriptWithGuards(code: string, guards: StudioGuards): string {
   const needsHelpers =
-    /__rx\(|__ry\(|__clickByBounds\(|__clickRatioFallback\(|__findVisibleOne\(|__isInScreen\(|__waitAndReturn\(|__waitCountdown\(|__hasActiveCountdown\(|__smartTapImage\(|__safeScrollUp\(|__swipeDir\(|__guardCheck\(|__safeBackToAnchor\(|__matchesAnchor\(|__hasAnyText\(|__anchorExpr\b/.test(
+    /__rx\(|__ry\(|__clickByBounds\(|__clickRatioFallback\(|__findVisibleOne\(|__findNearAnchor\(|__isInScreen\(|__waitAndReturn\(|__waitCountdown\(|__hasActiveCountdown\(|__smartTapImage\(|__safeScrollUp\(|__swipeDir\(|__guardCheck\(|__safeBackToAnchor\(|__matchesAnchor\(|__hasAnyText\(|__anchorExpr\b/.test(
       code,
     );
 
@@ -918,6 +1073,40 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     '        if (node && typeof node.bounds === "function" && __isInScreen(node.bounds())) return node;',
     "      }",
     "    } catch (e) {}",
+    "    if (Date.now() >= deadline) break;",
+    "    sleep(200);",
+    "  }",
+    "  return null;",
+    "}",
+    "function __findNearAnchor(anchorSel, targetSel, maxDy, timeoutMs) {",
+    "  if (!targetSel) return null;",
+    "  if (!anchorSel) return __findVisibleOne(targetSel, timeoutMs);",
+    "  var waitMs = timeoutMs > 0 ? timeoutMs : 0;",
+    "  var deadline = Date.now() + waitMs;",
+    "  var tol = maxDy > 0 ? maxDy : 160;",
+    "  for (var iter = 0; iter < 150; iter++) {",
+    "    var anchor = __findVisibleOne(anchorSel, 0);",
+    '    if (anchor && typeof anchor.bounds === "function") {',
+    "      var ab = anchor.bounds();",
+    '      var ay = typeof ab.centerY === "function" ? ab.centerY() : Math.round((ab.top + ab.bottom) / 2);',
+    "      try {",
+    '        var list = typeof targetSel.find === "function" ? targetSel.find() : null;',
+    '        var count = list ? (typeof list.size === "function" ? list.size() : (list.length || 0)) : 0;',
+    "        var best = null;",
+    "        var bestDy = tol + 1;",
+    "        for (var i = 0; i < 256; i++) {",
+    "          if (i >= count) break;",
+    '          var cand = typeof list.get === "function" ? list.get(i) : list[i];',
+    '          if (!cand || typeof cand.bounds !== "function") continue;',
+    "          var cb = cand.bounds();",
+    "          if (!__isInScreen(cb)) continue;",
+    '          var cy = typeof cb.centerY === "function" ? cb.centerY() : Math.round((cb.top + cb.bottom) / 2);',
+    "          var dy = Math.abs(cy - ay);",
+    "          if (dy <= tol && dy < bestDy) { best = cand; bestDy = dy; }",
+    "        }",
+    "        if (best) return best;",
+    "      } catch (e) {}",
+    "    }",
     "    if (Date.now() >= deadline) break;",
     "    sleep(200);",
     "  }",
@@ -991,8 +1180,14 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "}",
     "function __isWebViewNode(node) {",
     "  try {",
-    '    var cls = node && typeof node.className === "function" ? String(node.className() || "") : "";',
-    '    return cls.indexOf("WebView") >= 0 || cls.indexOf("X5WebView") >= 0;',
+    "    var cur = node;",
+    "    for (var up = 0; up < 12; up++) {",
+    "      if (!cur) break;",
+    '      var cls = typeof cur.className === "function" ? String(cur.className() || "") : "";',
+    '      if (cls.indexOf("WebView") >= 0 || cls.indexOf("X5WebView") >= 0) return true;',
+    '      cur = typeof cur.parent === "function" ? cur.parent() : null;',
+    "    }",
+    "    return false;",
     "  } catch (e) {",
     "    return false;",
     "  }",
@@ -1006,12 +1201,6 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "}",
     "function __clickByBounds(node, fallbackRx, fallbackRy) {",
     "  if (!node) return __clickRatioFallback(fallbackRx, fallbackRy);",
-    "  var isWeb = __isWebViewNode(node);",
-    '  if (!isWeb && typeof node.clickable === "function" && node.clickable()) {',
-    "    try {",
-    "      if (node.click()) return true;",
-    "    } catch (e) {}",
-    "  }",
     "  if (__RATIO_COORDS_ENABLED) {",
     '    var b = typeof node.bounds === "function" ? node.bounds() : node;',
     "    if (__inSafeClickBounds(b)) {",
@@ -1030,16 +1219,19 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "      return true;",
     "    }",
     "  }",
-    '  if (typeof node.clickable === "function" && node.clickable()) {',
+    "  var isWeb = __isWebViewNode(node);",
+    '  if (!isWeb && typeof node.clickable === "function" && node.clickable()) {',
     "    try {",
     "      if (node.click()) return true;",
     "    } catch (e) {}",
     "  }",
-    "  var p = node;",
-    "  for (var step = 0; step < 6; step++) {",
-    '    p = p && typeof p.parent === "function" ? p.parent() : null;',
-    "    if (!p) break;",
-    '    if (typeof p.clickable === "function" && p.clickable() && p.click()) return true;',
+    "  if (!isWeb) {",
+    "    var p = node;",
+    "    for (var step = 0; step < 6; step++) {",
+    '      p = p && typeof p.parent === "function" ? p.parent() : null;',
+    "      if (!p) break;",
+    '      if (typeof p.clickable === "function" && p.clickable() && p.click()) return true;',
+    "    }",
     "  }",
     "  return __clickRatioFallback(fallbackRx, fallbackRy);",
     "}",

@@ -551,6 +551,12 @@ export function buildNodeLineage(
   };
 
   if (!hasSemanticText(target)) {
+    const ACTION_CHILD_RE =
+      /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与|去领取|去使用|去购买/;
+    const isActionChild = (c: UiNode) => {
+      const t = (c.text || c.desc).trim();
+      return t.length > 0 && t.length <= 12 && ACTION_CHILD_RE.test(t);
+    };
     const children = getDescendants(nodes, target, 4)
       .filter((c) => (hasSemanticText(c) || c.clickable) && !nearlySameBounds(c.bounds, target.bounds))
       .sort((a, b) => {
@@ -560,7 +566,12 @@ export function buildNodeLineage(
         if (clickDiff !== 0) return clickDiff;
         return area(a.bounds) - area(b.bounds);
       });
-    for (const child of children.slice(0, 2)) {
+    const nonActionTitle = children.find((c) => hasSemanticText(c) && !isActionChild(c));
+    const actionBtn = children.find((c) => isActionChild(c));
+    if (nonActionTitle) pushUnique(nonActionTitle);
+    if (actionBtn) pushUnique(actionBtn);
+    for (const child of children) {
+      if (chain.length >= 2) break;
       pushUnique(child);
     }
   }

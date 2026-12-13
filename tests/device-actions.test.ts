@@ -282,6 +282,7 @@ describe("device-actions", () => {
   it("uses exact bounds-center coordinates for unlabeled clickable containers or ambiguous duplicate buttons", async () => {
     const blankCard = makeNode({
       index: 0,
+      parentIndex: -1,
       text: "",
       desc: "",
       id: "",
@@ -293,6 +294,7 @@ describe("device-actions", () => {
     });
     const dupBtn1 = makeNode({
       index: 1,
+      parentIndex: -1,
       text: "去看看",
       desc: "",
       id: "",
@@ -303,6 +305,7 @@ describe("device-actions", () => {
     });
     const dupBtn2 = makeNode({
       index: 2,
+      parentIndex: -1,
       text: "去看看",
       desc: "",
       id: "",
@@ -321,5 +324,86 @@ describe("device-actions", () => {
 
     expect(calls[0]).toEqual({ name: "ui_click", args: { x: 720, y: 2868 } });
     expect(calls[1]).toEqual({ name: "ui_click", args: { x: 910, y: 1940 } });
+  });
+
+  it("forces coordinate ui_click inside WebView trees and redirects row cards to right-side action buttons", async () => {
+    const webview = makeNode({
+      index: 0,
+      parentIndex: -1,
+      depth: 10,
+      text: "",
+      desc: "",
+      id: "",
+      className: "android.webkit.WebView",
+      clickable: false,
+      bounds: { left: 0, top: 776, right: 1440, bottom: 3104 },
+    });
+    const rowCard = makeNode({
+      index: 1,
+      parentIndex: 0,
+      depth: 11,
+      text: "",
+      desc: "",
+      id: "",
+      className: "android.view.View",
+      clickable: true,
+      ref: "#row-card",
+      bounds: { left: 28, top: 2736, right: 1412, bottom: 3000 },
+      center: [720, 2868],
+    });
+    const rowTitle = makeNode({
+      index: 2,
+      parentIndex: 1,
+      depth: 12,
+      text: "浏览惊喜好物(2/20)",
+      desc: "",
+      id: "",
+      className: "android.widget.TextView",
+      clickable: false,
+      bounds: { left: 260, top: 2792, right: 1028, bottom: 2860 },
+    });
+    const rowBtn = makeNode({
+      index: 3,
+      parentIndex: 1,
+      depth: 12,
+      text: "去看看",
+      desc: "",
+      id: "",
+      className: "android.widget.TextView",
+      clickable: false,
+      bounds: { left: 1156, top: 2836, right: 1308, bottom: 2900 },
+      center: [1232, 2868],
+    });
+    const uniqueWebBtn = makeNode({
+      index: 4,
+      parentIndex: 0,
+      depth: 11,
+      text: "历史奖励",
+      desc: "",
+      id: "",
+      className: "android.widget.TextView",
+      clickable: true,
+      ref: "#hist-tab",
+      bounds: { left: 960, top: 1360, right: 1200, bottom: 1450 },
+      center: [1080, 1405],
+    });
+
+    const snap = makeSnapshot([webview, rowCard, rowTitle, rowBtn, uniqueWebBtn]);
+    const { session, calls } = makeSession(["ui_click"], () => ({
+      structuredContent: { ok: true },
+    }));
+
+    const cardClick = await executeTapActionOnDevice(session, "click", { node: rowCard, snapshot: snap });
+    const webTabClick = await executeTapActionOnDevice(session, "click", {
+      node: uniqueWebBtn,
+      snapshot: snap,
+    });
+
+    expect(cardClick.ok).toBe(true);
+    expect(cardClick.message).toContain("浏览惊喜好物");
+    expect(calls[0]).toEqual({ name: "ui_click", args: { x: 1232, y: 2868 } });
+
+    expect(webTabClick.ok).toBe(true);
+    expect(calls[1]).toEqual({ name: "ui_click", args: { x: 1080, y: 1405 } });
   });
 });
