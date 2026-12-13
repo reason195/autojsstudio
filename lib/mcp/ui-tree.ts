@@ -437,6 +437,7 @@ function isLocatableNode(node: UiNode): boolean {
  * 1) 带文案/可点击节点优先；2) 包围盒面积更小（更精确）优先；3) 层级更深优先。
  */
 export function findNodesAtPoint(nodes: UiNode[], x: number, y: number): UiNode[] {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
   const hits: UiNode[] = [];
   for (const n of nodes) {
     const b = n.bounds;

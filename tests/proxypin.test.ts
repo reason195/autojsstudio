@@ -113,9 +113,9 @@ describe("ProxyPin MCP helpers", () => {
     expect(snippet).toContain('http.request("https://api.example.com/v1/checkin"');
     expect(snippet).toContain('method: "POST"');
     expect(snippet).toContain('"User-Agent": "AutoJsTest/1.0"');
-    expect(snippet).toContain('"Authorization": "<请替换为有效凭证>"');
-    expect(snippet).toContain('"Cookie": "<请替换为有效凭证>"');
-    expect(snippet).toContain('"X-Api-Key": "<请替换为有效凭证>"');
+    expect(snippet).toContain('"Authorization": "REDACTED_CREDENTIAL"');
+    expect(snippet).toContain('"Cookie": "REDACTED_CREDENTIAL"');
+    expect(snippet).toContain('"X-Api-Key": "REDACTED_CREDENTIAL"');
     expect(snippet).toContain("已自动脱敏");
     expect(snippet).toContain("JSON.stringify(");
     expect(snippet).not.toContain("super-secret-jwt-value");
@@ -123,6 +123,16 @@ describe("ProxyPin MCP helpers", () => {
     expect(snippet).not.toContain("secret-api-key");
     expect(snippet).not.toContain('"Host"');
     expect(snippet).not.toContain('"Content-Length"');
+
+    // OkHttp strictly rejects non-ASCII characters in HTTP header values.
+    const headersBlock = snippet.match(/headers:\s*\{([\s\S]*?)\n\s*\},/)?.[1] ?? "";
+    expect(headersBlock).not.toBe("");
+    for (const line of headersBlock.split("\n")) {
+      const m = line.match(/^\s*"[^"]+":\s*"([^"]*)"/);
+      if (m) {
+        expect(m[1]).toMatch(/^[\x20-\x7E]+$/);
+      }
+    }
   });
 
   it("handles GET requests without body and preserves form payloads safely", () => {

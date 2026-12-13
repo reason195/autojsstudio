@@ -153,6 +153,10 @@ describe("ui-tree parsing", () => {
     expect(hits.map((n) => n.index)).toEqual([2, 1, 0]);
     expect(hits[0]).toEqual(findNodeAtPoint(nodes, 100, 150));
     expect(findNodesAtPoint(nodes, 5000, 5000)).toEqual([]);
+    expect(findNodesAtPoint(nodes, Number.NaN, 150)).toEqual([]);
+    expect(findNodesAtPoint(nodes, 100, Number.NaN)).toEqual([]);
+    expect(findNodesAtPoint(nodes, Number.POSITIVE_INFINITY, 150)).toEqual([]);
+    expect(findNodeAtPoint(nodes, Number.NaN, Number.NaN)).toBeUndefined();
   });
 
   it("builds ES5 script with markers and limits", () => {
