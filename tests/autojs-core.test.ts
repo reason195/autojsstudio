@@ -255,5 +255,32 @@ describe("AutoJs6 diagnostics", () => {
     });
     expect(asyncRaw).toContain("async function main()");
     expect(asyncRaw).toContain("main().catch");
+
+    const commentAwaitRaw = generateCode({
+      id: "comment-await",
+      name: "comment-await",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [
+        {
+          id: "r1",
+          type: "rawJs",
+          params: { code: '// await in comment\nconsole.log("await in string");' },
+        },
+      ],
+      modules: [],
+    });
+    expect(commentAwaitRaw).toContain("function main()");
+    expect(commentAwaitRaw).not.toContain("async function main()");
+
+    const smartTapRaw = generateCode({
+      id: "smart-tap",
+      name: "smart-tap",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [{ id: "r1", type: "rawJs", params: { code: '__smartTapImage("签到", 0.5, 0.5);' } }],
+      modules: [],
+    });
+    expect(smartTapRaw).toContain("__ensureScreenCapture()");
   });
 });

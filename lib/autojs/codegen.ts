@@ -45,8 +45,15 @@ const SCREEN_CAPTURE_BLOCK_TYPES = new Set([
 
 const RAW_ACCESSIBILITY_RE =
   /\b(?:text|textContains|textMatches|desc|descContains|descMatches|id|idMatches|click|longClick|swipe|gesture|back|home|setText|currentPackage|images\.captureScreen|captureScreen)\s*\(|__(?:guardCheck|clickByBounds|safeBackToAnchor|waitAndReturn|safeScrollUp|swipeDir|smartTapImage|matchesAnchor|clickRatioFallback)\b/;
-const RAW_CAPTURE_RE = /(?:images\.captureScreen|captureScreen)\s*\(/;
+const RAW_CAPTURE_RE = /(?:images\.captureScreen|captureScreen|__smartTapImage)\s*\(|\bocr\./;
 const RAW_AWAIT_RE = /\bawait\b/;
+
+function stripCommentsAndStrings(source: string): string {
+  return source.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n\r]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|`(?:\\[\s\S]|[^`\\])*`/g,
+    " ",
+  );
+}
 
 type ProjectCapabilities = {
   hasExplicitWaitForAccessibility: boolean;
@@ -68,9 +75,11 @@ function scanBlocks(blocks: Block[], caps: ProjectCapabilities): void {
     }
     if (block.type === "rawJs") {
       const code = String(block.params?.code ?? "");
-      if (RAW_ACCESSIBILITY_RE.test(code)) caps.needsAccessibility = true;
-      if (RAW_CAPTURE_RE.test(code)) caps.needsScreenCapture = true;
-      if (RAW_AWAIT_RE.test(code)) caps.needsAsyncMain = true;
+      const codeNoComments = code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n\r]*/g, " ");
+      const codeStripped = stripCommentsAndStrings(code);
+      if (RAW_ACCESSIBILITY_RE.test(codeNoComments)) caps.needsAccessibility = true;
+      if (RAW_CAPTURE_RE.test(codeNoComments)) caps.needsScreenCapture = true;
+      if (RAW_AWAIT_RE.test(codeStripped)) caps.needsAsyncMain = true;
     }
     if (block.body?.length) scanBlocks(block.body, caps);
     if (block.else?.length) scanBlocks(block.else, caps);

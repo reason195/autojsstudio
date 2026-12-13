@@ -233,7 +233,8 @@ describe("tap-builder", () => {
   it("enforces guards.ratioCoords toggle for bounds/ratio fallback and OCR fallback", () => {
     const node = makeNode();
     const clickBlock = buildTapBlock({ action: "click", node, snapshot: makeSnapshot([node]) });
-    const rawCode = String(clickBlock.params?.code ?? "");
+    const ocrBlock = buildTapBlock({ action: "ocrClick", node, snapshot: makeSnapshot([node]) });
+    const rawCode = `${String(clickBlock.params?.code ?? "")}\n${String(ocrBlock.params?.code ?? "")}`;
 
     const disabledWrapped = wrapScriptWithGuards(rawCode, {
       ...DEFAULT_STUDIO_GUARDS,
@@ -278,7 +279,9 @@ describe("tap-builder", () => {
     // With ratioCoords=false: uses node.click(), NEVER coordinate click()
     expect(
       runnerDisabled.__clickByBounds({
-        bounds: () => ({ centerX: () => 540, width: () => 100, height: () => 50 }),
+        className: () => "android.widget.Button",
+        clickable: () => true,
+        bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
         click: () => {
           nodeClicks.push("node.click");
           return true;
@@ -292,13 +295,16 @@ describe("tap-builder", () => {
     expect(runnerDisabled.__smartTapImage("找不着", 0.5, 0.5)).toBe(false);
     expect(clicks).toEqual([]);
 
-    // With ratioCoords=true: uses bounds center click and allows ratio fallback
+    // With ratioCoords=true: native clickable prefers node.click(); WebView or non-clickable uses safe-area bounds center click
     const enabledWrapped = wrapScriptWithGuards(rawCode, {
       ...DEFAULT_STUDIO_GUARDS,
       ratioCoords: true,
     });
+    expect(enabledWrapped).not.toMatch(/var __INITIAL_HOST_PKG = .*currentPackage/);
+    expect(enabledWrapped).toContain("function __getInitialHostPkg()");
     const headerEnabled = enabledWrapped.split("// [TAP:click]")[0];
     const enabledClicks: [number, number][] = [];
+    const nativeNodeClicks: string[] = [];
     const runnerEnabled = new Function(
       "device",
       "click",
@@ -331,11 +337,44 @@ describe("tap-builder", () => {
 
     expect(
       runnerEnabled.__clickByBounds({
+        className: () => "android.widget.Button",
+        clickable: () => true,
+        bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
+        click: () => {
+          nativeNodeClicks.push("native.click");
+          return true;
+        },
+      }),
+    ).toBe(true);
+    expect(nativeNodeClicks).toEqual(["native.click"]);
+    expect(enabledClicks).toEqual([]);
+
+    // WebView node uses safe-area bounds center click
+    expect(
+      runnerEnabled.__clickByBounds({
+        className: () => "android.webkit.WebView",
+        clickable: () => true,
         bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
         click: () => true,
       }),
     ).toBe(true);
     expect(enabledClicks).toEqual([[540, 600]]);
+
+    // Out-of-safe-area bounds (e.g. status bar y=20) are skipped in favor of node.click()
+    expect(
+      runnerEnabled.__clickByBounds({
+        className: () => "android.webkit.WebView",
+        clickable: () => true,
+        bounds: () => ({ centerX: () => 540, centerY: () => 20, width: () => 100, height: () => 40 }),
+        click: () => {
+          nativeNodeClicks.push("fallback.click");
+          return true;
+        },
+      }),
+    ).toBe(true);
+    expect(nativeNodeClicks).toEqual(["native.click", "fallback.click"]);
+    expect(enabledClicks).toEqual([[540, 600]]);
+
     expect(runnerEnabled.__clickRatioFallback(0.5, 0.25)).toBe(true);
     expect(enabledClicks).toEqual([
       [540, 600],
@@ -413,8 +452,18 @@ describe("tap-builder", () => {
     expect(httpCode1).not.toContain("secret123");
     expect(httpCode1).not.toContain("pt_key=abc");
     expect(httpCode1).not.toContain("topsecret");
+    expect(httpCode1).toContain('"Cookie": "REDACTED_CREDENTIAL"');
     expect(httpCode1).toContain("<请替换为有效凭证>");
     expect(describeBlockHuman({ id: "h1", ...httpBlock1 }).tag).toBe("网络请求");
+
+    // Verify unwrapped tap click snippet has zero diagnostics beyond baseline STATIC_LIMIT
+    const tapClickSnippet = String(
+      buildTapBlock({ action: "click", node: makeNode(), snapshot: snap }).params?.code ?? "",
+    );
+    const snippetDiags = diagnoseScript(tapClickSnippet, emptyPlugins).filter(
+      (d) => d.code !== "STATIC_LIMIT",
+    );
+    expect(snippetDiags).toEqual([]);
 
     const combined = wrapScriptWithGuards(
       generateCode({
@@ -433,8 +482,7 @@ describe("tap-builder", () => {
       }),
       DEFAULT_STUDIO_GUARDS,
     );
-    const diags = diagnoseScript(combined, emptyPlugins);
-    expect(diags.some((d) => d.severity === "ERROR")).toBe(false);
-    expect(diags.some((d) => d.code === "UNDEFINED_IDENTIFIER")).toBe(false);
+    const diags = diagnoseScript(combined, emptyPlugins).filter((d) => d.code !== "STATIC_LIMIT");
+    expect(diags).toEqual([]);
   });
 });
