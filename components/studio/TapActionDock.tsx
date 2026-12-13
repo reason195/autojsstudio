@@ -1,12 +1,25 @@
 import { Feather } from "@expo/vector-icons";
-import { memo, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { memo, useEffect, useMemo, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { tapStyles as s } from "@/components/studio/tap-record-styles";
 import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { StudioButton } from "@/components/ui/studio-button";
-import { STUDIO_COLORS } from "@/constants/studio-theme";
-import type { UiNode } from "@/lib/mcp/ui-tree";
+import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
+import type { Block, BlockType } from "@/lib/autojs/models";
+import { shortClass, shortId } from "@/lib/autojs/selector-codegen";
+import {
+  buildSwipeCoordinates,
+  checkSelectorMatches,
+  executeTapActionOnDevice,
+  getScreenBounds,
+  nodeToMcpSelector,
+  type DeviceTapAction,
+  type SelectorCheckResult,
+  type SwipeDirection,
+} from "@/lib/mcp/device-actions";
+import type { McpSession } from "@/lib/mcp/session";
+import type { UiNode, UiSnapshot } from "@/lib/mcp/ui-tree";
 import {
   formatNodeLabel,
   type GestureDirection,
@@ -18,6 +31,8 @@ export type TapActionDockOptions = {
   waitSec: number;
   onMissing: OnMissingPolicy;
   inputText: string;
+  swipeDir?: SwipeDirection;
+  packageName?: string;
 };
 
 export type TapActionDockProps = {
@@ -33,6 +48,20 @@ export type TapActionDockProps = {
   maxHeight: number;
   onAddAction: (action: TapActionKind, opts: TapActionDockOptions) => void;
   onClose: () => void;
+  /** 同一点命中的全部候选节点（按相关性排序），用于切换重叠控件。 */
+  hitNodes?: UiNode[];
+  /** 当前高亮候选节点索引（对应 hitNodes 或 snapshot.nodes）。 */
+  activeNodeIdx?: number;
+  /** 完整控件树（未传时退回 snapshot?.nodes 或 hitNodes 查找父容器）。 */
+  allNodes?: UiNode[];
+  snapshot?: UiSnapshot | null;
+  session?: McpSession | null;
+  hostPackage?: string;
+  liveSync?: boolean;
+  onSelectCandidateNode?: (node: UiNode) => void;
+  onInsertBlock?: (block: { type: BlockType; params: Block["params"] }) => void;
+  onExecuteOnDevice?: (action: DeviceTapAction, opts: TapActionDockOptions) => void | Promise<void>;
+  onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
 };
 
 const MISSING_OPTIONS: { key: OnMissingPolicy; label: string }[] = [
@@ -40,6 +69,40 @@ const MISSING_OPTIONS: { key: OnMissingPolicy; label: string }[] = [
   { key: "retry", label: "等会重试" },
   { key: "pause", label: "暂停提醒" },
 ];
+
+const SWIPE_DIRS: { dir: SwipeDirection; arrow: string; label: string }[] = [
+  { dir: "up", arrow: "↑", label: "上滑" },
+  { dir: "down", arrow: "↓", label: "下滑" },
+  { dir: "left", arrow: "←", label: "左滑" },
+  { dir: "right", arrow: "→", label: "右滑" },
+];
+
+function findParentCandidate(
+  node: UiNode | null,
+  allNodes: UiNode[],
+  hitNodes?: UiNode[],
+): UiNode | null {
+  if (!node) return null;
+  if (node.parentIndex >= 0) {
+    const byIndex =
+      allNodes[node.parentIndex] ??
+      allNodes.find((item) => item.index === node.parentIndex) ??
+      hitNodes?.find((item) => item.index === node.parentIndex);
+    if (byIndex) return byIndex;
+  }
+  if (!hitNodes || hitNodes.length <= 1) return null;
+  return (
+    hitNodes.find(
+      (item) =>
+        item.index !== node.index &&
+        item.depth < node.depth &&
+        item.bounds.left <= node.bounds.left &&
+        item.bounds.top <= node.bounds.top &&
+        item.bounds.right >= node.bounds.right &&
+        item.bounds.bottom >= node.bounds.bottom,
+    ) ?? null
+  );
+}
 
 export const TapActionDock = memo(function TapActionDock({
   selectedNode,
@@ -52,10 +115,68 @@ export const TapActionDock = memo(function TapActionDock({
   maxHeight,
   onAddAction,
   onClose,
+  hitNodes,
+  activeNodeIdx,
+  allNodes,
+  snapshot,
+  session,
+  hostPackage,
+  liveSync = true,
+  onSelectCandidateNode,
+  onInsertBlock,
+  onExecuteOnDevice,
+  onNotice,
 }: TapActionDockProps) {
   const [waitSec, setWaitSec] = useState<number>(2);
   const [onMissing, setOnMissing] = useState<OnMissingPolicy>("skip");
   const [inputDraft, setInputDraft] = useState<string>("");
+  const [forceShowInput, setForceShowInput] = useState<boolean>(false);
+  const [selectorCheck, setSelectorCheck] = useState<{
+    nodeKey: string;
+    loading: boolean;
+    result: SelectorCheckResult | null;
+  } | null>(null);
+
+  const treeNodes = useMemo(
+    () => allNodes ?? snapshot?.nodes ?? [],
+    [allNodes, snapshot?.nodes],
+  );
+  const currentNodeKey = selectedNode ? `${selectedNode.index}:${selectedNode.id}:${selectedNode.text}` : "";
+
+  useEffect(() => {
+    if (!session || !selectedNode) return;
+    const selector = nodeToMcpSelector(selectedNode, treeNodes);
+    if (Object.keys(selector).length === 0) return;
+
+    let cancelled = false;
+    setSelectorCheck({ nodeKey: currentNodeKey, loading: true, result: null });
+    void checkSelectorMatches(session, selector)
+      .then((res) => {
+        if (!cancelled) {
+          setSelectorCheck({ nodeKey: currentNodeKey, loading: false, result: res });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSelectorCheck({ nodeKey: currentNodeKey, loading: false, result: null });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [session, selectedNode, treeNodes, currentNodeKey]);
+
+  const parentNode = useMemo(
+    () => findParentCandidate(selectedNode, treeNodes, hitNodes),
+    [selectedNode, treeNodes, hitNodes],
+  );
+
+  const activePackage =
+    selectedNode?.packageName?.trim() ||
+    snapshot?.window?.packageName?.trim() ||
+    hostPackage?.trim() ||
+    "";
 
   if (!selectedNode && !ratioPoint) {
     return (
@@ -69,9 +190,113 @@ export const TapActionDock = memo(function TapActionDock({
     );
   }
 
-  const trigger = (action: TapActionKind) => {
-    onAddAction(action, { waitSec, onMissing, inputText: inputDraft });
+  const runLiveSync = (action: DeviceTapAction, opts: TapActionDockOptions) => {
+    if (onExecuteOnDevice) {
+      void onExecuteOnDevice(action, opts);
+      return;
+    }
+    if (session && liveSync) {
+      void executeTapActionOnDevice(session, action, {
+        node: selectedNode,
+        snapshot,
+        ratioPoint: ratioPoint ?? undefined,
+        inputText: opts.inputText,
+        waitSec: opts.waitSec,
+        swipeDir: opts.swipeDir,
+        gestureDir,
+        packageName: opts.packageName ?? activePackage,
+        hostPackage,
+      }).then((res) => {
+        if (!res.ok) onNotice?.(res.message, "warn");
+      });
+    }
   };
+
+  const trigger = (action: TapActionKind) => {
+    const opts: TapActionDockOptions = { waitSec, onMissing, inputText: inputDraft };
+    onAddAction(action, opts);
+    runLiveSync(action, opts);
+  };
+
+  const handleInputAction = () => {
+    const inputVisible = Boolean(selectedNode?.editable || forceShowInput);
+    if (!inputVisible && !inputDraft.trim()) {
+      setForceShowInput(true);
+      return;
+    }
+    trigger("inputText");
+    setForceShowInput(false);
+  };
+
+  const handleSwipeDir = (dir: SwipeDirection) => {
+    const opts: TapActionDockOptions = { waitSec, onMissing, inputText: inputDraft, swipeDir: dir };
+    if (onInsertBlock) {
+      const coords = buildSwipeCoordinates(dir, getScreenBounds(snapshot));
+      onInsertBlock({
+        type: "swipe",
+        params: {
+          x1: coords.x1,
+          y1: coords.y1,
+          x2: coords.x2,
+          y2: coords.y2,
+          duration: coords.durationMs,
+        },
+      });
+      onNotice?.(`已添加${SWIPE_DIRS.find((d) => d.dir === dir)?.label ?? "滑动"}步骤`, "success");
+    }
+    runLiveSync("swipeDir", opts);
+    onClose();
+  };
+
+  const handleWaitForElement = () => {
+    if (!selectedNode) return;
+    const timeoutMs = Math.max(1000, Math.round((waitSec || 5) * 1000));
+    const opts: TapActionDockOptions = { waitSec, onMissing, inputText: inputDraft };
+    if (onInsertBlock) {
+      const idKey = selectedNode.id.trim() ? shortId(selectedNode.id.trim()) : "";
+      const textKey = selectedNode.text.trim();
+      const descKey = selectedNode.desc.trim();
+      onInsertBlock({
+        type: "waitForElement",
+        params: {
+          ...(idKey ? { id: idKey } : {}),
+          ...(textKey ? { text: textKey } : {}),
+          ...(!idKey && !textKey && descKey ? { desc: descKey } : {}),
+          timeout: timeoutMs,
+        },
+      });
+      onNotice?.(`已添加等待控件「${formatNodeLabel(selectedNode)}」`, "success");
+    }
+    runLiveSync("waitForElement", opts);
+    onClose();
+  };
+
+  const handleLaunchApp = () => {
+    if (!activePackage) {
+      onNotice?.("未识别到当前 App 包名，请先读取画面或连接设备。", "warn");
+      return;
+    }
+    const opts: TapActionDockOptions = {
+      waitSec,
+      onMissing,
+      inputText: inputDraft,
+      packageName: activePackage,
+    };
+    if (onInsertBlock) {
+      onInsertBlock({
+        type: "launchApp",
+        params: { packageName: activePackage },
+      });
+      onNotice?.(`已添加启动应用：${activePackage}`, "success");
+    }
+    runLiveSync("launchApp", opts);
+    onClose();
+  };
+
+  const showInputBox = Boolean(selectedNode?.editable || forceShowInput);
+  const activeCheck =
+    selectorCheck && selectorCheck.nodeKey === currentNodeKey ? selectorCheck : null;
+  const checkCount = activeCheck?.result?.count ?? null;
 
   return (
     <View
@@ -82,144 +307,372 @@ export const TapActionDock = memo(function TapActionDock({
           : [s.actionDockBottom, { bottom: bottomOffset }],
       ]}
     >
-      <ScrollView style={{ maxHeight }} nestedScrollEnabled showsVerticalScrollIndicator>
-        <View style={s.actionDockHead}>
-          <AppText style={s.actionDockTitle} numberOfLines={1}>
-            {selectedNode
-              ? `「${formatNodeLabel(selectedNode)}」`
-              : `位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
-          </AppText>
-
-          <View style={s.actionDockHeadRight}>
-            <View style={s.dirToggle}>
-              <Pressable
-                onPress={() => onGestureDirChange("right")}
-                style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
-              >
-                <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
-                  右滑切回
-                </AppText>
-              </Pressable>
-              <Pressable
-                onPress={() => onGestureDirChange("left")}
-                style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
-              >
-                <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
-                  左滑切回
-                </AppText>
-              </Pressable>
-            </View>
-            <Pressable
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="关闭操作菜单"
-              hitSlop={8}
-              style={s.dockCloseBtn}
-            >
-              <Feather name="x" size={16} color={STUDIO_COLORS.textSecondary} />
-            </Pressable>
-          </View>
-        </View>
-
-        {selectedNode?.editable ? (
-          <AppTextInput
-            value={inputDraft}
-            onChangeText={setInputDraft}
-            placeholder="输入要填写的文字内容…"
-            placeholderTextColor={STUDIO_COLORS.textMuted}
-            style={s.inlineInput}
-          />
-        ) : null}
-
-        <View style={s.actionButtonsRow}>
-          <StudioButton
-            label="点击控件"
-            variant="primary"
-            size="sm"
-            icon="mouse-pointer"
-            disabled={!selectedNode && !ratioPoint}
-            onPress={() => trigger("click")}
-          />
-          <StudioButton
-            label="找字点击"
-            variant="secondary"
-            size="sm"
-            icon="crosshair"
-            disabled={!selectedNode && !ratioPoint}
-            onPress={() => trigger("ocrClick")}
-          />
-          <StudioButton
-            label="慢滑浏览"
-            variant="secondary"
-            size="sm"
-            icon="clock"
-            onPress={() => trigger("browse")}
-          />
-          <StudioButton
-            label="切回原 App"
-            variant="secondary"
-            size="sm"
-            icon="corner-up-left"
-            onPress={() => trigger("crossReturn")}
-          />
-          <StudioButton
-            label="安全返回"
-            variant="ghost"
-            size="sm"
-            icon="arrow-left"
-            onPress={() => trigger("safeBack")}
-          />
-          {selectedNode?.editable ? (
-            <StudioButton
-              label="填入文字"
-              variant="primary"
-              size="sm"
-              icon="type"
-              onPress={() => trigger("inputText")}
-            />
-          ) : null}
-          {selectedNode ? (
-            <StudioButton
-              label="设为返回锚点"
-              variant="ghost"
-              size="sm"
-              icon="anchor"
-              onPress={() => trigger("anchor")}
-            />
-          ) : null}
-        </View>
-
-        {/* Compact Wait & Missing Policy Row */}
-        <View style={s.policyRow}>
-          <View style={s.stepper}>
-            <AppText style={s.policyLabel}>执行后停</AppText>
-            <Pressable onPress={() => setWaitSec((v) => Math.max(0, v - 1))} style={s.stepBtn}>
-              <AppText style={s.stepBtnText}>-</AppText>
-            </Pressable>
-            <AppText style={s.stepVal}>{waitSec}s</AppText>
-            <Pressable onPress={() => setWaitSec((v) => Math.min(30, v + 1))} style={s.stepBtn}>
-              <AppText style={s.stepBtnText}>+</AppText>
-            </Pressable>
-          </View>
-
-          <View style={s.missingRow}>
-            {MISSING_OPTIONS.map((opt) => {
-              const active = onMissing === opt.key;
-              return (
-                <Pressable
-                  key={opt.key}
-                  onPress={() => setOnMissing(opt.key)}
-                  style={[s.missingChip, active && s.missingChipActive]}
+      <ScrollView
+        style={{ maxHeight: Math.min(maxHeight, 320) }}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+      >
+        <View style={local.stack}>
+          <View style={s.actionDockHead}>
+            <View style={local.titleWrap}>
+              <AppText style={s.actionDockTitle} numberOfLines={1}>
+                {selectedNode
+                  ? `「${formatNodeLabel(selectedNode)}」`
+                  : `位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
+              </AppText>
+              {activeCheck ? (
+                <View
+                  style={[
+                    local.matchBadge,
+                    activeCheck.loading
+                      ? local.matchNeutral
+                      : checkCount === 1
+                        ? local.matchOk
+                        : checkCount !== null
+                          ? local.matchWarn
+                          : local.matchNeutral,
+                  ]}
                 >
-                  <AppText style={[s.missingText, active && s.missingTextActive]}>
-                    {opt.label}
+                  <AppText
+                    style={[
+                      local.matchText,
+                      checkCount === 1
+                        ? { color: STUDIO_COLORS.accent }
+                        : checkCount !== null
+                          ? { color: STUDIO_COLORS.warn }
+                          : { color: STUDIO_COLORS.textMuted },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {activeCheck.loading
+                      ? "校验中…"
+                      : checkCount === 1
+                        ? "唯一命中 (1)"
+                        : checkCount === 0
+                          ? `未命中${activeCheck.result?.explanation ? ` · ${activeCheck.result.explanation}` : ""}`
+                          : checkCount !== null
+                            ? `命中 ${checkCount} 个（易误点）`
+                            : "本地节点"}
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+
+            <View style={s.actionDockHeadRight}>
+              {parentNode && onSelectCandidateNode ? (
+                <Pressable
+                  onPress={() => onSelectCandidateNode(parentNode)}
+                  style={local.parentBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel="选父容器"
+                >
+                  <Feather name="corner-left-up" size={11} color={STUDIO_COLORS.cyan} />
+                  <AppText style={local.parentBtnText}>选父容器</AppText>
+                </Pressable>
+              ) : null}
+
+              <View style={s.dirToggle}>
+                <Pressable
+                  onPress={() => onGestureDirChange("right")}
+                  style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
+                >
+                  <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
+                    右滑切回
                   </AppText>
                 </Pressable>
-              );
-            })}
+                <Pressable
+                  onPress={() => onGestureDirChange("left")}
+                  style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
+                >
+                  <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
+                    左滑切回
+                  </AppText>
+                </Pressable>
+              </View>
+              <Pressable
+                onPress={onClose}
+                accessibilityRole="button"
+                accessibilityLabel="关闭操作菜单"
+                hitSlop={8}
+                style={s.dockCloseBtn}
+              >
+                <Feather name="x" size={16} color={STUDIO_COLORS.textSecondary} />
+              </Pressable>
+            </View>
+          </View>
+
+          {hitNodes && hitNodes.length > 1 && onSelectCandidateNode ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={local.candidatesRow}
+            >
+              <AppText style={local.candLabel}>重叠 {hitNodes.length}:</AppText>
+              {hitNodes.map((cand, idx) => {
+                const isActive =
+                  activeNodeIdx !== undefined
+                    ? idx === activeNodeIdx || cand.index === activeNodeIdx
+                    : cand.index === selectedNode?.index;
+                return (
+                  <Pressable
+                    key={`${cand.key}-${cand.index}-${idx}`}
+                    onPress={() => onSelectCandidateNode(cand)}
+                    style={[local.candChip, isActive && local.candChipActive]}
+                  >
+                    <AppText
+                      style={[local.candChipText, isActive && local.candChipTextActive]}
+                      numberOfLines={1}
+                    >
+                      {formatNodeLabel(cand)} · {shortClass(cand.className)}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
+          {showInputBox ? (
+            <AppTextInput
+              value={inputDraft}
+              onChangeText={setInputDraft}
+              placeholder={
+                selectedNode?.editable
+                  ? "输入要填写的文字内容…"
+                  : "输入要填入的文字（将先点击聚焦再写入）…"
+              }
+              placeholderTextColor={STUDIO_COLORS.textMuted}
+              style={s.inlineInput}
+            />
+          ) : null}
+
+          <View style={s.actionButtonsRow}>
+            <StudioButton
+              label="点击控件"
+              variant="primary"
+              size="sm"
+              icon="mouse-pointer"
+              disabled={!selectedNode && !ratioPoint}
+              onPress={() => trigger("click")}
+            />
+            <StudioButton
+              label="找字点击"
+              variant="secondary"
+              size="sm"
+              icon="crosshair"
+              disabled={!selectedNode && !ratioPoint}
+              onPress={() => trigger("ocrClick")}
+            />
+            <StudioButton
+              label={showInputBox ? "确认填入" : "填入文字"}
+              variant={selectedNode?.editable || showInputBox ? "primary" : "secondary"}
+              size="sm"
+              icon="type"
+              onPress={handleInputAction}
+            />
+            {selectedNode ? (
+              <StudioButton
+                label="等待控件"
+                variant="secondary"
+                size="sm"
+                icon="loader"
+                onPress={handleWaitForElement}
+              />
+            ) : null}
+            {activePackage ? (
+              <StudioButton
+                label="启动当前 App"
+                variant="secondary"
+                size="sm"
+                icon="play-circle"
+                onPress={handleLaunchApp}
+              />
+            ) : null}
+            <StudioButton
+              label="慢滑浏览"
+              variant="secondary"
+              size="sm"
+              icon="clock"
+              onPress={() => trigger("browse")}
+            />
+            <StudioButton
+              label="安全返回"
+              variant="ghost"
+              size="sm"
+              icon="arrow-left"
+              onPress={() => trigger("safeBack")}
+            />
+            <StudioButton
+              label="切回原 App"
+              variant="secondary"
+              size="sm"
+              icon="corner-up-left"
+              onPress={() => trigger("crossReturn")}
+            />
+            {selectedNode ? (
+              <StudioButton
+                label="设为锚点"
+                variant="ghost"
+                size="sm"
+                icon="anchor"
+                onPress={() => trigger("anchor")}
+              />
+            ) : null}
+          </View>
+
+          <View style={local.swipeRow}>
+            <AppText style={s.policyLabel}>方向滑动</AppText>
+            <View style={local.swipeChips}>
+              {SWIPE_DIRS.map((item) => (
+                <Pressable
+                  key={item.dir}
+                  onPress={() => handleSwipeDir(item.dir)}
+                  style={local.swipeChip}
+                >
+                  <AppText style={local.swipeChipText}>
+                    {item.arrow} {item.label}
+                  </AppText>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          {/* Compact Wait & Missing Policy Row */}
+          <View style={s.policyRow}>
+            <View style={s.stepper}>
+              <AppText style={s.policyLabel}>执行后停</AppText>
+              <Pressable onPress={() => setWaitSec((v) => Math.max(0, v - 1))} style={s.stepBtn}>
+                <AppText style={s.stepBtnText}>-</AppText>
+              </Pressable>
+              <AppText style={s.stepVal}>{waitSec}s</AppText>
+              <Pressable onPress={() => setWaitSec((v) => Math.min(30, v + 1))} style={s.stepBtn}>
+                <AppText style={s.stepBtnText}>+</AppText>
+              </Pressable>
+            </View>
+
+            <View style={s.missingRow}>
+              {MISSING_OPTIONS.map((opt) => {
+                const active = onMissing === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setOnMissing(opt.key)}
+                    style={[s.missingChip, active && s.missingChipActive]}
+                  >
+                    <AppText style={[s.missingText, active && s.missingTextActive]}>
+                      {opt.label}
+                    </AppText>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         </View>
       </ScrollView>
     </View>
   );
+});
+
+const local = StyleSheet.create({
+  stack: {
+    gap: SPACE.sm,
+  },
+  titleWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+  matchBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADIUS.pill,
+    maxWidth: 160,
+  },
+  matchOk: {
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  matchWarn: {
+    backgroundColor: STUDIO_COLORS.warnSoft,
+  },
+  matchNeutral: {
+    backgroundColor: STUDIO_COLORS.bg,
+  },
+  matchText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  parentBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.sm,
+    backgroundColor: STUDIO_COLORS.cyanSoft,
+  },
+  parentBtnText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: STUDIO_COLORS.cyan,
+  },
+  candidatesRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 2,
+  },
+  candLabel: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.textMuted,
+    fontSize: 11,
+  },
+  candChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+    backgroundColor: STUDIO_COLORS.bg,
+    maxWidth: 180,
+  },
+  candChipActive: {
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  candChipText: {
+    fontSize: 11,
+    color: STUDIO_COLORS.textSecondary,
+    fontWeight: "600",
+  },
+  candChipTextActive: {
+    color: STUDIO_COLORS.accent,
+    fontWeight: "700",
+  },
+  swipeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACE.sm,
+  },
+  swipeChips: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexWrap: "wrap",
+  },
+  swipeChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: RADIUS.sm,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.border,
+  },
+  swipeChipText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: STUDIO_COLORS.text,
+  },
 });

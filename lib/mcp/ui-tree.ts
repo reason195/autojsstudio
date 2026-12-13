@@ -428,33 +428,37 @@ function area(b: UiBounds): number {
   return Math.max(0, b.right - b.left) * Math.max(0, b.bottom - b.top);
 }
 
-/** 命中点上的可定位节点（优先文案/可点击），同层再取面积最小、层级最深的那一个。 */
-export function findNodeAtPoint(nodes: UiNode[], x: number, y: number): UiNode | undefined {
-  let best: UiNode | undefined;
-  let bestLocatable = false;
+function isLocatableNode(node: UiNode): boolean {
+  return node.clickable || Boolean(node.text.trim() || node.desc.trim());
+}
+
+/**
+ * 返回坐标 (x, y) 命中的所有可见候选节点，按相关性从高到低排序：
+ * 1) 带文案/可点击节点优先；2) 包围盒面积更小（更精确）优先；3) 层级更深优先。
+ */
+export function findNodesAtPoint(nodes: UiNode[], x: number, y: number): UiNode[] {
+  const hits: UiNode[] = [];
   for (const n of nodes) {
     const b = n.bounds;
     if (!n.visible || area(b) <= 0) continue;
     if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) continue;
-    // 带文案/可点击的节点优先：同一位置上裸 View 容器不该盖掉「特价」这种真标签。
-    const locatable = n.clickable || Boolean(n.text.trim() || n.desc.trim());
-    if (!best) {
-      best = n;
-      bestLocatable = locatable;
-      continue;
-    }
-    if (locatable !== bestLocatable) {
-      if (locatable) {
-        best = n;
-        bestLocatable = true;
-      }
-      continue;
-    }
-    if (area(b) < area(best.bounds) || (area(b) === area(best.bounds) && n.depth > best.depth)) {
-      best = n;
-    }
+    hits.push(n);
   }
-  return best;
+  return hits.sort((a, b) => {
+    const locA = isLocatableNode(a);
+    const locB = isLocatableNode(b);
+    if (locA !== locB) return locA ? -1 : 1;
+    const areaDiff = area(a.bounds) - area(b.bounds);
+    if (areaDiff !== 0) return areaDiff;
+    const depthDiff = b.depth - a.depth;
+    if (depthDiff !== 0) return depthDiff;
+    return b.index - a.index;
+  });
+}
+
+/** 命中点上的可定位节点（优先文案/可点击），同层再取面积最小、层级最深的那一个。 */
+export function findNodeAtPoint(nodes: UiNode[], x: number, y: number): UiNode | undefined {
+  return findNodesAtPoint(nodes, x, y)[0];
 }
 
 export function getAncestors(nodes: UiNode[], node: UiNode): UiNode[] {

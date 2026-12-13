@@ -1,0 +1,248 @@
+import { describe, expect, it, vi } from "vitest";
+import type { McpTool } from "../lib/mcp/client";
+import {
+  buildSwipeCoordinates,
+  checkSelectorMatches,
+  executeTapActionOnDevice,
+  nodeToMcpSelector,
+  sanitizeDeviceScriptPath,
+  saveScriptToDevice,
+} from "../lib/mcp/device-actions";
+import type { McpSession } from "../lib/mcp/session";
+import type { UiNode, UiSnapshot } from "../lib/mcp/ui-tree";
+
+const tool = (name: string): McpTool => ({
+  name,
+  inputSchema: { type: "object", properties: {} },
+});
+
+function makeNode(overrides: Partial<UiNode> = {}): UiNode {
+  return {
+    key: "1",
+    index: 1,
+    parentIndex: 0,
+    depth: 2,
+    indexInParent: 0,
+    childCount: 0,
+    className: "android.widget.Button",
+    packageName: "com.jingdong.app.mall",
+    text: "立即签到",
+    desc: "",
+    id: "com.jingdong.app.mall:id/sign_btn",
+    bounds: { left: 100, top: 400, right: 980, bottom: 600 },
+    center: [540, 500],
+    clickable: true,
+    longClickable: false,
+    editable: false,
+    scrollable: false,
+    checkable: false,
+    checked: false,
+    enabled: true,
+    visible: true,
+    focused: false,
+    selected: false,
+    ...overrides,
+  };
+}
+
+function makeSnapshot(nodes: UiNode[]): UiSnapshot {
+  return {
+    nodes,
+    window: { packageName: "com.jingdong.app.mall" },
+    screen: { width: 1080, height: 2400 },
+    source: "ui_dump",
+    truncated: false,
+    capturedAt: Date.now(),
+    signature: "sig-1",
+  };
+}
+
+function makeSession(
+  toolNames: string[],
+  impl: (name: string, args: Record<string, unknown>) => unknown,
+): { session: McpSession; calls: { name: string; args: Record<string, unknown> }[] } {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const callTool = vi.fn(async (t: McpTool, args: Record<string, unknown>) => {
+    calls.push({ name: t.name, args });
+    return impl(t.name, args);
+  });
+  return {
+    calls,
+    session: {
+      client: { callTool } as unknown as McpSession["client"],
+      tools: toolNames.map(tool),
+      mode: "legacy",
+      protocolVersion: "2025-11-25",
+      endpoint: "http://192.168.1.6:9637/mcp",
+    },
+  };
+}
+
+describe("device-actions", () => {
+  it("builds MCP-safe selectors without unsupported keys like indexInParent", () => {
+    const bareNode = makeNode({
+      id: "",
+      text: "",
+      desc: "",
+      className: "android.widget.FrameLayout",
+      depth: 3,
+      indexInParent: 2,
+    });
+    const selector = nodeToMcpSelector(bareNode, [bareNode]);
+    expect(selector).toMatchObject({ className: "android.widget.FrameLayout", depth: 3 });
+    expect(selector).not.toHaveProperty("indexInParent");
+  });
+
+  it("executes click via nodeRef / selector / bounds fallback", async () => {
+    const clickableWithRef = makeNode({ ref: "#12" });
+    const snap = makeSnapshot([clickableWithRef]);
+    const { session, calls } = makeSession(["ui_click"], () => ({
+      structuredContent: { ok: true },
+    }));
+
+    const r1 = await executeTapActionOnDevice(session, "click", {
+      node: clickableWithRef,
+      snapshot: snap,
+    });
+    expect(r1.ok).toBe(true);
+    expect(calls[0]).toEqual({ name: "ui_click", args: { nodeRef: "#12" } });
+
+    const nonClickable = makeNode({ clickable: false, ref: "#13" });
+    const r2 = await executeTapActionOnDevice(session, "click", {
+      node: nonClickable,
+      snapshot: snap,
+    });
+    expect(r2.ok).toBe(true);
+    expect(calls[1]).toEqual({ name: "ui_click", args: { x: 540, y: 500 } });
+
+    const r3 = await executeTapActionOnDevice(session, "ocrClick", {
+      snapshot: snap,
+      ratioPoint: [0.5, 0.25],
+    });
+    expect(r3.ok).toBe(true);
+    expect(calls[2]).toEqual({ name: "ui_click", args: { x: 540, y: 600 } });
+  });
+
+  it("supports ui_set_text for both editable and non-editable nodes", async () => {
+    const editableNode = makeNode({ editable: true, id: "com.x:id/input", text: "" });
+    const nonEditableNode = makeNode({ editable: false, id: "", text: "搜索商品" });
+    const snap = makeSnapshot([editableNode, nonEditableNode]);
+    const { session, calls } = makeSession(["ui_click", "ui_set_text"], () => ({
+      structuredContent: { ok: true },
+    }));
+
+    const r1 = await executeTapActionOnDevice(session, "inputText", {
+      node: editableNode,
+      snapshot: snap,
+      inputText: "耳机",
+    });
+    expect(r1.ok).toBe(true);
+    expect(calls[0]).toEqual({
+      name: "ui_set_text",
+      args: { selector: { id: "com.x:id/input" }, text: "耳机" },
+    });
+
+    const r2 = await executeTapActionOnDevice(session, "inputText", {
+      node: nonEditableNode,
+      snapshot: snap,
+      inputText: "手机",
+    });
+    expect(r2.ok).toBe(true);
+    expect(calls[1]).toEqual({ name: "ui_click", args: { x: 540, y: 500 } });
+    expect(calls[2]).toEqual({ name: "ui_set_text", args: { text: "手机" } });
+  });
+
+  it("executes swipeDir, safeBack, waitForElement, launchApp, and crossReturn", async () => {
+    const node = makeNode();
+    const snap = makeSnapshot([node]);
+    const { session, calls } = makeSession(
+      ["ui_swipe", "ui_press_key", "ui_wait_for", "app_launch"],
+      () => ({ structuredContent: { ok: true } }),
+    );
+
+    expect(buildSwipeCoordinates("up", { width: 1080, height: 2400 })).toMatchObject({
+      x1: 540,
+      y1: 1728,
+      x2: 540,
+      y2: 720,
+    });
+
+    await executeTapActionOnDevice(session, "swipeDir", { snapshot: snap, swipeDir: "left" });
+    await executeTapActionOnDevice(session, "safeBack", { snapshot: snap });
+    await executeTapActionOnDevice(session, "waitForElement", {
+      node,
+      snapshot: snap,
+      waitSec: 4,
+    });
+    await executeTapActionOnDevice(session, "launchApp", {
+      snapshot: snap,
+      packageName: "com.jingdong.app.mall",
+    });
+    await executeTapActionOnDevice(session, "crossReturn", {
+      snapshot: snap,
+      gestureDir: "right",
+    });
+
+    expect(calls.map((c) => c.name)).toEqual([
+      "ui_swipe",
+      "ui_press_key",
+      "ui_wait_for",
+      "app_launch",
+      "ui_swipe",
+    ]);
+    expect(calls[1].args).toEqual({ key: "back" });
+    expect(calls[2].args).toMatchObject({ state: "appear", timeoutMs: 4000 });
+    expect(calls[3].args).toEqual({ packageName: "com.jingdong.app.mall" });
+  });
+
+  it("checks selector uniqueness via ui_find and explains zero-match via ui_explain_selector", async () => {
+    const { session } = makeSession(["ui_find", "ui_explain_selector"], (name, args) => {
+      if (name === "ui_find") {
+        const sel = args.selector as Record<string, unknown>;
+        if (sel.text === "唯一") return { structuredContent: { count: 1 } };
+        if (sel.text === "重复") return { structuredContent: { count: 3 } };
+        return { structuredContent: { count: 0 } };
+      }
+      return { structuredContent: { reason: "当前窗口不存在 text=消失" } };
+    });
+
+    const uniqueRes = await checkSelectorMatches(session, { text: "唯一" });
+    expect(uniqueRes).toEqual({ count: 1, unique: true, selector: { text: "唯一" } });
+
+    const multiRes = await checkSelectorMatches(session, { text: "重复" });
+    expect(multiRes).toEqual({ count: 3, unique: false, selector: { text: "重复" } });
+
+    const zeroRes = await checkSelectorMatches(session, { text: "消失" });
+    expect(zeroRes).toEqual({
+      count: 0,
+      unique: false,
+      explanation: "当前窗口不存在 text=消失",
+      selector: { text: "消失" },
+    });
+  });
+
+  it("sanitizes filename and writes script to device via files_write", async () => {
+    expect(sanitizeDeviceScriptPath("../evil/jd_flow")).toBe("evil/jd_flow.js");
+    expect(sanitizeDeviceScriptPath("/jd-sign.js")).toBe("jd-sign.js");
+
+    const { session, calls } = makeSession(["files_write"], () => ({
+      structuredContent: { ok: true },
+    }));
+    const res = await saveScriptToDevice(session, "../jd-task", 'toast("ok");');
+    expect(res.ok).toBe(true);
+    expect(res.path).toBe("jd-task.js");
+    expect(calls[0]).toEqual({
+      name: "files_write",
+      args: {
+        path: "jd-task.js",
+        content: 'toast("ok");',
+        createDirs: true,
+        overwrite: true,
+      },
+    });
+
+    const noTool = makeSession([], () => ({})).session;
+    const fail = await saveScriptToDevice(noTool, "a.js", "1");
+    expect(fail.ok).toBe(false);
+  });
+});

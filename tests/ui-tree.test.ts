@@ -7,6 +7,7 @@ import {
   countSelectorMatches,
   extractMarkedPayload,
   findNodeAtPoint,
+  findNodesAtPoint,
   getAncestors,
   linkParentsByDepth,
   normalizeUiNode,
@@ -142,11 +143,16 @@ describe("ui-tree parsing", () => {
     }
   });
 
-  it("finds smallest node at point", () => {
+  it("finds smallest node at point and returns ranked overlapping nodes", () => {
     const nodes = parseUiDumpResult({ nodes: flat }).nodes;
     expect(findNodeAtPoint(nodes, 100, 150)?.text).toBe("签到");
     expect(findNodeAtPoint(nodes, 900, 200)?.index).toBe(1);
     expect(findNodeAtPoint(nodes, 5000, 5000)).toBeUndefined();
+
+    const hits = findNodesAtPoint(nodes, 100, 150);
+    expect(hits.map((n) => n.index)).toEqual([2, 1, 0]);
+    expect(hits[0]).toEqual(findNodeAtPoint(nodes, 100, 150));
+    expect(findNodesAtPoint(nodes, 5000, 5000)).toEqual([]);
   });
 
   it("builds ES5 script with markers and limits", () => {
