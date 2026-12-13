@@ -125,6 +125,8 @@ export const LAYOUT = {
   sheetCenterBreakpoint: 768,
   maxContentWidth: 1080,
   railWidth: 68,
+  headerHeight: 42,
+  dockHeight: 46,
 } as const;
 
 export type BlockCategoryKey = "linear" | "control" | "readonly";

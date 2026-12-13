@@ -1,6 +1,6 @@
 import { Feather } from "@expo/vector-icons";
 import { useCallback, useMemo, useState } from "react";
-import { Pressable, View, useWindowDimensions } from "react-native";
+import { Pressable, View, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 
 import { TapActionDock, type TapActionDockOptions } from "@/components/studio/TapActionDock";
 import { TapScreenCanvas } from "@/components/studio/TapScreenCanvas";
@@ -42,6 +42,8 @@ export type TapRecordWorkspaceProps = {
   onOpenDevice: () => void;
   onOpenAdvancedBlocks: () => void;
   onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
+  liveSync?: boolean;
+  onToggleLiveSync?: (next: boolean) => void;
 };
 
 export function TapRecordWorkspace({
@@ -63,18 +65,18 @@ export function TapRecordWorkspace({
   onOpenDevice,
   onOpenAdvancedBlocks,
   onNotice,
+  liveSync,
+  onToggleLiveSync,
 }: TapRecordWorkspaceProps) {
-  const { width, height: windowHeight } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const isWide = width >= LAYOUT.wideBreakpoint;
 
   const [mobilePane, setMobilePane] = useState<"screen" | "steps">("screen");
   const [snapshot, setSnapshot] = useState<UiSnapshot | null>(null);
   const [selectedNodeIdx, setSelectedNodeIdx] = useState<number | null>(null);
   const [ratioPoint, setRatioPoint] = useState<[number, number] | null>(null);
-
-  // Preview sizing: fill the pane width (scrollable) by default, or fit the whole screen.
-  // 画面尽量吃掉纵向空间：工具栏改为浮层后，画布高度按视口留出抬头/手势条/底栏的余量。
-  const canvasHeight = Math.round(Math.min(Math.max(windowHeight - 210, 340), windowHeight * 0.76));
+  const [, setHitNodes] = useState<UiNode[]>([]);
+  const [paneHeight, setPaneHeight] = useState<number>(520);
 
   // 按会话 endpoint 分别记录「主 App 包名」：换设备自然失效，不需要 effect 里 setState。
   const [hostPackageByEndpoint, setHostPackageByEndpoint] = useState<Record<string, string>>({});
@@ -97,10 +99,14 @@ export function TapRecordWorkspace({
     : 0.5;
   const dockAtTop = selectedNode ? selectionRatioY > 0.5 : (ratioPoint?.[1] ?? 0.5) > 0.5;
 
-  const handleSelectPoint = useCallback((nodeIndex: number | null, ratio: [number, number]) => {
-    setSelectedNodeIdx(nodeIndex);
-    setRatioPoint(ratio);
-  }, []);
+  const handleSelectPoint = useCallback(
+    (nodeIndex: number | null, ratio: [number, number], nextHitNodes?: UiNode[]) => {
+      setSelectedNodeIdx(nodeIndex);
+      setRatioPoint(ratio);
+      setHitNodes(nextHitNodes ?? []);
+    },
+    [],
+  );
 
   const handleHostPackageDetected = useCallback(
     (pkg: string) => {
@@ -115,6 +121,14 @@ export function TapRecordWorkspace({
   const clearSelection = useCallback(() => {
     setSelectedNodeIdx(null);
     setRatioPoint(null);
+    setHitNodes([]);
+  }, []);
+
+  const handleScreenPaneLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    if (h > 0) {
+      setPaneHeight((prev) => (Math.abs(prev - h) < 2 ? prev : h));
+    }
   }, []);
 
   // 跨 App 时画面底部有手势条浮层，菜单贴底要给它让位；平时直接贴边。
@@ -168,7 +182,7 @@ export function TapRecordWorkspace({
   // LEFT PANE: Live Device Layout Box Canvas + Contextual Action Bar
   // =========================================================================
   const screenPane = (
-    <View style={[s.pane, isWide && s.leftPane]}>
+    <View style={[s.pane, isWide && s.leftPane]} onLayout={handleScreenPaneLayout}>
       <TapScreenCanvas
         session={session}
         snapshot={snapshot}
@@ -181,8 +195,9 @@ export function TapRecordWorkspace({
         onHostPackageDetected={handleHostPackageDetected}
         gestureDir={gestureDir}
         onCrossReturn={() => handleAddAction("crossReturn")}
-        canvasHeight={canvasHeight}
         dockAtTop={dockAtTop}
+        liveSync={liveSync}
+        onToggleLiveSync={onToggleLiveSync}
         onOpenDevice={onOpenDevice}
         onNotice={onNotice}
       />
@@ -194,9 +209,9 @@ export function TapRecordWorkspace({
         gestureDir={gestureDir}
         onGestureDirChange={setGestureDir}
         dockAtTop={dockAtTop}
-        bottomOffset={isCrossApp ? 44 : 6}
-        topOffset={isCrossApp ? 104 : 62}
-        maxHeight={Math.round(canvasHeight * 0.66)}
+        bottomOffset={isCrossApp ? 40 : 6}
+        topOffset={isCrossApp ? 82 : 44}
+        maxHeight={Math.round(paneHeight * 0.62)}
         onAddAction={handleAddAction}
         onClose={clearSelection}
       />
@@ -246,7 +261,7 @@ export function TapRecordWorkspace({
         >
           <Feather
             name="smartphone"
-            size={14}
+            size={12}
             color={mobilePane === "screen" ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
           />
           <AppText
@@ -261,7 +276,7 @@ export function TapRecordWorkspace({
         >
           <Feather
             name="list"
-            size={14}
+            size={12}
             color={mobilePane === "steps" ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
           />
           <AppText style={[s.mobileSwitchText, mobilePane === "steps" && s.mobileSwitchTextActive]}>
