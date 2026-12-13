@@ -33,6 +33,8 @@ export type TapActionDockOptions = {
   inputText: string;
   swipeDir?: SwipeDirection;
   packageName?: string;
+  targetNode?: UiNode | null;
+  targetRatioPoint?: [number, number] | null;
 };
 
 export type TapActionDockProps = {
@@ -131,6 +133,7 @@ export const TapActionDock = memo(function TapActionDock({
   const [onMissing, setOnMissing] = useState<OnMissingPolicy>("skip");
   const [inputDraft, setInputDraft] = useState<string>("");
   const [forceShowInput, setForceShowInput] = useState<boolean>(false);
+  const [moreExpanded, setMoreExpanded] = useState<boolean>(false);
   const [selectorCheck, setSelectorCheck] = useState<{
     nodeKey: string;
     loading: boolean;
@@ -141,7 +144,9 @@ export const TapActionDock = memo(function TapActionDock({
     () => allNodes ?? snapshot?.nodes ?? [],
     [allNodes, snapshot?.nodes],
   );
-  const currentNodeKey = selectedNode ? `${selectedNode.index}:${selectedNode.id}:${selectedNode.text}` : "";
+  const currentNodeKey = selectedNode
+    ? `${selectedNode.index}:${selectedNode.id}:${selectedNode.text}`
+    : "";
 
   useEffect(() => {
     if (!session || !selectedNode) return;
@@ -179,27 +184,25 @@ export const TapActionDock = memo(function TapActionDock({
     "";
 
   if (!selectedNode && !ratioPoint) {
-    return (
-      // 浮在画面底部，不占布局高度；pointerEvents none 让点击照常落到画布上。
-      <View style={[s.actionHint, s.actionHintFloating]} pointerEvents="none">
-        <Feather name="mouse-pointer" size={13} color={STUDIO_COLORS.textMuted} />
-        <AppText style={s.actionHintText} numberOfLines={1}>
-          点选画面上的控件或位置即可添加步骤
-        </AppText>
-      </View>
-    );
+    return null;
   }
 
   const runLiveSync = (action: DeviceTapAction, opts: TapActionDockOptions) => {
+    const resolvedNode = opts.targetNode !== undefined ? opts.targetNode : selectedNode;
+    const resolvedRatio = opts.targetRatioPoint !== undefined ? opts.targetRatioPoint : ratioPoint;
     if (onExecuteOnDevice) {
-      void onExecuteOnDevice(action, opts);
+      void onExecuteOnDevice(action, {
+        ...opts,
+        targetNode: resolvedNode,
+        targetRatioPoint: resolvedRatio,
+      });
       return;
     }
     if (session && liveSync) {
       void executeTapActionOnDevice(session, action, {
-        node: selectedNode,
+        node: resolvedNode,
         snapshot,
-        ratioPoint: ratioPoint ?? undefined,
+        ratioPoint: resolvedRatio ?? undefined,
         inputText: opts.inputText,
         waitSec: opts.waitSec,
         swipeDir: opts.swipeDir,
@@ -213,7 +216,15 @@ export const TapActionDock = memo(function TapActionDock({
   };
 
   const trigger = (action: TapActionKind) => {
-    const opts: TapActionDockOptions = { waitSec, onMissing, inputText: inputDraft };
+    const targetNode = selectedNode;
+    const targetRatioPoint = ratioPoint;
+    const opts: TapActionDockOptions = {
+      waitSec,
+      onMissing,
+      inputText: inputDraft,
+      targetNode,
+      targetRatioPoint,
+    };
     onAddAction(action, opts);
     runLiveSync(action, opts);
   };
@@ -229,7 +240,16 @@ export const TapActionDock = memo(function TapActionDock({
   };
 
   const handleSwipeDir = (dir: SwipeDirection) => {
-    const opts: TapActionDockOptions = { waitSec, onMissing, inputText: inputDraft, swipeDir: dir };
+    const targetNode = selectedNode;
+    const targetRatioPoint = ratioPoint;
+    const opts: TapActionDockOptions = {
+      waitSec,
+      onMissing,
+      inputText: inputDraft,
+      swipeDir: dir,
+      targetNode,
+      targetRatioPoint,
+    };
     if (onInsertBlock) {
       const coords = buildSwipeCoordinates(dir, getScreenBounds(snapshot));
       onInsertBlock({
@@ -249,13 +269,21 @@ export const TapActionDock = memo(function TapActionDock({
   };
 
   const handleWaitForElement = () => {
-    if (!selectedNode) return;
+    const targetNode = selectedNode;
+    const targetRatioPoint = ratioPoint;
+    if (!targetNode) return;
     const timeoutMs = Math.max(1000, Math.round((waitSec || 5) * 1000));
-    const opts: TapActionDockOptions = { waitSec, onMissing, inputText: inputDraft };
+    const opts: TapActionDockOptions = {
+      waitSec,
+      onMissing,
+      inputText: inputDraft,
+      targetNode,
+      targetRatioPoint,
+    };
     if (onInsertBlock) {
-      const idKey = selectedNode.id.trim() ? shortId(selectedNode.id.trim()) : "";
-      const textKey = selectedNode.text.trim();
-      const descKey = selectedNode.desc.trim();
+      const idKey = targetNode.id.trim() ? shortId(targetNode.id.trim()) : "";
+      const textKey = targetNode.text.trim();
+      const descKey = targetNode.desc.trim();
       onInsertBlock({
         type: "waitForElement",
         params: {
@@ -265,13 +293,15 @@ export const TapActionDock = memo(function TapActionDock({
           timeout: timeoutMs,
         },
       });
-      onNotice?.(`已添加等待控件「${formatNodeLabel(selectedNode)}」`, "success");
+      onNotice?.(`已添加等待控件「${formatNodeLabel(targetNode)}」`, "success");
     }
     runLiveSync("waitForElement", opts);
     onClose();
   };
 
   const handleLaunchApp = () => {
+    const targetNode = selectedNode;
+    const targetRatioPoint = ratioPoint;
     if (!activePackage) {
       onNotice?.("未识别到当前 App 包名，请先读取画面或连接设备。", "warn");
       return;
@@ -281,6 +311,8 @@ export const TapActionDock = memo(function TapActionDock({
       onMissing,
       inputText: inputDraft,
       packageName: activePackage,
+      targetNode,
+      targetRatioPoint,
     };
     if (onInsertBlock) {
       onInsertBlock({
@@ -298,17 +330,24 @@ export const TapActionDock = memo(function TapActionDock({
     selectorCheck && selectorCheck.nodeKey === currentNodeKey ? selectorCheck : null;
   const checkCount = activeCheck?.result?.count ?? null;
 
+  // 默认收紧高度（约占可用画布 46% 以内），避免半屏遮挡；展开更多动作时适度放宽。
+  const compactCap = Math.max(180, Math.round(maxHeight * 0.74));
+  const scrollMaxHeight = moreExpanded
+    ? Math.max(compactCap, Math.min(maxHeight, 330))
+    : Math.min(maxHeight, compactCap);
+
   return (
     <View
       style={[
         s.actionDock,
+        local.compactDock,
         dockAtTop
           ? [s.actionDockTop, { top: topOffset }]
           : [s.actionDockBottom, { bottom: bottomOffset }],
       ]}
     >
       <ScrollView
-        style={{ maxHeight: Math.min(maxHeight, 320) }}
+        style={{ maxHeight: scrollMaxHeight }}
         nestedScrollEnabled
         showsVerticalScrollIndicator
       >
@@ -370,25 +409,6 @@ export const TapActionDock = memo(function TapActionDock({
                   <AppText style={local.parentBtnText}>选父容器</AppText>
                 </Pressable>
               ) : null}
-
-              <View style={s.dirToggle}>
-                <Pressable
-                  onPress={() => onGestureDirChange("right")}
-                  style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
-                >
-                  <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
-                    右滑切回
-                  </AppText>
-                </Pressable>
-                <Pressable
-                  onPress={() => onGestureDirChange("left")}
-                  style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
-                >
-                  <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
-                    左滑切回
-                  </AppText>
-                </Pressable>
-              </View>
               <Pressable
                 onPress={onClose}
                 accessibilityRole="button"
@@ -445,7 +465,8 @@ export const TapActionDock = memo(function TapActionDock({
             />
           ) : null}
 
-          <View style={s.actionButtonsRow}>
+          {/* 高频主动作行：最多 5 个常用动作 + 紧凑更多动作折叠入口 */}
+          <View style={local.primaryRow}>
             <StudioButton
               label="点击控件"
               variant="primary"
@@ -478,22 +499,6 @@ export const TapActionDock = memo(function TapActionDock({
                 onPress={handleWaitForElement}
               />
             ) : null}
-            {activePackage ? (
-              <StudioButton
-                label="启动当前 App"
-                variant="secondary"
-                size="sm"
-                icon="play-circle"
-                onPress={handleLaunchApp}
-              />
-            ) : null}
-            <StudioButton
-              label="慢滑浏览"
-              variant="secondary"
-              size="sm"
-              icon="clock"
-              onPress={() => trigger("browse")}
-            />
             <StudioButton
               label="安全返回"
               variant="ghost"
@@ -501,40 +506,91 @@ export const TapActionDock = memo(function TapActionDock({
               icon="arrow-left"
               onPress={() => trigger("safeBack")}
             />
-            <StudioButton
-              label="切回原 App"
-              variant="secondary"
-              size="sm"
-              icon="corner-up-left"
-              onPress={() => trigger("crossReturn")}
-            />
-            {selectedNode ? (
-              <StudioButton
-                label="设为锚点"
-                variant="ghost"
-                size="sm"
-                icon="anchor"
-                onPress={() => trigger("anchor")}
-              />
-            ) : null}
+            <Pressable
+              onPress={() => setMoreExpanded((v) => !v)}
+              style={[local.moreToggle, moreExpanded && local.moreToggleActive]}
+              accessibilityRole="button"
+              accessibilityLabel="更多动作"
+            >
+              <AppText style={[local.moreToggleText, moreExpanded && local.moreToggleTextActive]}>
+                {moreExpanded ? "收起 ▴" : "更多动作 ▾"}
+              </AppText>
+            </Pressable>
           </View>
 
-          <View style={local.swipeRow}>
-            <AppText style={s.policyLabel}>方向滑动</AppText>
-            <View style={local.swipeChips}>
-              {SWIPE_DIRS.map((item) => (
-                <Pressable
-                  key={item.dir}
-                  onPress={() => handleSwipeDir(item.dir)}
-                  style={local.swipeChip}
-                >
-                  <AppText style={local.swipeChipText}>
-                    {item.arrow} {item.label}
-                  </AppText>
-                </Pressable>
-              ))}
+          {moreExpanded ? (
+            <View style={local.moreSection}>
+              <View style={local.primaryRow}>
+                {activePackage ? (
+                  <StudioButton
+                    label="启动当前 App"
+                    variant="secondary"
+                    size="sm"
+                    icon="play-circle"
+                    onPress={handleLaunchApp}
+                  />
+                ) : null}
+                <StudioButton
+                  label="慢滑浏览"
+                  variant="secondary"
+                  size="sm"
+                  icon="clock"
+                  onPress={() => trigger("browse")}
+                />
+                <StudioButton
+                  label="切回原 App"
+                  variant="secondary"
+                  size="sm"
+                  icon="corner-up-left"
+                  onPress={() => trigger("crossReturn")}
+                />
+                {selectedNode ? (
+                  <StudioButton
+                    label="设为锚点"
+                    variant="ghost"
+                    size="sm"
+                    icon="anchor"
+                    onPress={() => trigger("anchor")}
+                  />
+                ) : null}
+                <View style={s.dirToggle}>
+                  <Pressable
+                    onPress={() => onGestureDirChange("right")}
+                    style={[s.dirBtn, gestureDir === "right" && s.dirBtnActive]}
+                  >
+                    <AppText style={[s.dirText, gestureDir === "right" && s.dirTextActive]}>
+                      右滑切回
+                    </AppText>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => onGestureDirChange("left")}
+                    style={[s.dirBtn, gestureDir === "left" && s.dirBtnActive]}
+                  >
+                    <AppText style={[s.dirText, gestureDir === "left" && s.dirTextActive]}>
+                      左滑切回
+                    </AppText>
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={local.swipeRow}>
+                <AppText style={s.policyLabel}>方向滑动</AppText>
+                <View style={local.swipeChips}>
+                  {SWIPE_DIRS.map((item) => (
+                    <Pressable
+                      key={item.dir}
+                      onPress={() => handleSwipeDir(item.dir)}
+                      style={local.swipeChip}
+                    >
+                      <AppText style={local.swipeChipText}>
+                        {item.arrow} {item.label}
+                      </AppText>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
             </View>
-          </View>
+          ) : null}
 
           {/* Compact Wait & Missing Policy Row */}
           <View style={s.policyRow}>
@@ -573,8 +629,12 @@ export const TapActionDock = memo(function TapActionDock({
 });
 
 const local = StyleSheet.create({
+  compactDock: {
+    paddingHorizontal: SPACE.sm + 2,
+    paddingVertical: SPACE.sm,
+  },
   stack: {
-    gap: SPACE.sm,
+    gap: 6,
   },
   titleWrap: {
     flex: 1,
@@ -650,6 +710,39 @@ const local = StyleSheet.create({
     color: STUDIO_COLORS.accent,
     fontWeight: "700",
   },
+  primaryRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: 6,
+  },
+  moreToggle: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+  },
+  moreToggleActive: {
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  moreToggleText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: STUDIO_COLORS.textSecondary,
+  },
+  moreToggleTextActive: {
+    color: STUDIO_COLORS.accent,
+    fontWeight: "700",
+  },
+  moreSection: {
+    gap: 6,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: STUDIO_COLORS.border,
+  },
   swipeRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -663,8 +756,8 @@ const local = StyleSheet.create({
     flexWrap: "wrap",
   },
   swipeChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
     borderRadius: RADIUS.sm,
     backgroundColor: STUDIO_COLORS.surfaceElevated,
     borderWidth: 1,

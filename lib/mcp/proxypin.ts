@@ -377,6 +377,7 @@ const SENSITIVE_PARAM_PATTERN =
   /(?:token|api[-_]?key|secret|passwd|password|session[-_]?id|^session$|^auth(?:orization)?$|^cookie$|^sign(?:ature)?$|^sig$|^pwd$|^utsk$|[_-]auth$|[_-]sign(?:ature)?$)/i;
 
 const REDACTED_PLACEHOLDER = "<请替换为有效凭证>";
+const REDACTED_HEADER_VALUE = "REDACTED_CREDENTIAL";
 
 function redactSensitiveUrl(rawUrl: string): { url: string; redactedKeys: string[] } {
   const redactedKeys: string[] = [];
@@ -530,7 +531,7 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
     if (SENSITIVE_HEADER_PATTERN.test(key)) {
       redactedHeaderNames.push(key);
       headerLines.push(
-        `    ${JSON.stringify(key)}: ${JSON.stringify(REDACTED_PLACEHOLDER)}, // 已脱敏`,
+        `    ${JSON.stringify(key)}: ${JSON.stringify(REDACTED_HEADER_VALUE)}, // 已脱敏`,
       );
     } else {
       headerLines.push(`    ${JSON.stringify(key)}: ${JSON.stringify(value)},`);
