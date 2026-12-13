@@ -8,7 +8,7 @@ import { ProxyPinConnectBar } from "@/components/studio/ProxyPinConnectBar";
 import { ProxyPinPanel } from "@/components/studio/ProxyPinPanel";
 import { AppText } from "@/components/ui/app-text";
 import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
-import type { DevicePlugins } from "@/lib/autojs/models";
+import type { Block, BlockType, DevicePlugins } from "@/lib/autojs/models";
 import type { DeviceSummary } from "@/lib/mcp/device-info";
 import { isProxypinSession } from "@/lib/mcp/proxypin";
 import type { McpSession } from "@/lib/mcp/session";
@@ -30,6 +30,7 @@ export type DeviceWorkspaceProps = {
   onPluginsRefreshingChange: (refreshing: boolean) => void;
   onNotice: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
   onUseInAi: (prompt: string) => void;
+  onInsertRequestBlock?: (block: { type: BlockType; params: Block["params"] }) => void;
 };
 
 type DeviceSubTab = "bridge" | "overview" | "proxypin";
@@ -51,6 +52,7 @@ export function DeviceWorkspace({
   onPluginsRefreshingChange,
   onNotice,
   onUseInAi,
+  onInsertRequestBlock,
 }: DeviceWorkspaceProps) {
   const [subTab, setSubTab] = useState<DeviceSubTab>("bridge");
 
@@ -214,6 +216,7 @@ export function DeviceWorkspace({
               session={effectiveProxypinSession}
               onNotice={onNotice}
               onUseInAi={onUseInAi}
+              onInsertRequestBlock={onInsertRequestBlock}
             />
           ) : (
             <View style={s.guideCard}>

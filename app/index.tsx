@@ -37,7 +37,7 @@ import {
 } from "@/lib/mcp/device-info";
 import type { McpSession } from "@/lib/mcp/session";
 import { isRecord } from "@/lib/shared/guards";
-import { findProxypinTool, parseMcpResult } from "@/lib/mcp/proxypin";
+import { summarizeTrafficWindow } from "@/lib/mcp/proxypin";
 import { formatJson } from "@/lib/shared/json";
 import { generateUniqueBlockId } from "@/lib/studio/block-editor";
 import { getScriptFilename } from "@/lib/studio/export-script";
@@ -99,6 +99,7 @@ export default function HomeScreen() {
     canUndoAi,
     lastAiDiff,
     rewriteWithAi,
+    cancelAiRewrite,
     dismissAiDiff,
   } = useProjectLibrary();
 
@@ -212,32 +213,19 @@ export default function HomeScreen() {
     setPluginRefreshSignal((value) => value + 1);
   }, []);
 
-  // 试跑后用 ProxyPin 抓包做验收：看「做任务 / 领奖」接口在这次运行窗口里有没有出现。
+  // 试跑后用 ProxyPin 通用抓包做验收：统计时间窗内新增流量与异常/风控响应。
   const observeTaskTraffic = useCallback(
-    async (sinceIso: string): Promise<number> => {
-      if (!proxypinSession) return 0;
-      const tool = findProxypinTool(proxypinSession.tools, "search_flows");
-      if (!tool) return 0;
-      let best = 0;
-      for (const keyword of ["do_task", "interact_executor", "InteractiveReward"]) {
-        try {
-          const res = await proxypinSession.client.callTool(
-            tool,
-            { keyword, limit: 50 },
-            proxypinSession.mode,
-            proxypinSession.protocolVersion,
-          );
-          const parsed = parseMcpResult(res);
-          if (!isRecord(parsed) || !Array.isArray(parsed.flows)) continue;
-          const hits = parsed.flows.filter(
-            (item) => isRecord(item) && String(item.time ?? "") >= sinceIso,
-          ).length;
-          if (hits > best) best = hits;
-        } catch {
-          // 抓包验收失败不影响试跑结果本身。
-        }
+    async (sinceIso: string) => {
+      if (!proxypinSession) return null;
+      try {
+        return await summarizeTrafficWindow(proxypinSession, sinceIso, undefined, {
+          limit: 100,
+          maxDetailChecks: 8,
+        });
+      } catch {
+        // 抓包验收失败不影响试跑结果本身。
+        return null;
       }
-      return best;
     },
     [proxypinSession],
   );
@@ -268,20 +256,28 @@ export default function HomeScreen() {
       const isErr = isRecord(result) && result.isError === true;
       const text = formatRunOutput(result);
       setDeviceRunResult({ ok: !isErr, text, elapsedMs });
-      const observed = isErr ? 0 : await observeTaskTraffic(new Date(startedAt).toISOString());
+      const trafficSummary = isErr
+        ? null
+        : await observeTaskTraffic(new Date(startedAt).toISOString());
       const base = isErr
         ? `试跑失败（${elapsedMs} ms）`
         : `已在设备试跑 ${scriptFilename}（${elapsedMs} ms）`;
-      const verify =
-        isErr || !proxypinSession
-          ? ""
-          : observed > 0
-            ? `；抓包观测到 ${observed} 次做任务请求`
-            : "；抓包未观测到做任务请求，步骤可能没生效";
-      setNotice(
-        base + verify,
-        isErr ? "error" : observed > 0 || !proxypinSession ? "success" : "warn",
-      );
+      let verify = "";
+      let tone: "success" | "warn" | "error" = isErr ? "error" : "success";
+      if (!isErr && trafficSummary) {
+        if (trafficSummary.errors.length > 0) {
+          const firstErr = trafficSummary.errors[0];
+          verify = `；抓包 ${trafficSummary.totalFlows} 条（异常/风控 ${trafficSummary.errors.length} 条：${firstErr.message}）`;
+          tone = "warn";
+        } else if (trafficSummary.businessFlows > 0) {
+          verify = `；抓包新增 ${trafficSummary.totalFlows} 条（业务接口 ${trafficSummary.businessFlows} 条）`;
+        } else if (trafficSummary.totalFlows > 0) {
+          verify = `；抓包新增 ${trafficSummary.totalFlows} 条`;
+        } else {
+          verify = "；抓包时间窗内暂无新流量";
+        }
+      }
+      setNotice(base + verify, tone);
     } catch (error) {
       if (sessionEpochRef.current !== epoch) return;
       const elapsedMs = Date.now() - startedAt;
@@ -292,15 +288,7 @@ export default function HomeScreen() {
       runningOnDeviceRef.current = false;
       setRunningOnDevice(false);
     }
-  }, [
-    mcpSession,
-    runnableScriptTool,
-    code,
-    scriptFilename,
-    setNotice,
-    observeTaskTraffic,
-    proxypinSession,
-  ]);
+  }, [mcpSession, runnableScriptTool, code, scriptFilename, setNotice, observeTaskTraffic]);
 
   const handleInsertTapBlock = useCallback(
     (block: { type: BlockType; params: Block["params"] }) => {
@@ -473,11 +461,13 @@ export default function HomeScreen() {
               onChangePrompt={setPrompt}
               rewriting={rewriting}
               onRewrite={() => void handleRewrite()}
+              onCancelRewrite={cancelAiRewrite}
               canUndoAi={canUndoAi}
               onUndoAi={undo}
               lastAiDiff={lastAiDiff}
               onDismissAiDiff={dismissAiDiff}
               deviceRunResult={deviceRunResult}
+              code={code}
               onOpenDevice={() => setPanel("device")}
               onOpenAdvancedBlocks={() => setAdvancedBlocksMode(true)}
               onNotice={setNotice}
@@ -549,6 +539,10 @@ export default function HomeScreen() {
               onPluginsRefreshingChange={setPluginsRefreshing}
               onNotice={setNotice}
               onUseInAi={handlePromptHandoff}
+              onInsertRequestBlock={(block) => {
+                handleInsertTapBlock(block);
+                setPanel("record");
+              }}
             />
           </View>
         </KeyboardAwareScrollView>
@@ -646,6 +640,7 @@ export default function HomeScreen() {
         onRunOnDevice={() => void handleRunOnDevice()}
         canRunOnDevice={canRunOnDevice}
         runningOnDevice={runningOnDevice}
+        session={mcpSession}
         diagnosticErrorCount={diagnosticErrorCount}
         diagnosticWarnCount={diagnosticWarnCount}
       />

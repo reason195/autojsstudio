@@ -18,6 +18,7 @@ import type { McpSession } from "@/lib/mcp/session";
 import {
   canReadUiTree,
   findNodeAtPoint,
+  findNodesAtPoint,
   readUiTree,
   UiTreeError,
   type UiNode,
@@ -46,6 +47,8 @@ export type TapScreenCanvasProps = {
   dockAtTop?: boolean;
   liveSync?: boolean;
   onToggleLiveSync?: (next: boolean) => void;
+  /** 外部触发的自动刷新信号（liveSync 真机执行完成后递增触发）。 */
+  refreshSignal?: number;
   onOpenDevice: () => void;
   onNotice?: (message: string, tone?: "info" | "success" | "warn" | "error") => void;
 };
@@ -66,35 +69,6 @@ const PICK_MODE_OPTIONS: { key: TapPickMode; label: string }[] = [
   { key: "ocr", label: "OCR" },
   { key: "ratio", label: "坐标" },
 ];
-
-/**
- * 收集命中坐标 (x, y) 的候选重叠控件（按命中面积从小到大排序），
- * 方便第二阶段 TapActionDock 进行重叠控件切换。
- */
-function collectHitNodesAtPoint(
-  nodes: UiNode[],
-  x: number,
-  y: number,
-  screenW: number,
-  screenH: number,
-): UiNode[] {
-  const candidates: { node: UiNode; area: number }[] = [];
-  for (const node of nodes) {
-    const w = node.bounds.right - node.bounds.left;
-    const h = node.bounds.bottom - node.bounds.top;
-    if (w <= 0 || h <= 0) continue;
-    if (w >= screenW * 0.96 && h >= screenH * 0.94 && !node.text.trim() && !node.desc.trim()) {
-      continue;
-    }
-    if (x >= node.bounds.left && x <= node.bounds.right && y >= node.bounds.top && y <= node.bounds.bottom) {
-      if (node.clickable || node.editable || node.text.trim() || node.desc.trim() || node.id.trim()) {
-        candidates.push({ node, area: w * h });
-      }
-    }
-  }
-  candidates.sort((a, b) => a.area - b.area);
-  return candidates.slice(0, 12).map((item) => item.node);
-}
 
 const LayoutBoxesOverlay = memo(function LayoutBoxesOverlay({
   boxes,
@@ -139,6 +113,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
   onCrossReturn,
   liveSync,
   onToggleLiveSync,
+  refreshSignal,
   onOpenDevice,
   onNotice,
 }: TapScreenCanvasProps) {
@@ -159,6 +134,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
   }, [effectiveLiveSync, liveSync, onToggleLiveSync]);
 
   const abortRef = useRef<AbortController | null>(null);
+  const captureSeqRef = useRef(0);
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const sessionEndpoint = session?.endpoint ?? null;
@@ -212,6 +188,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       onOpenDevice();
       return;
     }
+    const reqSeq = ++captureSeqRef.current;
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -223,6 +200,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
         visibleOnly: true,
         signal: ctrl.signal,
       });
+      if (ctrl.signal.aborted || captureSeqRef.current !== reqSeq) return;
       onSnapshotChange(next);
       onClearSelection();
       const pkg = next.window?.packageName?.trim();
@@ -231,7 +209,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       }
       onNotice?.(`已刷新画面（${next.nodes.length} 个控件）`, "success");
     } catch (err) {
-      if (ctrl.signal.aborted) return;
+      if (ctrl.signal.aborted || captureSeqRef.current !== reqSeq) return;
       const msg =
         err instanceof UiTreeError
           ? err.message
@@ -254,6 +232,16 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
     onHostPackageDetected,
     onNotice,
   ]);
+
+  const lastRefreshSignalRef = useRef<number | undefined>(refreshSignal);
+  useEffect(() => {
+    if (refreshSignal === undefined) return;
+    if (lastRefreshSignalRef.current === refreshSignal) return;
+    lastRefreshSignalRef.current = refreshSignal;
+    if (refreshSignal > 0 && session) {
+      void handleCaptureScreen();
+    }
+  }, [refreshSignal, session, handleCaptureScreen]);
 
   const currentPkg = snapshot?.window?.packageName?.trim() ?? "";
   const trimmedHostPkg = hostPackage.trim();
@@ -332,8 +320,8 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       if (pickMode === "box" || pickMode === "ocr") {
         const devX = Math.round(rx * screenW);
         const devY = Math.round(ry * screenH);
-        const hit = findNodeAtPoint(snapshot.nodes, devX, devY);
-        const hitNodes = collectHitNodesAtPoint(snapshot.nodes, devX, devY, screenW, screenH);
+        const hitNodes = findNodesAtPoint(snapshot.nodes, devX, devY).slice(0, 12);
+        const hit = hitNodes[0] ?? findNodeAtPoint(snapshot.nodes, devX, devY);
         if (!hit) {
           // 浮层已打开时点击空白区域直接关闭；未选中时才按比例坐标点兜底。
           if (selectedNode || ratioPoint) {
@@ -345,7 +333,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
         }
         onSelectPoint(hit.index, [rx, ry], hitNodes);
       } else {
-        onSelectPoint(null, [rx, ry]);
+        onSelectPoint(null, [rx, ry], []);
       }
     },
     [
