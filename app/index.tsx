@@ -104,6 +104,7 @@ export default function HomeScreen() {
 
   const [panel, setPanel] = useState<Panel>("record");
   const [advancedBlocksMode, setAdvancedBlocksMode] = useState(false);
+  const isZeroScrollRecord = panel === "record" && !advancedBlocksMode;
   const [prompt, setPrompt] = useState("");
   const [guards, setGuards] = useState<StudioGuards>(DEFAULT_STUDIO_GUARDS);
   const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
@@ -352,6 +353,7 @@ export default function HomeScreen() {
                 accessibilityLabel="撤销"
                 disabled={!canUndo}
                 onPress={undo}
+                style={s.headerIconBtn}
               />
               <StudioButton
                 variant="ghost"
@@ -360,6 +362,7 @@ export default function HomeScreen() {
                 accessibilityLabel="重做"
                 disabled={!canRedo}
                 onPress={redo}
+                style={s.headerIconBtn}
               />
             </View>
           ) : null}
@@ -387,6 +390,7 @@ export default function HomeScreen() {
             icon="code"
             accessibilityLabel="查看或导出脚本"
             onPress={() => setExportVisible(true)}
+            style={s.headerIconBtn}
           />
 
           <StudioButton
@@ -396,6 +400,7 @@ export default function HomeScreen() {
             icon={canRunOnDevice ? "play" : "smartphone"}
             loading={runningOnDevice}
             onPress={() => void handleRunOnDevice()}
+            style={s.headerRunBtn}
           />
 
           <StudioButton
@@ -404,12 +409,16 @@ export default function HomeScreen() {
             icon="settings"
             accessibilityLabel="AI 服务设置"
             onPress={() => setAiSettingsVisible(true)}
+            style={s.headerIconBtn}
           />
         </View>
       </View>
 
       {notice ? (
-        <View style={[s.toastWrap, { bottom: 52 + insets.bottom }]} pointerEvents="box-none">
+        <View
+          style={[s.toastWrap, { bottom: LAYOUT.dockHeight + insets.bottom + 4 }]}
+          pointerEvents="box-none"
+        >
           <ToastBanner
             message={notice}
             tone={noticeTone}
@@ -451,66 +460,68 @@ export default function HomeScreen() {
           </View>
         ) : null}
 
+        {isZeroScrollRecord ? (
+          <View style={s.zeroScrollViewport}>
+            <TapRecordWorkspace
+              project={project}
+              session={mcpSession}
+              guards={guards}
+              onChangeGuards={setGuards}
+              onInsertBlock={handleInsertTapBlock}
+              onChangeProject={updateActiveProject}
+              prompt={prompt}
+              onChangePrompt={setPrompt}
+              rewriting={rewriting}
+              onRewrite={() => void handleRewrite()}
+              canUndoAi={canUndoAi}
+              onUndoAi={undo}
+              lastAiDiff={lastAiDiff}
+              onDismissAiDiff={dismissAiDiff}
+              deviceRunResult={deviceRunResult}
+              onOpenDevice={() => setPanel("device")}
+              onOpenAdvancedBlocks={() => setAdvancedBlocksMode(true)}
+              onNotice={setNotice}
+            />
+          </View>
+        ) : null}
+
         <KeyboardAwareScrollView
-          style={s.scroll}
+          style={isZeroScrollRecord ? s.hidden : s.scroll}
           contentContainerStyle={[s.content, isWide && s.contentWide]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
           <View style={[s.inner, isWide && s.innerWide]}>
-            {panel === "record" ? (
-              advancedBlocksMode ? (
-                <View style={s.advWrap}>
-                  <View style={s.advBackBar}>
-                    <StudioButton
-                      label="返回零代码点选模式"
-                      variant="secondary"
-                      size="sm"
-                      icon="arrow-left"
-                      onPress={() => setAdvancedBlocksMode(false)}
-                    />
-                  </View>
-                  <BlockEditorSection
-                    project={project}
-                    code={code}
-                    blockRanges={blockRanges}
-                    focusedBlockId={focusedBlockId}
-                    onSelectBlock={setFocusedBlockId}
-                    onChangeProject={updateActiveProject}
-                    onOpenExport={() => setExportVisible(true)}
-                    canUndo={canUndo}
-                    canRedo={canRedo}
-                    onUndo={undo}
-                    onRedo={redo}
-                    canRunOnDevice={canRunOnDevice}
-                    runningOnDevice={runningOnDevice}
-                    onRunOnDevice={() => void handleRunOnDevice()}
-                    deviceRunResult={deviceRunResult}
-                    hasErrorDiagnostics={diagnosticErrorCount > 0}
+            {panel === "record" && advancedBlocksMode ? (
+              <View style={s.advWrap}>
+                <View style={s.advBackBar}>
+                  <StudioButton
+                    label="返回零代码点选模式"
+                    variant="secondary"
+                    size="sm"
+                    icon="arrow-left"
+                    onPress={() => setAdvancedBlocksMode(false)}
                   />
                 </View>
-              ) : (
-                <TapRecordWorkspace
+                <BlockEditorSection
                   project={project}
-                  session={mcpSession}
-                  guards={guards}
-                  onChangeGuards={setGuards}
-                  onInsertBlock={handleInsertTapBlock}
+                  code={code}
+                  blockRanges={blockRanges}
+                  focusedBlockId={focusedBlockId}
+                  onSelectBlock={setFocusedBlockId}
                   onChangeProject={updateActiveProject}
-                  prompt={prompt}
-                  onChangePrompt={setPrompt}
-                  rewriting={rewriting}
-                  onRewrite={() => void handleRewrite()}
-                  canUndoAi={canUndoAi}
-                  onUndoAi={undo}
-                  lastAiDiff={lastAiDiff}
-                  onDismissAiDiff={dismissAiDiff}
+                  onOpenExport={() => setExportVisible(true)}
+                  canUndo={canUndo}
+                  canRedo={canRedo}
+                  onUndo={undo}
+                  onRedo={redo}
+                  canRunOnDevice={canRunOnDevice}
+                  runningOnDevice={runningOnDevice}
+                  onRunOnDevice={() => void handleRunOnDevice()}
                   deviceRunResult={deviceRunResult}
-                  onOpenDevice={() => setPanel("device")}
-                  onOpenAdvancedBlocks={() => setAdvancedBlocksMode(true)}
-                  onNotice={setNotice}
+                  hasErrorDiagnostics={diagnosticErrorCount > 0}
                 />
-              )
+              </View>
             ) : null}
 
             <AiAgentSection
@@ -544,7 +555,7 @@ export default function HomeScreen() {
       </View>
 
       {!isWide && keyboardHeight === 0 ? (
-        <View style={[s.dock, { paddingBottom: Math.max(4, insets.bottom + 2) }]}>
+        <View style={[s.dock, { paddingBottom: insets.bottom }]}>
           {NAV_ITEMS.map((item) => {
             const active = panel === item.key;
             return (
@@ -560,7 +571,7 @@ export default function HomeScreen() {
                 />
                 <Feather
                   name={item.icon}
-                  size={17}
+                  size={16}
                   color={active ? STUDIO_COLORS.accent : STUDIO_COLORS.textSecondary}
                 />
                 <AppText style={[s.dockLabel, active && s.navLabelActive]} numberOfLines={1}>
@@ -652,12 +663,12 @@ const s = StyleSheet.create({
     backgroundColor: STUDIO_COLORS.bg,
   },
   header: {
+    height: LAYOUT.headerHeight,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: SPACE.sm,
-    paddingHorizontal: SPACE.md,
-    paddingVertical: 5,
+    gap: SPACE.xs + 2,
+    paddingHorizontal: SPACE.sm + 2,
     backgroundColor: STUDIO_COLORS.surface,
     borderBottomWidth: 1,
     borderBottomColor: STUDIO_COLORS.border,
@@ -674,10 +685,10 @@ const s = StyleSheet.create({
   projectPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.md,
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: RADIUS.sm,
     backgroundColor: STUDIO_COLORS.surfaceElevated,
     maxWidth: 210,
     // 窄屏时先压缩胶囊，别把撤销/重做挤到「提醒」徽标下面去。
@@ -713,6 +724,19 @@ const s = StyleSheet.create({
     alignItems: "center",
     gap: 4,
     flexShrink: 0,
+  },
+  headerIconBtn: {
+    minHeight: 30,
+    height: 30,
+    width: 30,
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+  },
+  headerRunBtn: {
+    minHeight: 30,
+    height: 30,
+    paddingHorizontal: 10,
+    paddingVertical: 0,
   },
   // 悬浮 toast：绝对定位盖在内容上方，不再把页面往下顶、吃掉可视面积
   toastWrap: {
@@ -777,6 +801,14 @@ const s = StyleSheet.create({
     color: STUDIO_COLORS.accent,
     fontWeight: "700",
   },
+  zeroScrollViewport: {
+    flex: 1,
+    minHeight: 0,
+    minWidth: 0,
+  },
+  hidden: {
+    display: "none",
+  },
   scroll: {
     flex: 1,
   },
@@ -807,20 +839,19 @@ const s = StyleSheet.create({
     backgroundColor: STUDIO_COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: STUDIO_COLORS.border,
-    paddingTop: 3,
     paddingHorizontal: SPACE.sm,
   },
   dockItem: {
     flex: 1,
+    height: LAYOUT.dockHeight - 1,
     alignItems: "center",
     justifyContent: "center",
     gap: 2,
-    paddingVertical: 2,
     position: "relative",
   },
   dockIndicator: {
     position: "absolute",
-    top: -3,
+    top: 0,
     width: 24,
     height: 2,
     borderRadius: 2,
