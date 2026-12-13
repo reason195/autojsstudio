@@ -27,7 +27,7 @@ import { StudioButton } from "@/components/ui/studio-button";
 import { ToastBanner } from "@/components/ui/toast-banner";
 import { LAYOUT, RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import { useProjectLibrary } from "@/hooks/use-project-library";
-import { generateCodeWithMap } from "@/lib/autojs/codegen";
+import { generateCodeWithMap, offsetBlockLineRanges } from "@/lib/autojs/codegen";
 import { diagnoseScript } from "@/lib/autojs/diagnose";
 import {
   emptyPlugins,
@@ -51,7 +51,7 @@ import { generateUniqueBlockId } from "@/lib/studio/block-editor";
 import { getScriptFilename } from "@/lib/studio/export-script";
 import {
   DEFAULT_STUDIO_GUARDS,
-  wrapScriptWithGuards,
+  wrapScriptWithGuardsWithOffset,
   type StudioGuards,
 } from "@/lib/studio/tap-builder";
 
@@ -150,8 +150,18 @@ export default function HomeScreen() {
   const sessionEpochRef = useRef(0);
 
   const scriptFilename = useMemo(() => getScriptFilename(project), [project]);
-  const { code: rawCode, blockRanges } = useMemo(() => generateCodeWithMap(project), [project]);
-  const code = useMemo(() => wrapScriptWithGuards(rawCode, guards), [rawCode, guards]);
+  const { code: rawCode, blockRanges: rawBlockRanges } = useMemo(
+    () => generateCodeWithMap(project),
+    [project],
+  );
+  const { code, lineOffset: guardLineOffset } = useMemo(
+    () => wrapScriptWithGuardsWithOffset(rawCode, guards),
+    [rawCode, guards],
+  );
+  const displayBlockRanges = useMemo(
+    () => offsetBlockLineRanges(rawBlockRanges, guardLineOffset),
+    [rawBlockRanges, guardLineOffset],
+  );
 
   const diagnostics = useMemo(() => diagnoseScript(rawCode, plugins), [rawCode, plugins]);
   const diagnosticErrorCount = useMemo(
@@ -516,7 +526,7 @@ export default function HomeScreen() {
                 <BlockEditorSection
                   project={project}
                   code={code}
-                  blockRanges={blockRanges}
+                  blockRanges={displayBlockRanges}
                   focusedBlockId={focusedBlockId}
                   onSelectBlock={setFocusedBlockId}
                   onChangeProject={updateActiveProject}
@@ -607,7 +617,7 @@ export default function HomeScreen() {
         <DiagnosePanel
           diagnostics={diagnostics}
           code={rawCode}
-          blockRanges={blockRanges}
+          blockRanges={rawBlockRanges}
           project={project}
           bridgeReady={bridgeReady}
           pluginsRefreshing={pluginsRefreshing}

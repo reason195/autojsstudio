@@ -102,10 +102,14 @@ export function extractInlineBlockFields(block: Block): InlineBlockFields {
     case "clickSelector":
     case "waitForElement":
       return {
-        waitSec: Math.max(0, Math.round(Number(p.timeout ?? (block.type === "waitForElement" ? 5000 : 3000)) / 1000)),
+        waitSec: Math.max(
+          0,
+          Math.round(Number(p.timeout ?? (block.type === "waitForElement" ? 5000 : 3000)) / 1000),
+        ),
         waitLabel: "查找超时",
         targetText: String(p.text ?? p.desc ?? p.id ?? ""),
-        targetLabel: p.text !== undefined || (!p.desc && !p.id) ? "目标文本" : p.desc ? "控件描述" : "控件 ID",
+        targetLabel:
+          p.text !== undefined || (!p.desc && !p.id) ? "目标文本" : p.desc ? "控件描述" : "控件 ID",
       };
     case "inputText":
       return {
@@ -282,13 +286,22 @@ export function applyInlineBlockEdit(
     } else if (firstLine.startsWith("// [TAP:ocrClick]")) {
       if (patch.targetText !== undefined) {
         code = code
-          .replace(/(__smartTapImage\()("(?:\\.|[^"\\])*")/, `$1${JSON.stringify(patch.targetText)}`)
-          .replace(/(\/\/ \[TAP:ocrClick\]\s*找字点击「)[^」]*(」)/, `$1${patch.targetText || "区域"}$2`);
+          .replace(
+            /(__smartTapImage\()("(?:\\.|[^"\\])*")/,
+            `$1${JSON.stringify(patch.targetText)}`,
+          )
+          .replace(
+            /(\/\/ \[TAP:ocrClick\]\s*找字点击「)[^」]*(」)/,
+            `$1${patch.targetText || "区域"}$2`,
+          );
       }
       if (patch.waitSec !== undefined) {
         const ms = Math.max(0, Math.round(patch.waitSec * 1000));
         if (/sleep\(\d+\);/.test(code)) {
-          code = ms > 0 ? code.replace(/sleep\(\d+\);/, `sleep(${ms});`) : code.replace(/\nsleep\(\d+\);/, "");
+          code =
+            ms > 0
+              ? code.replace(/sleep\(\d+\);/, `sleep(${ms});`)
+              : code.replace(/\nsleep\(\d+\);/, "");
         } else if (ms > 0) {
           code = `${code}\nsleep(${ms});`;
         }
@@ -303,7 +316,10 @@ export function applyInlineBlockEdit(
       if (patch.waitSec !== undefined) {
         const ms = Math.max(0, Math.round(patch.waitSec * 1000));
         if (/sleep\(\d+\);/.test(code)) {
-          code = ms > 0 ? code.replace(/sleep\(\d+\);/, `sleep(${ms});`) : code.replace(/\nsleep\(\d+\);/, "");
+          code =
+            ms > 0
+              ? code.replace(/sleep\(\d+\);/, `sleep(${ms});`)
+              : code.replace(/\nsleep\(\d+\);/, "");
         } else if (ms > 0) {
           code = `${code}\nsleep(${ms});`;
         }
@@ -334,10 +350,7 @@ export function applyInlineBlockEdit(
           patch.onMissing === "pause"
             ? `    toastLog(${JSON.stringify(`未找到「${label}」，请手动处理后继续`)}); sleep(8000);`
             : `    // 未找到时跳过继续`;
-        code = code.replace(
-          /(\} else \{\n)[^\n]*(\n\s*\})/,
-          `$1${nextMissingLine}$2`,
-        );
+        code = code.replace(/(\} else \{\n)[^\n]*(\n\s*\})/, `$1${nextMissingLine}$2`);
       }
       if (patch.waitSec !== undefined) {
         const ms = Math.max(0, Math.round(patch.waitSec * 1000));
@@ -345,20 +358,17 @@ export function applyInlineBlockEdit(
           if (/__clickByBounds\(__el\);\n\s*sleep\(\d+\);/.test(code)) {
             code =
               ms > 0
-                ? code.replace(
-                    /(__clickByBounds\(__el\);\n\s*)sleep\(\d+\);/,
-                    `$1sleep(${ms});`,
-                  )
+                ? code.replace(/(__clickByBounds\(__el\);\n\s*)sleep\(\d+\);/, `$1sleep(${ms});`)
                 : code.replace(/(__clickByBounds\(__el\);)\n\s*sleep\(\d+\);/, "$1");
           } else if (ms > 0) {
-            code = code.replace(
-              /(__clickByBounds\(__el\);)/,
-              `$1\n    sleep(${ms});`,
-            );
+            code = code.replace(/(__clickByBounds\(__el\);)/, `$1\n    sleep(${ms});`);
           }
         } else if (/click\(__rx\(/.test(code)) {
           if (/sleep\(\d+\);/.test(code)) {
-            code = ms > 0 ? code.replace(/sleep\(\d+\);/, `sleep(${ms});`) : code.replace(/\nsleep\(\d+\);/, "");
+            code =
+              ms > 0
+                ? code.replace(/sleep\(\d+\);/, `sleep(${ms});`)
+                : code.replace(/\nsleep\(\d+\);/, "");
           } else if (ms > 0) {
             code = `${code}\nsleep(${ms});`;
           }
@@ -403,7 +413,9 @@ export const TapStepsPane = memo(function TapStepsPane({
 }: TapStepsPaneProps) {
   const [aiExpanded, setAiExpanded] = useState(false);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
-  const [textDrafts, setTextDrafts] = useState<Record<string, { target?: string; input?: string }>>({});
+  const [textDrafts, setTextDrafts] = useState<Record<string, { target?: string; input?: string }>>(
+    {},
+  );
   const [runningBlockId, setRunningBlockId] = useState<string | null>(null);
   const [internalSaving, setInternalSaving] = useState(false);
 
@@ -718,10 +730,10 @@ export const TapStepsPane = memo(function TapStepsPane({
 
                 {selected ? (
                   <View style={local.expandedBody}>
-                    {(fields.waitSec !== undefined ||
-                      fields.onMissing !== undefined ||
-                      fields.targetText !== undefined ||
-                      fields.inputText !== undefined) ? (
+                    {fields.waitSec !== undefined ||
+                    fields.onMissing !== undefined ||
+                    fields.targetText !== undefined ||
+                    fields.inputText !== undefined ? (
                       <View style={local.inlineEditBox}>
                         {fields.waitSec !== undefined ? (
                           <View style={local.inlineRow}>
@@ -839,9 +851,7 @@ export const TapStepsPane = memo(function TapStepsPane({
                                   label="应用"
                                   variant="primary"
                                   size="sm"
-                                  onPress={() =>
-                                    handleInlinePatch(block, { inputText: inputVal })
-                                  }
+                                  onPress={() => handleInlinePatch(block, { inputText: inputVal })}
                                 />
                               ) : null}
                             </View>

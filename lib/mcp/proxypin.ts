@@ -612,9 +612,10 @@ export function generateAutoJsHttpSnippet(detail: ProxyPinFlowDetail | ProxypinF
   ].join("\n");
 }
 
-export function buildAutoJsHttpRequestBlock(
-  detail: ProxyPinFlowDetail | ProxypinFlow,
-): { type: BlockType; params: NonNullable<Block["params"]> } {
+export function buildAutoJsHttpRequestBlock(detail: ProxyPinFlowDetail | ProxypinFlow): {
+  type: BlockType;
+  params: NonNullable<Block["params"]>;
+} {
   const { method, url } = extractRequestParts(detail);
   const { url: safeUrl } = redactSensitiveUrl(url);
   const headerComment = `// [TAP:httpRequest] ${method} ${safeUrl || "HTTP 请求"}`;
@@ -689,7 +690,15 @@ export type TrafficWindowSummary = {
 
 const RISK_RESPONSE_RE = /活动太火爆|风控|频繁|限流|验证码|risk|rate.?limit|captcha|blocked/i;
 const BIZ_CODE_KEYS = ["code", "errCode", "errorCode", "retCode", "errno"] as const;
-const BIZ_MSG_KEYS = ["msg", "message", "errMsg", "errorMsg", "subMsg", "echo", "retMessage"] as const;
+const BIZ_MSG_KEYS = [
+  "msg",
+  "message",
+  "errMsg",
+  "errorMsg",
+  "subMsg",
+  "echo",
+  "retMessage",
+] as const;
 const OK_CODE_STRINGS = new Set(["0", "200", "0000", "ok", "success", "true"]);
 
 export function inspectResponseBusinessError(
@@ -768,7 +777,11 @@ export function inspectResponseBusinessError(
       ...(bizCode !== undefined ? { bizCode } : {}),
       message:
         msg ||
-        (bizCode !== undefined ? `业务错误码 ${bizCode}` : isRisk ? "疑似风控/限流响应" : "业务返回失败"),
+        (bizCode !== undefined
+          ? `业务错误码 ${bizCode}`
+          : isRisk
+            ? "疑似风控/限流响应"
+            : "业务返回失败"),
       kind: isRisk ? "risk_keyword" : "biz_code",
     };
   }
@@ -777,7 +790,10 @@ export function inspectResponseBusinessError(
 }
 
 function parseFlowTimestampMs(flow: ProxypinFlow): number | null {
-  const candidates = [flow.time, pickString(flow.raw, ["createdAt", "timestamp", "startTime", "time"])];
+  const candidates = [
+    flow.time,
+    pickString(flow.raw, ["createdAt", "timestamp", "startTime", "time"]),
+  ];
   for (const raw of candidates) {
     if (!raw) continue;
     const asNum = Number(raw);

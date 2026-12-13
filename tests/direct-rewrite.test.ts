@@ -91,6 +91,75 @@ describe("direct AI project rewrite", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("rewrites recorded projects by locking rawJs steps and restoring them verbatim", async () => {
+    mocks.getDefaultAiServiceCredentials.mockResolvedValue(defaultCredentials);
+    const recorded: Project = {
+      ...baseProject,
+      root: [
+        { id: "w1", type: "waitForAccessibility" },
+        {
+          id: "tap-1",
+          type: "rawJs",
+          params: { code: "// [TAP:click] 点击「签到」\n__clickRatioFallback(0.5, 0.5);" },
+        },
+        {
+          id: "input-1",
+          type: "inputText",
+          params: {
+            id: "input",
+            text: "abc",
+            value: "abc",
+            timeout: 3000,
+            onMissing: "skip",
+          },
+        },
+      ],
+    };
+
+    let sentUserContent = "";
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const requestBody = JSON.parse(String(init?.body)) as {
+        messages: { content: string }[];
+      };
+      sentUserContent = requestBody.messages[1].content;
+      const userContent = JSON.parse(sentUserContent) as {
+        currentProject: Project;
+      };
+      const rewritten = {
+        ...userContent.currentProject,
+        root: [
+          ...userContent.currentProject.root,
+          { id: "extra-sleep", type: "sleep", params: { ms: 500 } },
+        ],
+      };
+      return new Response(
+        JSON.stringify({
+          choices: [
+            { message: { content: JSON.stringify({ project: rewritten, summary: "新增等待" }) } },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await rewriteProjectWithUserConfig({
+      prompt: "在末尾加 0.5 秒等待",
+      project: recorded,
+    });
+
+    expect(sentUserContent).not.toContain("__clickRatioFallback");
+    expect(sentUserContent).toContain("[锁定步骤]");
+    expect(result.project.root).toHaveLength(4);
+    expect(result.project.root[1]).toEqual(recorded.root[1]);
+    expect(result.project.root[2]).toEqual(recorded.root[2]);
+    expect(result.project.root[3]).toEqual({
+      id: "extra-sleep",
+      type: "sleep",
+      params: { ms: 500 },
+    });
+  });
+
   it("rejects AI responses that tamper with project id", async () => {
     mocks.getDefaultAiServiceCredentials.mockResolvedValue(defaultCredentials);
     vi.stubGlobal(

@@ -260,7 +260,9 @@ describe("device-actions", () => {
     expect(halfUp.y1 - halfUp.y2).toBe(Math.round(2400 * 0.72) - Math.round(2400 * 0.28));
 
     const snap = makeSnapshot([makeNode()]);
-    const { session, calls } = makeSession(["ui_swipe"], () => ({ structuredContent: { ok: true } }));
+    const { session, calls } = makeSession(["ui_swipe"], () => ({
+      structuredContent: { ok: true },
+    }));
 
     await executeTapActionOnDevice(session, "swipeDir", {
       snapshot: snap,
@@ -393,7 +395,10 @@ describe("device-actions", () => {
       structuredContent: { ok: true },
     }));
 
-    const cardClick = await executeTapActionOnDevice(session, "click", { node: rowCard, snapshot: snap });
+    const cardClick = await executeTapActionOnDevice(session, "click", {
+      node: rowCard,
+      snapshot: snap,
+    });
     const webTabClick = await executeTapActionOnDevice(session, "click", {
       node: uniqueWebBtn,
       snapshot: snap,

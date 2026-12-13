@@ -390,10 +390,7 @@ function isImageTruthyCheck(test: unknown, name: string, refs: Set<number>): boo
   ) {
     return true;
   }
-  if (
-    test.type === "BinaryExpression" &&
-    (test.operator === "!=" || test.operator === "!==")
-  ) {
+  if (test.type === "BinaryExpression" && (test.operator === "!=" || test.operator === "!==")) {
     const isNullish = (node: unknown) =>
       isNode(node) &&
       ((node.type === "Literal" && node.value === null) ||
@@ -412,11 +409,7 @@ function statementEnsuresRelease(node: JsNode, name: string, refs: Set<number>):
   if (node.type === "BlockStatement" && Array.isArray(node.body))
     return blockEnsuresRelease(node.body as JsNode[], name, refs);
   if (node.type === "IfStatement") {
-    if (
-      isNode(node.consequent) &&
-      !node.alternate &&
-      isImageTruthyCheck(node.test, name, refs)
-    ) {
+    if (isNode(node.consequent) && !node.alternate && isImageTruthyCheck(node.test, name, refs)) {
       return statementEnsuresRelease(node.consequent, name, refs);
     }
     return (

@@ -287,7 +287,9 @@ describe("ProxyPin MCP helpers", () => {
     expect(full.errors.some((e) => e.httpStatus === 500)).toBe(true);
 
     // 京东预设关键词过滤
-    const jdOnly = await summarizeTrafficWindow(session, sinceIso, [...JD_DEFAULT_TRAFFIC_KEYWORDS]);
+    const jdOnly = await summarizeTrafficWindow(session, sinceIso, [
+      ...JD_DEFAULT_TRAFFIC_KEYWORDS,
+    ]);
     expect(jdOnly.totalFlows).toBe(4);
     expect(jdOnly.matchedFlows).toBe(2);
     expect(jdOnly.errors).toHaveLength(1);

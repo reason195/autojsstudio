@@ -337,8 +337,7 @@ export function resolveEffectiveClickTarget(
   };
 }
 
-export const TASK_ENTRY_TEXT_RE =
-  /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与/;
+export const TASK_ENTRY_TEXT_RE = /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与/;
 
 const ROW_ACTION_BTN_RE =
   /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与|去领取|去使用|去购买/;
@@ -407,12 +406,12 @@ export function detectLandingContext(
   );
   const recentTaskJump = Boolean(
     pendingTaskClick &&
-      pendingTaskClick.isTaskEntry &&
-      Date.now() - pendingTaskClick.clickedAt < 18_000 &&
-      ((curAct && pendingTaskClick.prevActivity && curAct !== pendingTaskClick.prevActivity) ||
-        (curPkg && pendingTaskClick.prevPkg && curPkg !== pendingTaskClick.prevPkg) ||
-        signatureChanged ||
-        hasCountdownToken),
+    pendingTaskClick.isTaskEntry &&
+    Date.now() - pendingTaskClick.clickedAt < 18_000 &&
+    ((curAct && pendingTaskClick.prevActivity && curAct !== pendingTaskClick.prevActivity) ||
+      (curPkg && pendingTaskClick.prevPkg && curPkg !== pendingTaskClick.prevPkg) ||
+      signatureChanged ||
+      hasCountdownToken),
   );
 
   if (hasCountdownToken) {
@@ -472,10 +471,7 @@ export function buildSelectorExprForNode(node: UiNode, allNodes: UiNode[]): stri
   return "";
 }
 
-function resolveBrowseKeywords(
-  options: BuildTapBlockOptions,
-  resolvedHostPkg: string,
-): string[] {
+function resolveBrowseKeywords(options: BuildTapBlockOptions, resolvedHostPkg: string): string[] {
   const custom = (options.stopKeywords ?? []).map((item) => item.trim()).filter(Boolean);
   if (custom.length > 0) return custom;
   if (
@@ -685,9 +681,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
     ? computeNodeRatio(effectiveNode, snapshot?.screen)
     : [rxVal, ryVal];
   const [erx, ery] = effectiveRatio;
-  const effectiveLabel = effectiveNode
-    ? formatNodeSemanticLabel(effectiveNode, allNodes)
-    : label;
+  const effectiveLabel = effectiveNode ? formatNodeSemanticLabel(effectiveNode, allNodes) : label;
   const clickTitle =
     rowAnchor && effectiveLabel && rowAnchor !== effectiveLabel
       ? `${rowAnchor} · ${effectiveLabel}`
@@ -720,9 +714,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
     ? (proposeSelectors(effectiveNode, allNodes)[0]?.localCount ?? 1)
     : 1;
   const useNearAnchor = Boolean(
-    effectiveNode &&
-      rowAnchor &&
-      (resolved?.redirectedFromParent || primaryLocalCount > 1),
+    effectiveNode && rowAnchor && (resolved?.redirectedFromParent || primaryLocalCount > 1),
   );
   const primaryFind = useNearAnchor
     ? `__findNearAnchor(textContains(${JSON.stringify(rowAnchor)}), ${expr}, 160, ${findTimeout})`
@@ -749,8 +741,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
     `  var __el = null;`,
     `  try { __el = ${primaryFind}; } catch (e) {}`,
     ...uniqueFallbacks.map(
-      (item) =>
-        `  if (!__el) { try { __el = __findVisibleOne(${item}, 1200); } catch (e) {} }`,
+      (item) => `  if (!__el) { try { __el = __findVisibleOne(${item}, 1200); } catch (e) {} }`,
     ),
     `  if (__el) {`,
     `    if (!__clickByBounds(__el)) __clickRatioFallback(${erx}, ${ery});`,
@@ -830,7 +821,9 @@ export function buildHttpRequestBlock(options: BuildHttpRequestBlockOptions): {
         ) {
           try {
             const safeJson = redactJsonValue(JSON.parse(trimmed));
-            optLines.push(`      contentType: ${JSON.stringify(contentType || "application/json")},`);
+            optLines.push(
+              `      contentType: ${JSON.stringify(contentType || "application/json")},`,
+            );
             optLines.push(
               `      body: JSON.stringify(${JSON.stringify(safeJson, null, 2).replace(/\n/g, "\n      ")}),`,
             );
@@ -1007,17 +1000,23 @@ export function describeBlockHuman(block: Block): {
   };
 }
 
+export type GuardedScript = {
+  code: string;
+  /** Number of helper lines inserted before the original script. */
+  lineOffset: number;
+};
+
 /**
  * Prepends lightweight runtime helper functions only when the generated code actually references
  * Studio tap helpers. Keeps existing non-tap projects completely untouched.
  */
-export function wrapScriptWithGuards(code: string, guards: StudioGuards): string {
+export function wrapScriptWithGuardsWithOffset(code: string, guards: StudioGuards): GuardedScript {
   const needsHelpers =
     /__rx\(|__ry\(|__clickByBounds\(|__clickRatioFallback\(|__findVisibleOne\(|__findNearAnchor\(|__isInScreen\(|__waitAndReturn\(|__waitCountdown\(|__hasActiveCountdown\(|__smartTapImage\(|__safeScrollUp\(|__swipeDir\(|__guardCheck\(|__safeBackToAnchor\(|__matchesAnchor\(|__hasAnyText\(|__anchorExpr\b/.test(
       code,
     );
 
-  if (!needsHelpers) return code;
+  if (!needsHelpers) return { code, lineOffset: 0 };
 
   const helperLines: string[] = [
     "// === Studio 自动注入防翻车运行时助手 ===",
@@ -1310,7 +1309,7 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "      }",
     "      var ch = raw.charAt(pos);",
     "      var arg = null;",
-    '      if (ch === \'"\' || ch === "\'") {',
+    "      if (ch === '\"' || ch === \"'\") {",
     "        var quote = ch;",
     "        var start = pos;",
     "        pos++;",
@@ -1322,7 +1321,7 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "          pos++;",
     "        }",
     "        var token = raw.slice(start, pos);",
-    '        if (quote === \'"\') arg = JSON.parse(token);',
+    "        if (quote === '\"') arg = JSON.parse(token);",
     '        else arg = token.slice(1, -1).replace(/\\\\(.)/g, "$1");',
     '      } else if (ch === "/") {',
     "        pos++;",
@@ -1469,9 +1468,14 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
   );
 
   const strictMatch = code.match(/^("use strict";\r?\n+)/);
+  const lineOffset = helperLines.length;
   if (strictMatch) {
     const rest = code.slice(strictMatch[0].length);
-    return `${strictMatch[0]}${helperLines.join("\n")}\n${rest}`;
+    return { code: `${strictMatch[0]}${helperLines.join("\n")}\n${rest}`, lineOffset };
   }
-  return `${helperLines.join("\n")}\n${code}`;
+  return { code: `${helperLines.join("\n")}\n${code}`, lineOffset };
+}
+
+export function wrapScriptWithGuards(code: string, guards: StudioGuards): string {
+  return wrapScriptWithGuardsWithOffset(code, guards).code;
 }

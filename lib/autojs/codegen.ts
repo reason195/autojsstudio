@@ -36,12 +36,7 @@ const ACCESSIBILITY_BLOCK_TYPES = new Set([
   "barcodeDetectAll",
 ]);
 
-const SCREEN_CAPTURE_BLOCK_TYPES = new Set([
-  "ocr",
-  "findColor",
-  "findMultiColors",
-  "yoloDetect",
-]);
+const SCREEN_CAPTURE_BLOCK_TYPES = new Set(["ocr", "findColor", "findMultiColors", "yoloDetect"]);
 
 const RAW_ACCESSIBILITY_RE =
   /\b(?:text|textContains|textMatches|desc|descContains|descMatches|id|idMatches|click|longClick|swipe|gesture|back|home|setText|currentPackage|images\.captureScreen|captureScreen)\s*\(|__(?:guardCheck|clickByBounds|safeBackToAnchor|waitAndReturn|safeScrollUp|swipeDir|smartTapImage|matchesAnchor|clickRatioFallback)\b/;
@@ -365,7 +360,10 @@ function renderBlockLines(
         pushText,
         `${pad}  `,
         id,
-        [`const detections_${id} = detector_${id}.detect(image_${id});`, `console.log(detections_${id});`],
+        [
+          `const detections_${id} = detector_${id}.detect(image_${id});`,
+          `console.log(detections_${id});`,
+        ],
         "YOLO 截图返回空图像，已跳过检测",
       );
       pushText(`${pad}} finally {\n${pad}  detector_${id}.close();\n${pad}}`);
@@ -497,11 +495,7 @@ export function generateCodeWithMap(project: Project): CodegenWithMapResult {
     lines.push("");
   }
 
-  lines.push(
-    caps.needsAsyncMain
-      ? "main().catch((error) => console.error(error));"
-      : "main();",
-  );
+  lines.push(caps.needsAsyncMain ? "main().catch((error) => console.error(error));" : "main();");
   lines.push("");
 
   return {
@@ -512,4 +506,23 @@ export function generateCodeWithMap(project: Project): CodegenWithMapResult {
 
 export function generateCode(project: Project): string {
   return generateCodeWithMap(project).code;
+}
+
+/**
+ * Shifts mapped block ranges to the coordinate space of a script that had
+ * helper lines injected before the generated body (see `wrapScriptWithGuards`).
+ */
+export function offsetBlockLineRanges(
+  ranges: Record<string, BlockLineRange>,
+  lineOffset: number,
+): Record<string, BlockLineRange> {
+  if (!lineOffset) return ranges;
+  const shifted: Record<string, BlockLineRange> = {};
+  for (const [id, range] of Object.entries(ranges)) {
+    shifted[id] = {
+      startLine: range.startLine + lineOffset,
+      endLine: range.endLine + lineOffset,
+    };
+  }
+  return shifted;
 }

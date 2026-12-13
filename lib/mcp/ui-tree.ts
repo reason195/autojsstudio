@@ -505,11 +505,7 @@ function hasSemanticText(node: UiNode): boolean {
 }
 
 /** Collect visible descendants of `ancestor` within `maxDepthOffset` depth levels. */
-export function getDescendants(
-  nodes: UiNode[],
-  ancestor: UiNode,
-  maxDepthOffset = 4,
-): UiNode[] {
+export function getDescendants(nodes: UiNode[], ancestor: UiNode, maxDepthOffset = 4): UiNode[] {
   const out: UiNode[] = [];
   const targetIdx = ancestor.index;
   for (const n of nodes) {
@@ -558,7 +554,9 @@ export function buildNodeLineage(
       return t.length > 0 && t.length <= 12 && ACTION_CHILD_RE.test(t);
     };
     const children = getDescendants(nodes, target, 4)
-      .filter((c) => (hasSemanticText(c) || c.clickable) && !nearlySameBounds(c.bounds, target.bounds))
+      .filter(
+        (c) => (hasSemanticText(c) || c.clickable) && !nearlySameBounds(c.bounds, target.bounds),
+      )
       .sort((a, b) => {
         const txtDiff = Number(hasSemanticText(b)) - Number(hasSemanticText(a));
         if (txtDiff !== 0) return txtDiff;

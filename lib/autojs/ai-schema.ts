@@ -32,7 +32,7 @@ export function isSafeCondition(value: string): boolean {
   );
 }
 
-function isSafeListExpression(value: string): boolean {
+export function isSafeListExpression(value: string): boolean {
   const trimmed = value.trim();
   if (jsIdentifier.test(trimmed)) return true;
   try {
@@ -53,7 +53,7 @@ function isSafeListExpression(value: string): boolean {
   }
 }
 
-const allowedParams: Record<AiBlockType, readonly string[]> = {
+export const AI_ALLOWED_PARAMS: Record<AiBlockType, readonly string[]> = {
   waitForAccessibility: [],
   sleep: ["ms"],
   keepAwake: ["ms"],
@@ -62,9 +62,9 @@ const allowedParams: Record<AiBlockType, readonly string[]> = {
   intent: ["url"],
   clickSelector: ["id", "desc", "text", "timeout"],
   swipe: ["x1", "y1", "x2", "y2", "duration"],
-  launchApp: ["packageName", "appName"],
-  waitForElement: ["id", "desc", "text", "timeout"],
-  inputText: ["text", "id", "timeout"],
+  launchApp: ["packageName", "appName", "waitMs"],
+  waitForElement: ["id", "desc", "text", "timeout", "onMissing"],
+  inputText: ["text", "id", "desc", "targetText", "value", "timeout", "onMissing"],
   clickPoint: ["x", "y"],
   toast: ["message"],
   log: ["message"],
@@ -94,7 +94,7 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
     .strict()
     .superRefine((block, ctx) => {
       const params = block.params ?? {};
-      const allowed = new Set(allowedParams[block.type]);
+      const allowed = new Set(AI_ALLOWED_PARAMS[block.type]);
       for (const key of Object.keys(params)) {
         if (!allowed.has(key)) {
           ctx.addIssue({
@@ -177,6 +177,21 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
           path: ["params", "url"],
           message: "Intent URL must use http or https",
         });
+      }
+
+      if (
+        (block.type === "inputText" || block.type === "waitForElement") &&
+        params.onMissing !== undefined
+      ) {
+        const policies =
+          block.type === "waitForElement" ? ["skip", "retry", "pause"] : ["skip", "pause"];
+        if (typeof params.onMissing !== "string" || !policies.includes(params.onMissing)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "onMissing"],
+            message: `onMissing must be ${policies.join(", ")}`,
+          });
+        }
       }
     }),
 );

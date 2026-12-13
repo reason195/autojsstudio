@@ -101,7 +101,11 @@ function extractToolError(result: unknown): string | undefined {
   return undefined;
 }
 
-function callWithSignal<T>(promise: Promise<T>, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+function callWithSignal<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
       reject(new Error("设备操作已取消。"));
@@ -543,8 +547,10 @@ export async function executeTapActionOnDevice(
     const swipeTool = findToolByName(session.tools, "ui_swipe");
     if (swipeTool) {
       const y = Math.round(screen.height * 0.985);
-      const x1 = gestureDir === "left" ? Math.round(screen.width * 0.82) : Math.round(screen.width * 0.18);
-      const x2 = gestureDir === "left" ? Math.round(screen.width * 0.18) : Math.round(screen.width * 0.82);
+      const x1 =
+        gestureDir === "left" ? Math.round(screen.width * 0.82) : Math.round(screen.width * 0.18);
+      const x2 =
+        gestureDir === "left" ? Math.round(screen.width * 0.18) : Math.round(screen.width * 0.82);
       const res = await invokeDeviceTool(
         session,
         swipeTool,
@@ -594,7 +600,12 @@ export async function executeTapActionOnDevice(
           : { text };
       const res = await invokeDeviceTool(session, setTextTool, args, timeoutMs, signal);
       if (res.ok) {
-        return { ok: true, toolName: setTextTool.name, raw: res.raw, message: `已填入「${text}」。` };
+        return {
+          ok: true,
+          toolName: setTextTool.name,
+          raw: res.raw,
+          message: `已填入「${text}」。`,
+        };
       }
     }
 
@@ -613,21 +624,21 @@ export async function executeTapActionOnDevice(
     };
   }
 
-const WEBVIEW_CLASS_RE = /WebView|X5WebView/i;
+  const WEBVIEW_CLASS_RE = /WebView|X5WebView/i;
 
-function isInsideWebView(node: UiNode, allNodes: UiNode[]): boolean {
-  if (WEBVIEW_CLASS_RE.test(node.className)) return true;
-  let p = node.parentIndex;
-  const seen = new Set<number>([node.index]);
-  for (let i = 0; i < 16 && p >= 0 && p < allNodes.length; i++) {
-    if (seen.has(p)) break;
-    seen.add(p);
-    const anc = allNodes[p];
-    if (WEBVIEW_CLASS_RE.test(anc.className)) return true;
-    p = anc.parentIndex;
+  function isInsideWebView(node: UiNode, allNodes: UiNode[]): boolean {
+    if (WEBVIEW_CLASS_RE.test(node.className)) return true;
+    let p = node.parentIndex;
+    const seen = new Set<number>([node.index]);
+    for (let i = 0; i < 16 && p >= 0 && p < allNodes.length; i++) {
+      if (seen.has(p)) break;
+      seen.add(p);
+      const anc = allNodes[p];
+      if (WEBVIEW_CLASS_RE.test(anc.className)) return true;
+      p = anc.parentIndex;
+    }
+    return false;
   }
-  return false;
-}
 
   // click / ocrClick
   const clickTool = findToolByName(session.tools, "ui_click");

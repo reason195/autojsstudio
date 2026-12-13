@@ -250,7 +250,13 @@ describe("AutoJs6 diagnostics", () => {
       name: "async-raw",
       targetVersion: "6.8.0+",
       runtime: "Rhino 2.0.0-SNAPSHOT",
-      root: [{ id: "r1", type: "rawJs", params: { code: "const v = await Promise.resolve(1); console.log(v);" } }],
+      root: [
+        {
+          id: "r1",
+          type: "rawJs",
+          params: { code: "const v = await Promise.resolve(1); console.log(v);" },
+        },
+      ],
       modules: [],
     });
     expect(asyncRaw).toContain("async function main()");

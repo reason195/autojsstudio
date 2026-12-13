@@ -93,9 +93,7 @@ const PICK_MODE_OPTIONS: { key: TapPickMode; label: string }[] = [
   { key: "ratio", label: "坐标" },
 ];
 
-function resolveSurfacePoint(
-  e: GestureResponderEvent,
-): { locX: number; locY: number } | null {
+function resolveSurfacePoint(e: GestureResponderEvent): { locX: number; locY: number } | null {
   const ne = e.nativeEvent as unknown as {
     locationX?: number;
     locationY?: number;
@@ -120,13 +118,9 @@ function resolveSurfacePoint(
   } | null;
   const touch = ne.changedTouches?.[0];
   const clientX =
-    typeof ne.clientX === "number" && Number.isFinite(ne.clientX)
-      ? ne.clientX
-      : touch?.clientX;
+    typeof ne.clientX === "number" && Number.isFinite(ne.clientX) ? ne.clientX : touch?.clientX;
   const clientY =
-    typeof ne.clientY === "number" && Number.isFinite(ne.clientY)
-      ? ne.clientY
-      : touch?.clientY;
+    typeof ne.clientY === "number" && Number.isFinite(ne.clientY) ? ne.clientY : touch?.clientY;
 
   if (
     target?.getBoundingClientRect &&
@@ -489,8 +483,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
           }
           return;
         }
-        const nodeCenterRatioY =
-          ((hit.bounds.top + hit.bounds.bottom) / 2) / (screenH || 2340);
+        const nodeCenterRatioY = (hit.bounds.top + hit.bounds.bottom) / 2 / (screenH || 2340);
         onSelectPoint(hit.index, [rx, ry], hitNodes, computeViewportRatioY(nodeCenterRatioY));
       } else {
         onSelectPoint(null, [rx, ry], [], computeViewportRatioY(ry));

@@ -488,7 +488,8 @@ export function ProxyPinPanel({
 
         <View style={s.scopeNoticeBox}>
           <AppText style={s.scopeNoticeText}>
-            支持任意 App 通用抓包与接口验收（关键词留空统计全量新增流量），也兼容京东任务词与 3004 风控码识别。
+            支持任意 App 通用抓包与接口验收（关键词留空统计全量新增流量），也兼容京东任务词与 3004
+            风控码识别。
           </AppText>
           <View style={s.windowFilterRow}>
             <AppTextInput
@@ -537,7 +538,11 @@ export function ProxyPinPanel({
               </AppText>
             ) : null}
             {windowSummary.errors.slice(0, 3).map((err, idx) => (
-              <AppText key={`${err.flowId ?? err.url}-${idx}`} style={s.windowErrorText} numberOfLines={2}>
+              <AppText
+                key={`${err.flowId ?? err.url}-${idx}`}
+                style={s.windowErrorText}
+                numberOfLines={2}
+              >
                 异常 [{err.bizCode ?? err.httpStatus ?? err.kind}] {err.message} · {err.url}
               </AppText>
             ))}

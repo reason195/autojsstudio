@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { generateCode } from "../lib/autojs/codegen";
+import { generateCode, generateCodeWithMap, offsetBlockLineRanges } from "../lib/autojs/codegen";
 import { diagnoseScript } from "../lib/autojs/diagnose";
 import { emptyPlugins } from "../lib/autojs/models";
+import type { Project } from "../lib/autojs/models";
 import type { UiNode, UiSnapshot } from "../lib/mcp/ui-tree";
 import {
   buildHttpRequestBlock,
@@ -15,6 +16,7 @@ import {
   formatNodeSemanticLabel,
   isTaskEntryNode,
   wrapScriptWithGuards,
+  wrapScriptWithGuardsWithOffset,
 } from "../lib/studio/tap-builder";
 
 function makeNode(overrides: Partial<UiNode> = {}): UiNode {
@@ -108,6 +110,40 @@ describe("tap-builder", () => {
   it("leaves plain scripts untouched when no studio helpers are referenced", () => {
     const plain = 'auto.waitFor();\ntoastLog("hi");';
     expect(wrapScriptWithGuards(plain, DEFAULT_STUDIO_GUARDS)).toBe(plain);
+    expect(wrapScriptWithGuardsWithOffset(plain, DEFAULT_STUDIO_GUARDS)).toEqual({
+      code: plain,
+      lineOffset: 0,
+    });
+  });
+
+  it("reports the injected helper offset so block ranges stay aligned with guarded code", () => {
+    const node = makeNode();
+    const project: Project = {
+      id: "line-map",
+      name: "行号映射",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [
+        { id: "wait", type: "waitForAccessibility" },
+        {
+          id: "click",
+          ...buildTapBlock({ action: "click", node, snapshot: makeSnapshot([node]) }),
+        },
+      ],
+      modules: [],
+    };
+
+    const { code, blockRanges } = generateCodeWithMap(project);
+    const wrapped = wrapScriptWithGuardsWithOffset(code, DEFAULT_STUDIO_GUARDS);
+    expect(wrapped.lineOffset).toBeGreaterThan(0);
+    expect(wrapped.lineOffset).toBe(wrapped.code.split("\n").length - code.split("\n").length);
+
+    const shifted = offsetBlockLineRanges(blockRanges, wrapped.lineOffset);
+    const line = wrapped.code.split("\n")[shifted.click.startLine - 1];
+    expect(line).toContain("[TAP:click]");
+    expect(
+      diagnoseScript(wrapped.code, emptyPlugins).some((item) => item.code === "JS_PARSE_ERROR"),
+    ).toBe(false);
   });
 
   it("aligns inputText value/text across tap-builder and codegen for id/desc/text/no-node", () => {
@@ -150,7 +186,11 @@ describe("tap-builder", () => {
       root: [
         { id: "s1", ...block },
         { id: "s2", ...textOnlyBlock },
-        { id: "s3", type: "inputText", params: { desc: "密码框", value: "abc123", onMissing: "skip" } },
+        {
+          id: "s3",
+          type: "inputText",
+          params: { desc: "密码框", value: "abc123", onMissing: "skip" },
+        },
         { id: "s4", ...noNodeBlock },
       ],
       modules: [],
@@ -285,7 +325,12 @@ describe("tap-builder", () => {
       runnerDisabled.__clickByBounds({
         className: () => "android.widget.Button",
         clickable: () => true,
-        bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
+        bounds: () => ({
+          centerX: () => 540,
+          centerY: () => 600,
+          width: () => 100,
+          height: () => 50,
+        }),
         click: () => {
           nodeClicks.push("node.click");
           return true;
@@ -344,7 +389,12 @@ describe("tap-builder", () => {
       runnerEnabled.__clickByBounds({
         className: () => "android.widget.Button",
         clickable: () => true,
-        bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
+        bounds: () => ({
+          centerX: () => 540,
+          centerY: () => 600,
+          width: () => 100,
+          height: () => 50,
+        }),
         click: () => {
           nativeNodeClicks.push("native.click");
           return true;
@@ -359,7 +409,12 @@ describe("tap-builder", () => {
       runnerEnabled.__clickByBounds({
         className: () => "android.webkit.WebView",
         clickable: () => true,
-        bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
+        bounds: () => ({
+          centerX: () => 540,
+          centerY: () => 600,
+          width: () => 100,
+          height: () => 50,
+        }),
         click: () => true,
       }),
     ).toBe(true);
@@ -373,7 +428,12 @@ describe("tap-builder", () => {
       runnerEnabled.__clickByBounds({
         className: () => "android.widget.Button",
         clickable: () => true,
-        bounds: () => ({ centerX: () => 540, centerY: () => 20, width: () => 100, height: () => 40 }),
+        bounds: () => ({
+          centerX: () => 540,
+          centerY: () => 20,
+          width: () => 100,
+          height: () => 40,
+        }),
         click: () => {
           nativeNodeClicks.push("fallback.click");
           return true;
@@ -629,7 +689,9 @@ describe("tap-builder", () => {
     );
     const diags = diagnoseScript(script, emptyPlugins);
     expect(
-      diags.filter((d) => d.code !== "STATIC_LIMIT" && (d.severity === "ERROR" || d.severity === "WARN")),
+      diags.filter(
+        (d) => d.code !== "STATIC_LIMIT" && (d.severity === "ERROR" || d.severity === "WARN"),
+      ),
     ).toEqual([]);
 
     const swipes: number[][] = [];
@@ -687,7 +749,10 @@ describe("tap-builder", () => {
     hasCountdown = false;
     expect(env.__waitCountdown(12, true)).toBe(true);
 
-    const taskBtn = makeNode({ text: "去完成", bounds: { left: 700, top: 1200, right: 980, bottom: 1280 } });
+    const taskBtn = makeNode({
+      text: "去完成",
+      bounds: { left: 700, top: 1200, right: 980, bottom: 1280 },
+    });
     expect(isTaskEntryNode(taskBtn)).toBe(true);
 
     const landingSnap = makeSnapshot([makeNode({ text: "浏览15秒可得京豆" })]);
@@ -835,9 +900,9 @@ describe("tap-builder", () => {
     expect(rawCode).toContain("去看看");
 
     const wrapped = wrapScriptWithGuards(rawCode, DEFAULT_STUDIO_GUARDS);
-    expect(
-      diagnoseScript(wrapped, emptyPlugins).filter((d) => d.code !== "STATIC_LIMIT"),
-    ).toEqual([]);
+    expect(diagnoseScript(wrapped, emptyPlugins).filter((d) => d.code !== "STATIC_LIMIT")).toEqual(
+      [],
+    );
 
     const clicked: [number, number][] = [];
     const makeW = (b: { left: number; top: number; right: number; bottom: number }) => ({

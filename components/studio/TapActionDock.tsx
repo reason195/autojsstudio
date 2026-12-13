@@ -83,11 +83,7 @@ const SWIPE_DIRS: { dir: SwipeDirection; arrow: string; label: string }[] = [
   { dir: "right", arrow: "→", label: "右滑" },
 ];
 
-function isUsableParentCandidate(
-  cand: UiNode,
-  child: UiNode,
-  screenArea: number,
-): boolean {
+function isUsableParentCandidate(cand: UiNode, child: UiNode, screenArea: number): boolean {
   const cw = Math.max(0, cand.bounds.right - cand.bounds.left);
   const ch = Math.max(0, cand.bounds.bottom - cand.bounds.top);
   const candArea = cw * ch;
@@ -175,10 +171,7 @@ export const TapActionDock = memo(function TapActionDock({
     result: SelectorCheckResult | null;
   } | null>(null);
 
-  const treeNodes = useMemo(
-    () => allNodes ?? snapshot?.nodes ?? [],
-    [allNodes, snapshot?.nodes],
-  );
+  const treeNodes = useMemo(() => allNodes ?? snapshot?.nodes ?? [], [allNodes, snapshot?.nodes]);
   const currentNodeKey = selectedNode
     ? `${selectedNode.index}:${selectedNode.id}:${selectedNode.text}`
     : "";
@@ -395,8 +388,8 @@ export const TapActionDock = memo(function TapActionDock({
     : "";
   const showAnchorBadge = Boolean(
     rowAnchorLabel &&
-      effectiveTargetLabel &&
-      (effectiveResolution?.redirectedFromParent || (checkCount !== null && checkCount !== 1)),
+    effectiveTargetLabel &&
+    (effectiveResolution?.redirectedFromParent || (checkCount !== null && checkCount !== 1)),
   );
 
   // 默认收紧高度（约占可用画布 46% 以内），避免半屏遮挡；展开更多动作时适度放宽。
@@ -430,7 +423,10 @@ export const TapActionDock = memo(function TapActionDock({
               </AppText>
               {showAnchorBadge ? (
                 <View style={[local.matchBadge, local.matchOk]}>
-                  <AppText style={[local.matchText, { color: STUDIO_COLORS.accent }]} numberOfLines={1}>
+                  <AppText
+                    style={[local.matchText, { color: STUDIO_COLORS.accent }]}
+                    numberOfLines={1}
+                  >
                     {`同行定位 · 「${rowAnchorLabel}」→「${effectiveTargetLabel}」`}
                   </AppText>
                 </View>

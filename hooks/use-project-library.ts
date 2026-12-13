@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { aiProjectSchema } from "@/lib/autojs/ai-schema";
 import {
   AiServiceNotConfiguredError,
   rewriteProjectWithUserConfig,
@@ -495,13 +494,16 @@ export function useProjectLibrary(): UseProjectLibraryResult {
                 ...startSnapshot,
                 root: [{ id: "wait-accessibility", type: "waitForAccessibility" }],
               };
-        const safeProject = aiProjectSchema.parse(seedForAi);
         const result = await rewriteProjectWithUserConfig({
           prompt,
-          project: safeProject,
+          project: seedForAi,
           signal: controller.signal,
         });
-        if (!mountedRef.current || controller.signal.aborted || aiRequestSeqRef.current !== requestSeq) {
+        if (
+          !mountedRef.current ||
+          controller.signal.aborted ||
+          aiRequestSeqRef.current !== requestSeq
+        ) {
           return { ok: false };
         }
 
@@ -530,7 +532,11 @@ export function useProjectLibrary(): UseProjectLibraryResult {
         setNotice(`${undoSnapshot.summary} · 已应用改写（可撤销）`, "success");
         return { ok: true };
       } catch (error) {
-        if (!mountedRef.current || controller.signal.aborted || aiRequestSeqRef.current !== requestSeq) {
+        if (
+          !mountedRef.current ||
+          controller.signal.aborted ||
+          aiRequestSeqRef.current !== requestSeq
+        ) {
           return { ok: false };
         }
         if (error instanceof AiServiceNotConfiguredError) {

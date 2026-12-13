@@ -10,10 +10,7 @@ import { AppText } from "@/components/ui/app-text";
 import { STUDIO_COLORS } from "@/constants/studio-theme";
 import type { AiRewriteDiffState } from "@/hooks/use-project-library";
 import type { Block, BlockType, DeviceRunResult, Project } from "@/lib/autojs/models";
-import {
-  executeTapActionOnDevice,
-  type DeviceTapAction,
-} from "@/lib/mcp/device-actions";
+import { executeTapActionOnDevice, type DeviceTapAction } from "@/lib/mcp/device-actions";
 import type { McpSession } from "@/lib/mcp/session";
 import { buildNodeLineage, type UiNode, type UiSnapshot } from "@/lib/mcp/ui-tree";
 import {
