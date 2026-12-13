@@ -10,7 +10,9 @@ import {
   computeNodeRatio,
   DEFAULT_STUDIO_GUARDS,
   describeBlockHuman,
+  describeNodeRoleTag,
   detectLandingContext,
+  formatNodeSemanticLabel,
   isTaskEntryNode,
   wrapScriptWithGuards,
 } from "../lib/studio/tap-builder";
@@ -680,5 +682,51 @@ describe("tap-builder", () => {
     const landing = detectLandingContext(landingSnap);
     expect(landing.detected).toBe(true);
     expect(landing.suggestedSec).toBe(17);
+  });
+
+  it("formats semantic container labels using representative child text and generates semantic selectors for blank parent cards", () => {
+    const parentCard = makeNode({
+      index: 0,
+      parentIndex: -1,
+      depth: 27,
+      className: "android.view.View",
+      text: "",
+      desc: "",
+      id: "",
+      clickable: true,
+      bounds: { left: 28, top: 2736, right: 1412, bottom: 3000 },
+    });
+    const childText = makeNode({
+      index: 1,
+      parentIndex: 0,
+      depth: 28,
+      className: "android.widget.TextView",
+      text: "浏览惊喜好物(2/20)",
+      desc: "",
+      id: "",
+      clickable: false,
+      bounds: { left: 260, top: 2792, right: 1028, bottom: 2860 },
+    });
+    const snap: UiSnapshot = {
+      nodes: [parentCard, childText],
+      window: { packageName: "com.jingdong.app.mall" },
+      screen: { width: 1440, height: 3168 },
+      source: "ui_dump",
+      truncated: false,
+      capturedAt: Date.now(),
+      signature: "sig-semantic",
+    };
+
+    expect(formatNodeSemanticLabel(parentCard, snap.nodes)).toBe("含「浏览惊喜好物(2/20)」");
+    expect(describeNodeRoleTag(parentCard)).toBe("可点卡片");
+
+    const block = buildTapBlock({
+      action: "click",
+      node: parentCard,
+      snapshot: snap,
+    });
+    const code = String(block.params?.code ?? "");
+    expect(code).toContain("浏览惊喜好物");
+    expect(code).not.toContain('className("android.view.View")');
   });
 });

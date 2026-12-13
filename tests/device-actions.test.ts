@@ -278,4 +278,48 @@ describe("device-actions", () => {
     expect(cdRes.skipped).toBe(true);
     expect(calls).toHaveLength(1);
   });
+
+  it("uses exact bounds-center coordinates for unlabeled clickable containers or ambiguous duplicate buttons", async () => {
+    const blankCard = makeNode({
+      index: 0,
+      text: "",
+      desc: "",
+      id: "",
+      className: "android.view.View",
+      clickable: true,
+      ref: "#card-blank",
+      bounds: { left: 28, top: 2736, right: 1412, bottom: 3000 },
+      center: [720, 2868],
+    });
+    const dupBtn1 = makeNode({
+      index: 1,
+      text: "去看看",
+      desc: "",
+      id: "",
+      clickable: true,
+      ref: "#go-1",
+      bounds: { left: 800, top: 1500, right: 1020, bottom: 1580 },
+      center: [910, 1540],
+    });
+    const dupBtn2 = makeNode({
+      index: 2,
+      text: "去看看",
+      desc: "",
+      id: "",
+      clickable: true,
+      ref: "#go-2",
+      bounds: { left: 800, top: 1900, right: 1020, bottom: 1980 },
+      center: [910, 1940],
+    });
+    const snap = makeSnapshot([blankCard, dupBtn1, dupBtn2]);
+    const { session, calls } = makeSession(["ui_click"], () => ({
+      structuredContent: { ok: true },
+    }));
+
+    await executeTapActionOnDevice(session, "click", { node: blankCard, snapshot: snap });
+    await executeTapActionOnDevice(session, "click", { node: dupBtn2, snapshot: snap });
+
+    expect(calls[0]).toEqual({ name: "ui_click", args: { x: 720, y: 2868 } });
+    expect(calls[1]).toEqual({ name: "ui_click", args: { x: 910, y: 1940 } });
+  });
 });

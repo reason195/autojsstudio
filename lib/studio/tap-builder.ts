@@ -1,6 +1,6 @@
 import type { Block, BlockType } from "../autojs/models";
-import { proposeSelectors, shortClass, shortId } from "../autojs/selector-codegen";
-import type { UiNode, UiSnapshot } from "../mcp/ui-tree";
+import { isVolatileText, proposeSelectors, shortClass, shortId } from "../autojs/selector-codegen";
+import { getDescendants, type UiNode, type UiSnapshot } from "../mcp/ui-tree";
 import { describeBlock } from "./block-editor";
 
 export type TapPickMode = "box" | "ocr" | "ratio";
@@ -156,6 +156,65 @@ export function formatNodeLabel(node: UiNode): string {
   return raw.replace(/\s+/g, " ").trim().slice(0, 28) || "控件";
 }
 
+const OPAQUE_CARD_ID_RE = /(?:^skuId[_-]?\d+|[0-9a-f]{8,}|\d{5,})/i;
+const PUNCT_ONLY_RE = /^[\s¥$￥+\-\d,.\/():：%]+$/;
+
+/** Finds the most informative visible descendant text/desc node inside a container card. */
+export function findRepresentativeChildText(node: UiNode, allNodes: UiNode[]): UiNode | null {
+  if (!allNodes.length) return null;
+  const descendants = getDescendants(allNodes, node, 3);
+  const candidates: { child: UiNode; score: number }[] = [];
+  for (const child of descendants) {
+    const raw = (child.text || child.desc).replace(/\s+/g, " ").trim();
+    if (raw.length < 2 || PUNCT_ONLY_RE.test(raw)) continue;
+    let score = raw.length >= 3 && raw.length <= 24 ? 30 : 15;
+    if (!isVolatileText(raw)) score += 20;
+    if (child.text.trim()) score += 10;
+    if (child.clickable) score += 5;
+    score -= Math.max(0, child.depth - node.depth);
+    candidates.push({ child, score });
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0].child;
+}
+
+/**
+ * Formats a concise human-readable Chinese label for a UI node:
+ * uses its own text/desc, borrows representative child label for unlabeled cards,
+ * skips opaque dynamic hashes like `#skuId_...`, and falls back to semantic role names.
+ */
+export function formatNodeSemanticLabel(node: UiNode, allNodes: UiNode[] = []): string {
+  const own = (node.text || node.desc).replace(/\s+/g, " ").trim();
+  if (own) return own.slice(0, 16);
+
+  const child = findRepresentativeChildText(node, allNodes);
+  if (child) {
+    const childTxt = (child.text || child.desc).replace(/\s+/g, " ").trim().slice(0, 12);
+    if (childTxt) return `含「${childTxt}」`;
+  }
+
+  const sid = node.id ? shortId(node.id.trim()) : "";
+  if (sid && !OPAQUE_CARD_ID_RE.test(sid)) {
+    return `#${sid.slice(0, 16)}`;
+  }
+
+  if (node.editable) return "输入框";
+  if (node.clickable) return "可点卡片";
+  return "布局容器";
+}
+
+/** Concise Chinese role badge replacing raw Android class names in lineage chips. */
+export function describeNodeRoleTag(node: UiNode, selected?: UiNode | null): string {
+  if (selected && node.index === selected.index) return "当前";
+  if (node.editable) return "输入框";
+  if (node.clickable) {
+    return !node.text.trim() && !node.desc.trim() ? "可点卡片" : "按钮";
+  }
+  if (node.text.trim() || node.desc.trim()) return "文字";
+  return "父容器";
+}
+
 export const TASK_ENTRY_TEXT_RE =
   /去完成|去看看|去逛逛|逛一逛|去浏览|做任务|立即前往|去参与/;
 
@@ -264,6 +323,22 @@ export function computeNodeRatio(
 
 export function buildSelectorExprForNode(node: UiNode, allNodes: UiNode[]): string {
   const candidates = proposeSelectors(node, allNodes);
+  const semantic = candidates.find((c) => c.strategy !== "bounds" && c.strategy !== "structure");
+  if (semantic && semantic.expr) return semantic.expr;
+
+  if (!node.text.trim() && !node.desc.trim()) {
+    const child = findRepresentativeChildText(node, allNodes);
+    if (child) {
+      const childCandidates = proposeSelectors(child, allNodes);
+      const childSemantic = childCandidates.find(
+        (c) => c.strategy !== "bounds" && c.strategy !== "structure",
+      );
+      if (childSemantic && childSemantic.expr) return childSemantic.expr;
+      if (child.text.trim()) return `text(${JSON.stringify(child.text.trim())})`;
+      if (child.desc.trim()) return `desc(${JSON.stringify(child.desc.trim())})`;
+    }
+  }
+
   const first = candidates.find((c) => c.strategy !== "bounds");
   if (first && first.expr) return first.expr;
   if (node.text.trim()) return `text(${JSON.stringify(node.text.trim())})`;
@@ -311,8 +386,8 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   } = options;
 
   const resolvedHostPkg = (options.hostPackage ?? snapshot?.window?.packageName ?? "").trim();
-  const label = node ? formatNodeLabel(node) : "屏幕区域";
   const allNodes = snapshot?.nodes ?? [];
+  const label = node ? formatNodeSemanticLabel(node, allNodes) : "屏幕区域";
   const ratioPoint =
     options.ratioPoint ?? (node ? computeNodeRatio(node, snapshot?.screen) : [0.5, 0.5]);
   const [rxVal, ryVal] = ratioPoint;

@@ -15,7 +15,7 @@ import {
   type DeviceTapAction,
 } from "@/lib/mcp/device-actions";
 import type { McpSession } from "@/lib/mcp/session";
-import type { UiNode, UiSnapshot } from "@/lib/mcp/ui-tree";
+import { buildNodeLineage, type UiNode, type UiSnapshot } from "@/lib/mcp/ui-tree";
 import {
   buildSelectorExprForNode,
   buildTapBlock,
@@ -211,9 +211,20 @@ export function TapRecordWorkspace({
     setHitNodes([]);
   }, []);
 
-  const handleSelectCandidateNode = useCallback((node: UiNode) => {
-    setSelectedNodeIdx(node.index);
-  }, []);
+  const handleSelectCandidateNode = useCallback(
+    (node: UiNode) => {
+      setSelectedNodeIdx(node.index);
+      if (snapshot) {
+        setRatioPoint(computeNodeRatio(node, snapshot.screen));
+        setHitNodes((prev) =>
+          prev.some((item) => item.index === node.index)
+            ? prev
+            : buildNodeLineage(snapshot.nodes, node, snapshot.screen),
+        );
+      }
+    },
+    [snapshot],
+  );
 
   const handleExecuteOnDevice = useCallback(
     async (action: DeviceTapAction, opts: ExtendedTapActionDockOptions) => {

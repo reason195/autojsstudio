@@ -7,7 +7,7 @@ import { AppText, AppTextInput } from "@/components/ui/app-text";
 import { StudioButton } from "@/components/ui/studio-button";
 import { RADIUS, SPACE, STUDIO_COLORS, TYPO } from "@/constants/studio-theme";
 import type { Block, BlockType } from "@/lib/autojs/models";
-import { shortClass, shortId } from "@/lib/autojs/selector-codegen";
+import { shortId } from "@/lib/autojs/selector-codegen";
 import {
   checkSelectorMatches,
   executeTapActionOnDevice,
@@ -20,7 +20,8 @@ import {
 import type { McpSession } from "@/lib/mcp/session";
 import type { UiNode, UiSnapshot } from "@/lib/mcp/ui-tree";
 import {
-  formatNodeLabel,
+  describeNodeRoleTag,
+  formatNodeSemanticLabel,
   isTaskEntryNode,
   type GestureDirection,
   type OnMissingPolicy,
@@ -81,18 +82,48 @@ const SWIPE_DIRS: { dir: SwipeDirection; arrow: string; label: string }[] = [
   { dir: "right", arrow: "→", label: "右滑" },
 ];
 
+function isUsableParentCandidate(
+  cand: UiNode,
+  child: UiNode,
+  screenArea: number,
+): boolean {
+  const cw = Math.max(0, cand.bounds.right - cand.bounds.left);
+  const ch = Math.max(0, cand.bounds.bottom - cand.bounds.top);
+  const candArea = cw * ch;
+  if (candArea <= 0) return false;
+  if (!cand.text.trim() && !cand.desc.trim() && !cand.editable && candArea >= screenArea * 0.55) {
+    return false;
+  }
+  const sameBox =
+    Math.abs(cand.bounds.left - child.bounds.left) <= 8 &&
+    Math.abs(cand.bounds.top - child.bounds.top) <= 8 &&
+    Math.abs(cand.bounds.right - child.bounds.right) <= 8 &&
+    Math.abs(cand.bounds.bottom - child.bounds.bottom) <= 8;
+  return !sameBox || Boolean(cand.clickable && !child.clickable);
+}
+
 function findParentCandidate(
   node: UiNode | null,
   allNodes: UiNode[],
   hitNodes?: UiNode[],
+  screen?: { width: number; height: number },
 ): UiNode | null {
   if (!node) return null;
-  if (node.parentIndex >= 0) {
-    const byIndex =
-      allNodes[node.parentIndex] ??
-      allNodes.find((item) => item.index === node.parentIndex) ??
-      hitNodes?.find((item) => item.index === node.parentIndex);
-    if (byIndex) return byIndex;
+  const screenArea =
+    screen && screen.width > 0 && screen.height > 0 ? screen.width * screen.height : 1080 * 2400;
+  let cur: UiNode | null = node;
+  const seen = new Set<number>([node.index]);
+  for (let step = 0; step < 10 && cur && cur.parentIndex >= 0; step++) {
+    const parentIdx: number = cur.parentIndex;
+    const nextNode: UiNode | null =
+      allNodes[parentIdx] ??
+      allNodes.find((item) => item.index === parentIdx) ??
+      hitNodes?.find((item) => item.index === parentIdx) ??
+      null;
+    if (!nextNode || seen.has(nextNode.index)) break;
+    seen.add(nextNode.index);
+    if (isUsableParentCandidate(nextNode, node, screenArea)) return nextNode;
+    cur = nextNode;
   }
   if (!hitNodes || hitNodes.length <= 1) return null;
   return (
@@ -103,7 +134,8 @@ function findParentCandidate(
         item.bounds.left <= node.bounds.left &&
         item.bounds.top <= node.bounds.top &&
         item.bounds.right >= node.bounds.right &&
-        item.bounds.bottom >= node.bounds.bottom,
+        item.bounds.bottom >= node.bounds.bottom &&
+        isUsableParentCandidate(item, node, screenArea),
     ) ?? null
   );
 }
@@ -120,7 +152,6 @@ export const TapActionDock = memo(function TapActionDock({
   onAddAction,
   onClose,
   hitNodes,
-  activeNodeIdx,
   allNodes,
   snapshot,
   session,
@@ -176,8 +207,8 @@ export const TapActionDock = memo(function TapActionDock({
   }, [session, selectedNode, treeNodes, currentNodeKey]);
 
   const parentNode = useMemo(
-    () => findParentCandidate(selectedNode, treeNodes, hitNodes),
-    [selectedNode, treeNodes, hitNodes],
+    () => findParentCandidate(selectedNode, treeNodes, hitNodes, snapshot?.screen),
+    [selectedNode, treeNodes, hitNodes, snapshot?.screen],
   );
 
   const activePackage =
@@ -313,7 +344,7 @@ export const TapActionDock = memo(function TapActionDock({
           timeout: timeoutMs,
         },
       });
-      onNotice?.(`已添加等待控件「${formatNodeLabel(targetNode)}」`, "success");
+      onNotice?.(`已添加等待控件「${formatNodeSemanticLabel(targetNode, treeNodes)}」`, "success");
     }
     runLiveSync("waitForElement", opts);
     onClose();
@@ -378,7 +409,7 @@ export const TapActionDock = memo(function TapActionDock({
             <View style={local.titleWrap}>
               <AppText style={s.actionDockTitle} numberOfLines={1}>
                 {selectedNode
-                  ? `「${formatNodeLabel(selectedNode)}」`
+                  ? `「${formatNodeSemanticLabel(selectedNode, treeNodes)}」`
                   : `位置 (${Math.round((ratioPoint?.[0] ?? 0) * 100)}%, ${Math.round((ratioPoint?.[1] ?? 0) * 100)}%)`}
               </AppText>
               {activeCheck ? (
@@ -446,26 +477,30 @@ export const TapActionDock = memo(function TapActionDock({
           {hitNodes && hitNodes.length > 1 && onSelectCandidateNode ? (
             <ScrollView
               horizontal
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={local.candidatesRow}
             >
-              <AppText style={local.candLabel}>重叠 {hitNodes.length}:</AppText>
+              <AppText style={local.candLabel}>层级 {hitNodes.length}:</AppText>
               {hitNodes.map((cand, idx) => {
-                const isActive =
-                  activeNodeIdx !== undefined
-                    ? idx === activeNodeIdx || cand.index === activeNodeIdx
-                    : cand.index === selectedNode?.index;
+                const isActive = cand.index === selectedNode?.index;
                 return (
                   <Pressable
                     key={`${cand.key}-${cand.index}-${idx}`}
                     onPress={() => onSelectCandidateNode(cand)}
-                    style={[local.candChip, isActive && local.candChipActive]}
+                    style={({ pressed }) => [
+                      local.candChip,
+                      isActive && local.candChipActive,
+                      pressed && { opacity: 0.72 },
+                    ]}
                   >
                     <AppText
                       style={[local.candChipText, isActive && local.candChipTextActive]}
                       numberOfLines={1}
                     >
-                      {formatNodeLabel(cand)} · {shortClass(cand.className)}
+                      {formatNodeSemanticLabel(cand, treeNodes)} ·{" "}
+                      {describeNodeRoleTag(cand, selectedNode)}
                     </AppText>
                   </Pressable>
                 );

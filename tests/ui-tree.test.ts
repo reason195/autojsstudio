@@ -2,13 +2,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { McpTool } from "../lib/mcp/client";
 import type { McpSession } from "../lib/mcp/session";
 import {
+  buildNodeLineage,
   buildUiTreeScript,
   canReadUiTree,
   countSelectorMatches,
   extractMarkedPayload,
   findNodeAtPoint,
   findNodesAtPoint,
+  findSemanticHitChain,
   getAncestors,
+  getDescendants,
   linkParentsByDepth,
   normalizeUiNode,
   parseScreenshotResult,
@@ -265,5 +268,58 @@ describe("readUiTree I/O", () => {
         { text: "x" },
       ),
     ).toBeNull();
+  });
+
+  it("isolates foreground lineage in findSemanticHitChain and excludes giant shells and occluded siblings", () => {
+    const nodes = parseUiDumpResult({
+      nodes: [
+        { depth: 0, className: "android.widget.FrameLayout", bounds: "[0,0][1440,3168]" },
+        { depth: 1, className: "android.widget.LinearLayout", bounds: "[0,776][1440,3104]" },
+        // Foreground popup card & text (depth 3..4)
+        {
+          depth: 2,
+          className: "android.view.View",
+          bounds: "[28,2736][1412,3000]",
+          clickable: true,
+        },
+        {
+          depth: 3,
+          className: "android.widget.TextView",
+          text: "浏览惊喜好物(2/20)",
+          bounds: "[260,2792][1028,2860]",
+          clickable: false,
+        },
+        // Occluded background branch at same coordinates (depth 2..3)
+        {
+          depth: 2,
+          className: "android.view.View",
+          id: "com.jingdong.app.mall:id/skuId_100164261594",
+          bounds: "[32,2616][1408,3104]",
+          clickable: true,
+        },
+        {
+          depth: 2,
+          className: "android.widget.Button",
+          desc: "自营 半亩花田控油蓬松洗发水100g",
+          bounds: "[32,2616][1408,3084]",
+          clickable: true,
+        },
+      ],
+    }).nodes;
+
+    const screen = { width: 1440, height: 3168 };
+    const chain = findSemanticHitChain(nodes, 644, 2826, screen);
+    const texts = chain.map((n) => n.text || n.desc);
+    expect(texts[0]).toBe("浏览惊喜好物(2/20)");
+    expect(chain.some((n) => n.index === 2)).toBe(true); // parent clickable card
+    expect(chain.some((n) => (n.desc || "").includes("半亩花田"))).toBe(false);
+    expect(chain.some((n) => n.index === 0 || n.index === 1)).toBe(false);
+
+    // Selecting the unlabeled parent card preserves its representative child for drill-down
+    const parentCard = nodes[2];
+    expect(getDescendants(nodes, parentCard).map((n) => n.text)).toEqual(["浏览惊喜好物(2/20)"]);
+    const parentLineage = buildNodeLineage(nodes, parentCard, screen);
+    expect(parentLineage.some((n) => n.text === "浏览惊喜好物(2/20)")).toBe(true);
+    expect(parentLineage.some((n) => n.index === 2)).toBe(true);
   });
 });

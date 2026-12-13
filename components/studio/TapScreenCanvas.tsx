@@ -20,14 +20,17 @@ import { STUDIO_COLORS } from "@/constants/studio-theme";
 import type { McpSession } from "@/lib/mcp/session";
 import {
   canReadUiTree,
-  findNodeAtPoint,
-  findNodesAtPoint,
+  findSemanticHitChain,
   readUiTree,
   UiTreeError,
   type UiNode,
   type UiSnapshot,
 } from "@/lib/mcp/ui-tree";
-import { formatNodeLabel, type GestureDirection, type TapPickMode } from "@/lib/studio/tap-builder";
+import {
+  formatNodeSemanticLabel,
+  type GestureDirection,
+  type TapPickMode,
+} from "@/lib/studio/tap-builder";
 
 export type CanvasViewMode = "width" | "fit" | "zoom";
 
@@ -393,6 +396,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       const h = n.bounds.bottom - n.bounds.top;
       if (w < 12 || h < 12) continue;
       if (w >= sw * 0.96 && h >= sh * 0.92) continue;
+      if (!(n.text.trim() || n.desc.trim() || n.editable) && w * h >= sw * sh * 0.55) continue;
       if (!(n.clickable || n.editable || n.text.trim() || n.desc.trim())) continue;
       // 同一块区域会被外层容器和子控件重复报告，按 bounds+文案去重，避免框叠在一起。
       const key = `${n.bounds.left},${n.bounds.top},${n.bounds.right},${n.bounds.bottom}|${n.text}|${n.desc}`;
@@ -412,9 +416,9 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
       top: imageRect.y + (node.bounds.top / screenH) * imageRect.h,
       width: Math.max(12, ((node.bounds.right - node.bounds.left) / screenW) * imageRect.w),
       height: Math.max(12, ((node.bounds.bottom - node.bounds.top) / screenH) * imageRect.h),
-      label: formatNodeLabel(node),
+      label: formatNodeSemanticLabel(node, snapshot?.nodes),
     }));
-  }, [visibleInteractiveNodes, imageRect, screenW, screenH]);
+  }, [visibleInteractiveNodes, imageRect, screenW, screenH, snapshot?.nodes]);
 
   const selectedBoxRect = useMemo(() => {
     if (!selectedNode || !imageRect) return null;
@@ -474,8 +478,8 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
         const devX = Math.round(rx * screenW);
         const devY = Math.round(ry * screenH);
         if (!Number.isFinite(devX) || !Number.isFinite(devY)) return;
-        const hitNodes = findNodesAtPoint(snapshot.nodes, devX, devY).slice(0, 12);
-        const hit = hitNodes[0] ?? findNodeAtPoint(snapshot.nodes, devX, devY);
+        const hitNodes = findSemanticHitChain(snapshot.nodes, devX, devY, snapshot.screen);
+        const hit = hitNodes[0];
         if (!hit) {
           // 浮层已打开时点击空白区域直接关闭；未选中时才按比例坐标点兜底。
           if (selectedNode || ratioPoint) {
@@ -619,7 +623,7 @@ export const TapScreenCanvas = memo(function TapScreenCanvas({
               ]}
             >
               <AppText style={s.selectedBoxBadgeText} numberOfLines={1}>
-                {formatNodeLabel(selectedNode)}
+                {formatNodeSemanticLabel(selectedNode, snapshot.nodes)}
               </AppText>
             </View>
           </View>

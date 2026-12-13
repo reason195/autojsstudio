@@ -474,6 +474,193 @@ export function getAncestors(nodes: UiNode[], node: UiNode): UiNode[] {
   return out;
 }
 
+function resolveScreenArea(nodes: UiNode[], screen?: { width: number; height: number }): number {
+  if (screen && screen.width > 0 && screen.height > 0) {
+    return screen.width * screen.height;
+  }
+  const rootArea = nodes[0] ? area(nodes[0].bounds) : 0;
+  return Math.max(1080 * 2400, rootArea);
+}
+
+function nearlySameBounds(a: UiBounds, b: UiBounds, tol = 8): boolean {
+  return (
+    Math.abs(a.left - b.left) <= tol &&
+    Math.abs(a.top - b.top) <= tol &&
+    Math.abs(a.right - b.right) <= tol &&
+    Math.abs(a.bottom - b.bottom) <= tol
+  );
+}
+
+function isBlankHugeShell(node: UiNode, screenArea: number): boolean {
+  return (
+    !node.text.trim() &&
+    !node.desc.trim() &&
+    !node.editable &&
+    area(node.bounds) >= screenArea * 0.55
+  );
+}
+
+function hasSemanticText(node: UiNode): boolean {
+  return Boolean(node.text.trim() || node.desc.trim());
+}
+
+/** Collect visible descendants of `ancestor` within `maxDepthOffset` depth levels. */
+export function getDescendants(
+  nodes: UiNode[],
+  ancestor: UiNode,
+  maxDepthOffset = 4,
+): UiNode[] {
+  const out: UiNode[] = [];
+  const targetIdx = ancestor.index;
+  for (const n of nodes) {
+    if (n.index === targetIdx || !n.visible || area(n.bounds) <= 0) continue;
+    if (n.depth <= ancestor.depth || n.depth > ancestor.depth + maxDepthOffset) continue;
+    let p = n.parentIndex;
+    let steps = 0;
+    const seen = new Set<number>();
+    while (p >= 0 && p < nodes.length && steps <= maxDepthOffset && !seen.has(p)) {
+      if (p === targetIdx) {
+        out.push(n);
+        break;
+      }
+      seen.add(p);
+      p = nodes[p].parentIndex;
+      steps++;
+    }
+  }
+  return out;
+}
+
+/**
+ * Builds a clean, lineage-only candidate chain around `target` (up to 5 nodes):
+ * representative child labels (when target is an unlabeled card) -> target itself ->
+ * meaningful non-duplicate ancestors. Completely excludes unrelated sibling/background layers.
+ */
+export function buildNodeLineage(
+  nodes: UiNode[],
+  target: UiNode,
+  screen?: { width: number; height: number },
+): UiNode[] {
+  const screenArea = resolveScreenArea(nodes, screen);
+  const chain: UiNode[] = [];
+  const seenIdx = new Set<number>();
+  const pushUnique = (item: UiNode) => {
+    if (seenIdx.has(item.index)) return;
+    seenIdx.add(item.index);
+    chain.push(item);
+  };
+
+  if (!hasSemanticText(target)) {
+    const children = getDescendants(nodes, target, 4)
+      .filter((c) => (hasSemanticText(c) || c.clickable) && !nearlySameBounds(c.bounds, target.bounds))
+      .sort((a, b) => {
+        const txtDiff = Number(hasSemanticText(b)) - Number(hasSemanticText(a));
+        if (txtDiff !== 0) return txtDiff;
+        const clickDiff = Number(b.clickable) - Number(a.clickable);
+        if (clickDiff !== 0) return clickDiff;
+        return area(a.bounds) - area(b.bounds);
+      });
+    for (const child of children.slice(0, 2)) {
+      pushUnique(child);
+    }
+  }
+
+  pushUnique(target);
+
+  let ancestorAdded = 0;
+  for (const anc of getAncestors(nodes, target)) {
+    if (ancestorAdded >= 3 || chain.length >= 5) break;
+    if (isBlankHugeShell(anc, screenArea)) continue;
+    const duplicateOfPicked = chain.some(
+      (picked) =>
+        nearlySameBounds(picked.bounds, anc.bounds) &&
+        !(hasSemanticText(anc) && anc.text !== picked.text && anc.desc !== picked.desc),
+    );
+    if (duplicateOfPicked && !anc.clickable) continue;
+    if (duplicateOfPicked && hasSemanticText(target)) continue;
+    pushUnique(anc);
+    ancestorAdded++;
+  }
+
+  return chain.slice(0, 5);
+}
+
+/**
+ * Finds the semantic hit chain at point (x, y), prioritizing foreground elements,
+ * filtering out giant blank overlay shells, and returning only same-lineage nodes
+ * so unrelated occluded background branches never pollute the candidate bar.
+ */
+export function findSemanticHitChain(
+  nodes: UiNode[],
+  x: number,
+  y: number,
+  screen?: { width: number; height: number },
+): UiNode[] {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return [];
+  const screenArea = resolveScreenArea(nodes, screen);
+  const rawHits = nodes.filter((n) => {
+    const b = n.bounds;
+    if (!n.visible || area(b) <= 0) return false;
+    if (x < b.left || x >= b.right || y < b.top || y >= b.bottom) return false;
+    return !isBlankHugeShell(n, screenArea);
+  });
+
+  if (rawHits.length === 0) {
+    return findNodesAtPoint(nodes, x, y).slice(0, 4);
+  }
+
+  // Exact bounds dedup: keep stronger semantic / clickable / deeper node per box.
+  const byBox = new Map<string, UiNode>();
+  const rankNode = (n: UiNode) =>
+    (hasSemanticText(n) ? 1000 : 0) + (n.clickable ? 200 : 0) + n.depth;
+  for (const n of rawHits) {
+    const k = `${n.bounds.left},${n.bounds.top},${n.bounds.right},${n.bounds.bottom}`;
+    const prev = byBox.get(k);
+    if (!prev || rankNode(n) > rankNode(prev)) {
+      byBox.set(k, n);
+    }
+  }
+  const deduped = Array.from(byBox.values());
+
+  // Compute max depth reached along each hit node's in-hit descendant branch.
+  const branchDepthMap = new Map<number, number>();
+  for (const n of deduped) branchDepthMap.set(n.index, n.depth);
+  for (const n of deduped) {
+    let p = n.parentIndex;
+    const seen = new Set<number>();
+    while (p >= 0 && p < nodes.length && !seen.has(p)) {
+      seen.add(p);
+      const cur = branchDepthMap.get(p);
+      if (cur !== undefined && n.depth > cur) {
+        branchDepthMap.set(p, n.depth);
+      }
+      p = nodes[p].parentIndex;
+    }
+  }
+
+  const maxBranchDepth = Math.max(...Array.from(branchDepthMap.values()));
+  const ranked = [...deduped].sort((a, b) => {
+    const aNearFg = maxBranchDepth - (branchDepthMap.get(a.index) ?? a.depth) <= 1;
+    const bNearFg = maxBranchDepth - (branchDepthMap.get(b.index) ?? b.depth) <= 1;
+    if (aNearFg !== bNearFg) return aNearFg ? -1 : 1;
+
+    const aLabeledSmall = hasSemanticText(a) && area(a.bounds) < screenArea * 0.35;
+    const bLabeledSmall = hasSemanticText(b) && area(b.bounds) < screenArea * 0.35;
+    if (aLabeledSmall !== bLabeledSmall) return aLabeledSmall ? -1 : 1;
+
+    const locA = isLocatableNode(a);
+    const locB = isLocatableNode(b);
+    if (locA !== locB) return locA ? -1 : 1;
+
+    const areaDiff = area(a.bounds) - area(b.bounds);
+    if (areaDiff !== 0) return areaDiff;
+    return b.depth - a.depth;
+  });
+
+  const primary = ranked[0];
+  return primary ? buildNodeLineage(nodes, primary, screen) : [];
+}
+
 export function parseScreenshotResult(result: unknown): UiScreenshot | undefined {
   const parts: unknown[] = isRecord(result) && Array.isArray(result.content) ? result.content : [];
   const sc = isRecord(result) && isRecord(result.structuredContent) ? result.structuredContent : {};

@@ -613,13 +613,25 @@ export async function executeTapActionOnDevice(
   if (!clickTool) return { ok: false, message: "设备未提供 ui_click 工具。" };
 
   const point = resolveDevicePoint({ node, snapshot, ratioPoint });
+  const nodeLabel = node ? node.text.trim() || node.desc.trim() || shortId(node.id.trim()) : "";
   if (action === "click" && node?.clickable) {
-    const selector = nodeToMcpSelector(node, allNodes);
-    const primaryArgs: Record<string, unknown> | null = node.ref
-      ? { nodeRef: node.ref }
-      : Object.keys(selector).length > 0
-        ? { selector }
-        : null;
+    const hasOwnSemantic = Boolean(nodeLabel);
+    const uniqueSemantic = proposeSelectors(node, allNodes).find(
+      (cand) =>
+        cand.strategy !== "bounds" &&
+        cand.strategy !== "structure" &&
+        cand.localCount === 1 &&
+        cand.spec.length > 0 &&
+        cand.spec.every((cond) => ALLOWED_MCP_SELECTOR_KEYS.has(cond.key)),
+    );
+    let primaryArgs: Record<string, unknown> | null = null;
+    if (node.ref && hasOwnSemantic && (uniqueSemantic || allNodes.length <= 1)) {
+      primaryArgs = { nodeRef: node.ref };
+    } else if (uniqueSemantic) {
+      const sel: Record<string, string | number | boolean> = {};
+      for (const cond of uniqueSemantic.spec) sel[cond.key] = cond.value;
+      primaryArgs = { selector: sel };
+    }
     if (primaryArgs) {
       const res = await invokeDeviceTool(session, clickTool, primaryArgs, timeoutMs, signal);
       if (res.ok) {
@@ -627,7 +639,7 @@ export async function executeTapActionOnDevice(
           ok: true,
           toolName: clickTool.name,
           raw: res.raw,
-          message: `已在真机点击「${node.text || node.desc || shortId(node.id) || "控件"}」。`,
+          message: `已在真机点击「${nodeLabel || "控件"}」。`,
         };
       }
     }
@@ -642,7 +654,7 @@ export async function executeTapActionOnDevice(
     toolName: clickTool.name,
     raw: res.raw,
     message: res.ok
-      ? `已在真机点击 (${point.x}, ${point.y})。`
+      ? `已在真机点击${nodeLabel ? `「${nodeLabel}」` : ""} (${point.x}, ${point.y})。`
       : res.error || "真机点击失败。",
   };
 }
