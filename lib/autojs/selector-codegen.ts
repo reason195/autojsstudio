@@ -400,7 +400,15 @@ export function toBlock(
     return { type: "clickSelector", params: { [simple.key]: simple.value, timeout } };
   if (simple && action === "waitFor")
     return { type: "waitForElement", params: { [simple.key]: simple.value, timeout } };
-  if (simple && simple.key === "id" && action === "setText")
-    return { type: "inputText", params: { id: simple.value, text: opts.text ?? "", timeout } };
+  if (simple && action === "setText") {
+    if (simple.key === "id")
+      return { type: "inputText", params: { id: simple.value, text: opts.text ?? "", timeout } };
+    if (simple.key === "desc")
+      return { type: "inputText", params: { desc: simple.value, text: opts.text ?? "", timeout } };
+    return {
+      type: "inputText",
+      params: { targetText: simple.value, text: opts.text ?? "", timeout },
+    };
+  }
   return { type: "rawJs", params: { code: generateActionCode(c, action, { ...opts, timeout }) } };
 }

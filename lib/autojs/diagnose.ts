@@ -12,7 +12,7 @@ type JsNode = {
 type ParentMap = WeakMap<JsNode, JsNode>;
 
 const autoJsGlobals = new Set(
-  `auto device images ocr barcode yolo flow mail docs app text desc id click swipe back home sleep threads timers events storages floaty ui dialogs http shell engines files colors context activity runtime currentPackage currentActivity packageName toast toastLog log console require importClass importPackage Packages java javax android com org globalThis Continuation exit captureScreen launch launchApp setTimeout clearTimeout setInterval clearInterval Promise Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN Infinity NaN undefined Symbol BigInt Map Set WeakMap WeakSet ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array Reflect Proxy Intl Function eval arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape print gc`.split(
+  `auto device images ocr barcode yolo flow mail docs app text textContains textMatches textStartsWith textEndsWith desc descContains descMatches descStartsWith descEndsWith id idMatches idEndsWith idStartsWith className classNameMatches depth indexInParent click longClick swipe gesture gestures back home sleep random setText requestScreenCapture waitForActivity waitForPackage openAppSetting threads timers events storages floaty ui dialogs http shell engines files colors context activity runtime currentPackage currentActivity packageName toast toastLog log console require importClass importPackage Packages java javax android com org globalThis Continuation exit captureScreen launch launchApp setTimeout clearTimeout setInterval clearInterval Promise Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN Infinity NaN undefined Symbol BigInt Map Set WeakMap WeakSet ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array Reflect Proxy Intl Function eval arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape print gc`.split(
     /\s+/,
   ),
 );
@@ -374,18 +374,58 @@ function isReleaseCall(node: JsNode, name: string, refStarts: Set<number>): bool
   );
 }
 
+function isImageTruthyCheck(test: unknown, name: string, refs: Set<number>): boolean {
+  if (!isNode(test)) return false;
+  const isTargetRef = (node: unknown) => {
+    const idNode = identifier(node);
+    return Boolean(idNode && idNode.name === name && refs.has(idNode.start));
+  };
+  if (isTargetRef(test)) return true;
+  if (
+    test.type === "CallExpression" &&
+    identifier(test.callee)?.name === "Boolean" &&
+    Array.isArray(test.arguments) &&
+    test.arguments.length === 1 &&
+    isTargetRef(test.arguments[0])
+  ) {
+    return true;
+  }
+  if (
+    test.type === "BinaryExpression" &&
+    (test.operator === "!=" || test.operator === "!==")
+  ) {
+    const isNullish = (node: unknown) =>
+      isNode(node) &&
+      ((node.type === "Literal" && node.value === null) ||
+        (node.type === "Identifier" && node.name === "undefined"));
+    return (
+      (isTargetRef(test.left) && isNullish(test.right)) ||
+      (isTargetRef(test.right) && isNullish(test.left))
+    );
+  }
+  return false;
+}
+
 function statementEnsuresRelease(node: JsNode, name: string, refs: Set<number>): boolean {
   if (node.type === "ExpressionStatement" && isNode(node.expression))
     return isReleaseCall(node.expression, name, refs);
   if (node.type === "BlockStatement" && Array.isArray(node.body))
     return blockEnsuresRelease(node.body as JsNode[], name, refs);
-  if (node.type === "IfStatement")
+  if (node.type === "IfStatement") {
+    if (
+      isNode(node.consequent) &&
+      !node.alternate &&
+      isImageTruthyCheck(node.test, name, refs)
+    ) {
+      return statementEnsuresRelease(node.consequent, name, refs);
+    }
     return (
       isNode(node.consequent) &&
       isNode(node.alternate) &&
       statementEnsuresRelease(node.consequent, name, refs) &&
       statementEnsuresRelease(node.alternate, name, refs)
     );
+  }
   if (node.type === "TryStatement") {
     if (isNode(node.finalizer)) return statementEnsuresRelease(node.finalizer, name, refs);
     return (

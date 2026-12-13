@@ -213,4 +213,47 @@ describe("AutoJs6 diagnostics", () => {
     );
     expect(items.some((x) => x.code === "IMAGE_LEAK")).toBe(true);
   });
+  it("injects auto.waitFor and __ensureScreenCapture only when needed and avoids null recycle crash", () => {
+    const httpOnly = generateCode({
+      id: "http-only",
+      name: "http-only",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [{ id: "l1", type: "log", params: { message: "hello" } }],
+      modules: [],
+    });
+    expect(httpOnly).toContain("function main()");
+    expect(httpOnly).not.toContain("async function main()");
+    expect(httpOnly).not.toContain("auto.waitFor()");
+    expect(httpOnly).not.toContain("__ensureScreenCapture");
+
+    const uiAndOcr = generateCode({
+      id: "ui-ocr",
+      name: "ui-ocr",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [
+        { id: "c1", type: "clickSelector", params: { text: "签到", timeout: 2000 } },
+        { id: "o1", type: "ocr", params: { engine: "rapid" } },
+      ],
+      modules: [],
+    });
+    expect(uiAndOcr).toContain("if (!auto.service) auto.waitFor();");
+    expect(uiAndOcr).toContain("__ensureScreenCapture()");
+    expect(uiAndOcr).toContain("if (image_o1) image_o1.recycle();");
+    const diags = diagnoseScript(uiAndOcr, { ...emptyPlugins, ocr: "available" });
+    expect(diags.some((x) => x.code === "IMAGE_LEAK")).toBe(false);
+    expect(diags.some((x) => x.severity === "ERROR")).toBe(false);
+
+    const asyncRaw = generateCode({
+      id: "async-raw",
+      name: "async-raw",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [{ id: "r1", type: "rawJs", params: { code: "const v = await Promise.resolve(1); console.log(v);" } }],
+      modules: [],
+    });
+    expect(asyncRaw).toContain("async function main()");
+    expect(asyncRaw).toContain("main().catch");
+  });
 });

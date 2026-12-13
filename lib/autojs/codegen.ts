@@ -20,6 +20,106 @@ const num = (p: Block["params"], key: string, fallback: number) => Number(p?.[ke
 const selectorOf = (p: Block["params"], fallbackText: string) =>
   p?.id ? `id(${q(p.id)})` : p?.desc ? `desc(${q(p.desc)})` : `text(${q(p?.text || fallbackText)})`;
 
+const ACCESSIBILITY_BLOCK_TYPES = new Set([
+  "clickSelector",
+  "waitForElement",
+  "inputText",
+  "clickPoint",
+  "swipe",
+  "back",
+  "home",
+  "ocr",
+  "findColor",
+  "findMultiColors",
+  "yoloDetect",
+  "flow",
+  "barcodeDetectAll",
+]);
+
+const SCREEN_CAPTURE_BLOCK_TYPES = new Set([
+  "ocr",
+  "findColor",
+  "findMultiColors",
+  "yoloDetect",
+]);
+
+const RAW_ACCESSIBILITY_RE =
+  /\b(?:text|textContains|textMatches|desc|descContains|descMatches|id|idMatches|click|longClick|swipe|gesture|back|home|setText|currentPackage|images\.captureScreen|captureScreen)\s*\(|__(?:guardCheck|clickByBounds|safeBackToAnchor|waitAndReturn|safeScrollUp|swipeDir|smartTapImage|matchesAnchor|clickRatioFallback)\b/;
+const RAW_CAPTURE_RE = /(?:images\.captureScreen|captureScreen)\s*\(/;
+const RAW_AWAIT_RE = /\bawait\b/;
+
+type ProjectCapabilities = {
+  hasExplicitWaitForAccessibility: boolean;
+  needsAccessibility: boolean;
+  needsScreenCapture: boolean;
+  needsAsyncMain: boolean;
+};
+
+function scanBlocks(blocks: Block[], caps: ProjectCapabilities): void {
+  for (const block of blocks) {
+    if (block.type === "waitForAccessibility") {
+      caps.hasExplicitWaitForAccessibility = true;
+    }
+    if (ACCESSIBILITY_BLOCK_TYPES.has(block.type)) {
+      caps.needsAccessibility = true;
+    }
+    if (SCREEN_CAPTURE_BLOCK_TYPES.has(block.type)) {
+      caps.needsScreenCapture = true;
+    }
+    if (block.type === "rawJs") {
+      const code = String(block.params?.code ?? "");
+      if (RAW_ACCESSIBILITY_RE.test(code)) caps.needsAccessibility = true;
+      if (RAW_CAPTURE_RE.test(code)) caps.needsScreenCapture = true;
+      if (RAW_AWAIT_RE.test(code)) caps.needsAsyncMain = true;
+    }
+    if (block.body?.length) scanBlocks(block.body, caps);
+    if (block.else?.length) scanBlocks(block.else, caps);
+    if (block.catch?.length) scanBlocks(block.catch, caps);
+  }
+}
+
+function analyzeProjectCapabilities(project: Project): ProjectCapabilities {
+  const caps: ProjectCapabilities = {
+    hasExplicitWaitForAccessibility: false,
+    needsAccessibility: false,
+    needsScreenCapture: false,
+    needsAsyncMain: false,
+  };
+  scanBlocks(project.root, caps);
+  for (const mod of project.modules) {
+    scanBlocks(mod.blocks, caps);
+  }
+  return caps;
+}
+
+function pushScreenCaptureLines(
+  pushText: (text: string) => void,
+  pad: string,
+  id: string,
+  innerLines: string[],
+  skipMessage: string,
+): void {
+  const body = innerLines.map((line) => `${pad}      ${line}`).join("\n");
+  pushText(
+    [
+      `${pad}if (__ensureScreenCapture()) {`,
+      `${pad}  const image_${id} = images.captureScreen();`,
+      `${pad}  try {`,
+      `${pad}    if (image_${id}) {`,
+      body,
+      `${pad}    } else {`,
+      `${pad}      console.warn(${q(skipMessage)});`,
+      `${pad}    }`,
+      `${pad}  } finally {`,
+      `${pad}    if (image_${id}) image_${id}.recycle();`,
+      `${pad}  }`,
+      `${pad}} else {`,
+      `${pad}  console.warn(${q("未获取截图权限，已跳过当前图像识别步骤")});`,
+      `${pad}}`,
+    ].join("\n"),
+  );
+}
+
 function renderBlockLines(
   block: Block,
   depth: number,
@@ -67,37 +167,102 @@ function renderBlockLines(
     case "clickSelector": {
       const selector = selectorOf(p, "签到");
       pushText(
-        `${pad}const node_${id} = ${selector}.findOne(${Math.max(0, num(p, "timeout", 3000))});\n${pad}if (node_${id}) {\n${pad}  if (node_${id}.clickable()) {\n${pad}    node_${id}.click();\n${pad}  } else {\n${pad}    const rect_${id} = node_${id}.bounds();\n${pad}    const cx_${id} = rect_${id}.centerX();\n${pad}    const cy_${id} = rect_${id}.centerY();\n${pad}    if (cx_${id} > 24 && cy_${id} > 72 && cy_${id} < device.height - 48) click(cx_${id}, cy_${id});\n${pad}  }\n${pad}}`,
+        [
+          `${pad}const node_${id} = ${selector}.findOne(${Math.max(0, num(p, "timeout", 3000))});`,
+          `${pad}if (node_${id}) {`,
+          `${pad}  const clicked_${id} = node_${id}.clickable() ? node_${id}.click() : false;`,
+          `${pad}  if (!clicked_${id}) {`,
+          `${pad}    const rect_${id} = node_${id}.bounds();`,
+          `${pad}    if (rect_${id}) {`,
+          `${pad}      const cx_${id} = rect_${id}.centerX();`,
+          `${pad}      const cy_${id} = rect_${id}.centerY();`,
+          `${pad}      if (cx_${id} > 24 && cy_${id} > 72 && cy_${id} < device.height - 48) click(cx_${id}, cy_${id});`,
+          `${pad}    }`,
+          `${pad}  }`,
+          `${pad}}`,
+        ].join("\n"),
       );
       break;
     }
     case "launchApp": {
-      if (p.packageName) {
+      const pkg = String(p.packageName ?? "").trim();
+      const appName = String(p.appName ?? "").trim();
+      const waitMs = Math.max(0, num(p, "waitMs", 0));
+      if (pkg && appName) {
         lines.push(
-          `${pad}if (!app.launch(${q(p.packageName)})) throw new Error(${q(`无法启动应用：${p.packageName}`)});`,
+          `${pad}if (!app.launch(${q(pkg)}) && !app.launchApp(${q(appName)})) throw new Error(${q(`无法启动应用：${pkg} / ${appName}`)});`,
+        );
+      } else if (pkg) {
+        lines.push(
+          `${pad}if (!app.launch(${q(pkg)})) throw new Error(${q(`无法启动应用：${pkg}`)});`,
         );
       } else {
-        const appName = String(p.appName || "设置");
+        const targetName = appName || "设置";
         lines.push(
-          `${pad}if (!app.launchApp(${q(appName)})) throw new Error(${q(`无法启动应用：${appName}`)});`,
+          `${pad}if (!app.launchApp(${q(targetName)})) throw new Error(${q(`无法启动应用：${targetName}`)});`,
         );
       }
+      if (waitMs > 0) lines.push(`${pad}sleep(${waitMs});`);
       break;
     }
     case "waitForElement": {
       const selector = selectorOf(p, "签到");
-      pushText(
-        `${pad}const wait_${id} = ${selector}.findOne(${Math.max(0, num(p, "timeout", 5000))});\n${pad}if (!wait_${id}) throw new Error(${q(`等待控件超时：${selector}`)});`,
-      );
+      const timeout = Math.max(0, num(p, "timeout", 5000));
+      const onMissing = String(p.onMissing ?? "throw");
+      if (onMissing === "skip") {
+        pushText(
+          `${pad}const wait_${id} = ${selector}.findOne(${timeout});\n${pad}if (!wait_${id}) console.warn(${q(`等待控件超时（已跳过）：${selector}`)});`,
+        );
+      } else if (onMissing === "pause") {
+        pushText(
+          `${pad}const wait_${id} = ${selector}.findOne(${timeout});\n${pad}if (!wait_${id}) {\n${pad}  toastLog(${q(`等待控件超时：${selector}，请手动处理`)});\n${pad}  sleep(8000);\n${pad}}`,
+        );
+      } else if (onMissing === "retry") {
+        pushText(
+          `${pad}let wait_${id} = ${selector}.findOne(${timeout});\n${pad}if (!wait_${id}) {\n${pad}  sleep(1000);\n${pad}  wait_${id} = ${selector}.findOne(${timeout});\n${pad}}\n${pad}if (!wait_${id}) console.warn(${q(`等待控件超时（重试后跳过）：${selector}`)});`,
+        );
+      } else {
+        pushText(
+          `${pad}const wait_${id} = ${selector}.findOne(${timeout});\n${pad}if (!wait_${id}) throw new Error(${q(`等待控件超时：${selector}`)});`,
+        );
+      }
       break;
     }
     case "inputText": {
-      if (p.id) {
+      const hasValue = p.value !== undefined && String(p.value) !== "";
+      const inputVal = hasValue ? String(p.value) : String(p.text ?? "");
+      const timeout = Math.max(0, num(p, "timeout", 3000));
+      const targetSelector = p.id
+        ? `id(${q(p.id)})`
+        : p.desc
+          ? `desc(${q(p.desc)})`
+          : p.targetText
+            ? `text(${q(p.targetText)})`
+            : "";
+      if (targetSelector) {
+        const onMissing = String(p.onMissing ?? "throw");
+        const missingLine =
+          onMissing === "skip"
+            ? `${pad}  console.warn(${q(`未找到输入框：${targetSelector}`)});`
+            : onMissing === "pause"
+              ? `${pad}  toastLog(${q(`未找到输入框：${targetSelector}，请手动处理`)});\n${pad}  sleep(8000);`
+              : `${pad}  throw new Error(${q(`未找到输入框：${p.id || p.desc || p.targetText}`)});`;
         pushText(
-          `${pad}const input_${id} = id(${q(p.id)}).findOne(${Math.max(0, num(p, "timeout", 3000))});\n${pad}if (!input_${id}) throw new Error(${q(`未找到输入框：${p.id}`)});\n${pad}input_${id}.setText(${q(p.text)});`,
+          [
+            `${pad}const input_${id} = ${targetSelector}.findOne(${timeout});`,
+            `${pad}if (!input_${id}) {`,
+            missingLine,
+            `${pad}} else if (!input_${id}.setText(${q(inputVal)})) {`,
+            `${pad}  const rect_${id} = input_${id}.bounds();`,
+            `${pad}  if (rect_${id} && rect_${id}.centerX() > 0 && rect_${id}.centerY() > 0) click(rect_${id}.centerX(), rect_${id}.centerY());`,
+            `${pad}  else input_${id}.click();`,
+            `${pad}  sleep(250);`,
+            `${pad}  setText(${q(inputVal)});`,
+            `${pad}}`,
+          ].join("\n"),
         );
       } else {
-        lines.push(`${pad}setText(${q(p.text)});`);
+        lines.push(`${pad}setText(${q(inputVal)});`);
       }
       break;
     }
@@ -110,39 +275,91 @@ function renderBlockLines(
     case "log":
       lines.push(`${pad}console.log(${q(p.message)});`);
       break;
-    case "swipe":
-      lines.push(
-        `${pad}swipe(${num(p, "x1", 500)}, ${num(p, "y1", 1500)}, ${num(p, "x2", 500)}, ${num(p, "y2", 600)}, ${num(p, "duration", 450)});`,
-      );
+    case "swipe": {
+      const duration = Math.max(1, num(p, "duration", 450));
+      const dir = String(p.dir ?? "").trim();
+      if (dir === "up") {
+        lines.push(
+          `${pad}swipe(Math.round(device.width * 0.5), Math.round(device.height * 0.75), Math.round(device.width * 0.5), Math.round(device.height * 0.28), ${duration});`,
+        );
+      } else if (dir === "down") {
+        lines.push(
+          `${pad}swipe(Math.round(device.width * 0.5), Math.round(device.height * 0.28), Math.round(device.width * 0.5), Math.round(device.height * 0.75), ${duration});`,
+        );
+      } else if (dir === "left") {
+        lines.push(
+          `${pad}swipe(Math.round(device.width * 0.82), Math.round(device.height * 0.5), Math.round(device.width * 0.18), Math.round(device.height * 0.5), ${duration});`,
+        );
+      } else if (dir === "right") {
+        lines.push(
+          `${pad}swipe(Math.round(device.width * 0.18), Math.round(device.height * 0.5), Math.round(device.width * 0.82), Math.round(device.height * 0.5), ${duration});`,
+        );
+      } else {
+        lines.push(
+          `${pad}swipe(${num(p, "x1", 500)}, ${num(p, "y1", 1500)}, ${num(p, "x2", 500)}, ${num(p, "y2", 600)}, ${duration});`,
+        );
+      }
       break;
+    }
     case "ocr": {
       const engine = ["mlkit", "paddle", "rapid"].includes(expr(p, "engine", "rapid"))
         ? expr(p, "engine", "rapid")
         : "rapid";
-      pushText(
-        `${pad}const image_${id} = images.captureScreen();\n${pad}try {\n${pad}  const text_${id} = ocr.${engine}.recognizeText(image_${id});\n${pad}  console.log(text_${id});\n${pad}} finally {\n${pad}  image_${id}.recycle();\n${pad}}`,
+      pushScreenCaptureLines(
+        pushText,
+        pad,
+        id,
+        [
+          `const text_${id} = ocr.${engine}.recognizeText(image_${id});`,
+          `console.log(Array.isArray(text_${id}) ? text_${id}.join("\\n") : text_${id});`,
+        ],
+        "OCR 截图返回空图像，已跳过识别",
       );
       break;
     }
     case "findColor":
-      pushText(
-        `${pad}const image_${id} = images.captureScreen();\n${pad}try {\n${pad}  const point_${id} = images.findColor(image_${id}, ${q(p.color || "#C6F36A")}, { region: [${num(p, "x", 0)}, ${num(p, "y", 0)}, ${num(p, "width", 500)}, ${num(p, "height", 500)}] });\n${pad}  if (point_${id}) console.log(point_${id});\n${pad}} finally { image_${id}.recycle(); }`,
+      pushScreenCaptureLines(
+        pushText,
+        pad,
+        id,
+        [
+          `const point_${id} = images.findColor(image_${id}, ${q(p.color || "#C6F36A")}, { region: [${num(p, "x", 0)}, ${num(p, "y", 0)}, ${num(p, "width", 500)}, ${num(p, "height", 500)}] });`,
+          `if (point_${id}) console.log(point_${id});`,
+        ],
+        "找色截图返回空图像，已跳过",
       );
       break;
     case "findMultiColors":
-      pushText(
-        `${pad}const image_${id} = images.captureScreen();\n${pad}try {\n${pad}  const point_${id} = images.findMultiColors(image_${id}, ${q(p.color || "#C6F36A")}, [[${num(p, "dx", 8)}, ${num(p, "dy", 8)}, ${q(p.extraColor || "#FFFFFF")}]], { region: [0, 0, device.width, device.height] });\n${pad}  if (point_${id}) console.log(point_${id});\n${pad}} finally { image_${id}.recycle(); }`,
+      pushScreenCaptureLines(
+        pushText,
+        pad,
+        id,
+        [
+          `const point_${id} = images.findMultiColors(image_${id}, ${q(p.color || "#C6F36A")}, [[${num(p, "dx", 8)}, ${num(p, "dy", 8)}, ${q(p.extraColor || "#FFFFFF")}]], { region: [0, 0, device.width, device.height] });`,
+          `if (point_${id}) console.log(point_${id});`,
+        ],
+        "多点找色截图返回空图像，已跳过",
       );
       break;
     case "barcodeDetectAll":
       pushText(
-        `${pad}const codes_${id} = barcode.detectAll();\n${pad}codes_${id}.forEach((code) => console.log(code.getRawValue()));`,
+        `${pad}const codes_${id} = barcode.detectAll();\n${pad}if (codes_${id}) {\n${pad}  for (const code_${id} of codes_${id}) console.log(code_${id} && code_${id}.getRawValue ? code_${id}.getRawValue() : code_${id});\n${pad}}`,
       );
       break;
     case "yoloDetect":
+      pushText(`${pad}// YOLO 需要已启用的 Provider、模型目录与匹配的 AutoJs6 版本。`);
       pushText(
-        `${pad}// YOLO 需要已启用的 Provider、模型目录与匹配的 AutoJs6 版本。\n${pad}const detector_${id} = yolo.load(${q(p.modelDir || "./models/yolo11n")}, { component: ${q(p.component || "package/.ProviderService")}, device: "cpu" });\n${pad}try {\n${pad}  const image_${id} = images.captureScreen();\n${pad}  try { const detections_${id} = detector_${id}.detect(image_${id}); console.log(detections_${id}); } finally { image_${id}.recycle(); }\n${pad}} finally { detector_${id}.close(); }`,
+        `${pad}const detector_${id} = yolo.load(${q(p.modelDir || "./models/yolo11n")}, { component: ${q(p.component || "package/.ProviderService")}, device: "cpu" });`,
       );
+      pushText(`${pad}try {`);
+      pushScreenCaptureLines(
+        pushText,
+        `${pad}  `,
+        id,
+        [`const detections_${id} = detector_${id}.detect(image_${id});`, `console.log(detections_${id});`],
+        "YOLO 截图返回空图像，已跳过检测",
+      );
+      pushText(`${pad}} finally {\n${pad}  detector_${id}.close();\n${pad}}`);
       break;
     case "if":
       lines.push(`${pad}if (${expr(p, "condition", "true")}) {`);
@@ -197,21 +414,56 @@ function renderBlockLines(
 }
 
 export function generateCodeWithMap(project: Project): CodegenWithMapResult {
+  const caps = analyzeProjectCapabilities(project);
   const lines: string[] = [
     '"use strict";',
     "",
     `// Generated for AutoJs6 ${project.targetVersion} / ${project.runtime}`,
     "// Verify optional plugin availability on the target device before running.",
     "",
-    "async function main() {",
   ];
+
+  if (caps.needsScreenCapture) {
+    lines.push(
+      "let __screenCaptureReady = false;",
+      "function __ensureScreenCapture() {",
+      "  if (__screenCaptureReady) return true;",
+      "  try {",
+      "    const probe = images.captureScreen();",
+      "    try {",
+      "      if (probe) {",
+      "        __screenCaptureReady = true;",
+      "        return true;",
+      "      }",
+      "    } finally {",
+      "      if (probe) probe.recycle();",
+      "    }",
+      "  } catch (e) {}",
+      '  if (typeof requestScreenCapture === "function") {',
+      "    try {",
+      "      __screenCaptureReady = Boolean(requestScreenCapture(false));",
+      "      return __screenCaptureReady;",
+      "    } catch (e2) {}",
+      "  }",
+      "  return false;",
+      "}",
+      "",
+    );
+  }
+
+  lines.push(caps.needsAsyncMain ? "async function main() {" : "function main() {");
   const blockRanges: Record<string, BlockLineRange> = {};
 
+  const injectWaitFor = caps.needsAccessibility && !caps.hasExplicitWaitForAccessibility;
+  if (injectWaitFor) {
+    lines.push("  if (!auto.service) auto.waitFor();");
+  }
+
   if (project.root.length === 0) {
-    lines.push("");
+    if (!injectWaitFor) lines.push("");
   } else {
     project.root.forEach((block, index) => {
-      if (index > 0) lines.push("");
+      if (index > 0 || injectWaitFor) lines.push("");
       renderBlockLines(block, 1, lines, blockRanges);
     });
   }
@@ -236,7 +488,11 @@ export function generateCodeWithMap(project: Project): CodegenWithMapResult {
     lines.push("");
   }
 
-  lines.push("main().catch((error) => console.error(error));");
+  lines.push(
+    caps.needsAsyncMain
+      ? "main().catch((error) => console.error(error));"
+      : "main();",
+  );
   lines.push("");
 
   return {

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { generateCode } from "../lib/autojs/codegen";
+import { diagnoseScript } from "../lib/autojs/diagnose";
+import { emptyPlugins } from "../lib/autojs/models";
 import type { UiNode, UiSnapshot } from "../lib/mcp/ui-tree";
 import {
+  buildHttpRequestBlock,
   buildTapBlock,
   computeNodeRatio,
   DEFAULT_STUDIO_GUARDS,
@@ -100,5 +104,337 @@ describe("tap-builder", () => {
   it("leaves plain scripts untouched when no studio helpers are referenced", () => {
     const plain = 'auto.waitFor();\ntoastLog("hi");';
     expect(wrapScriptWithGuards(plain, DEFAULT_STUDIO_GUARDS)).toBe(plain);
+  });
+
+  it("aligns inputText value/text across tap-builder and codegen for id/desc/text/no-node", () => {
+    const editNode = makeNode({
+      className: "android.widget.EditText",
+      id: "com.demo:id/search_input",
+      text: "搜索商品",
+      editable: true,
+    });
+    const block = buildTapBlock({
+      action: "inputText",
+      node: editNode,
+      snapshot: makeSnapshot([editNode]),
+      inputText: "无线耳机",
+    });
+    expect(block.type).toBe("inputText");
+    expect(block.params?.value).toBe("无线耳机");
+    expect(block.params?.text).toBe("无线耳机");
+    expect(block.params?.id).toBe("search_input");
+    expect(describeBlockHuman({ id: "in1", ...block }).title).toContain("无线耳机");
+
+    const textOnlyNode = makeNode({ id: "", desc: "", text: "请输入关键词" });
+    const textOnlyBlock = buildTapBlock({
+      action: "inputText",
+      node: textOnlyNode,
+      snapshot: makeSnapshot([textOnlyNode]),
+      inputText: "显示器",
+    });
+    expect(textOnlyBlock.params?.targetText).toBe("请输入关键词");
+    expect(textOnlyBlock.params?.value).toBe("显示器");
+
+    const noNodeBlock = buildTapBlock({ action: "inputText", inputText: "直接填入" });
+    expect(noNodeBlock.params?.value).toBe("直接填入");
+
+    const code = generateCode({
+      id: "input-test",
+      name: "input-test",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [
+        { id: "s1", ...block },
+        { id: "s2", ...textOnlyBlock },
+        { id: "s3", type: "inputText", params: { desc: "密码框", value: "abc123", onMissing: "skip" } },
+        { id: "s4", ...noNodeBlock },
+      ],
+      modules: [],
+    });
+    expect(code).toContain('id("search_input").findOne(3000)');
+    expect(code).toContain('setText("无线耳机")');
+    expect(code).toContain('text("请输入关键词").findOne(3000)');
+    expect(code).toContain('setText("显示器")');
+    expect(code).toContain('desc("密码框").findOne(3000)');
+    expect(code).toContain('setText("abc123")');
+    expect(code).toContain('setText("直接填入")');
+  });
+
+  it("emits runtime __anchorExpr and evaluates selector/plain anchors in __matchesAnchor", () => {
+    const node = makeNode({ id: "com.demo:id/anchorBtn", text: "返回首页" });
+    const anchorBlock = buildTapBlock({
+      action: "anchor",
+      node,
+      snapshot: makeSnapshot([node]),
+    });
+    const safeBackBlock = buildTapBlock({ action: "safeBack", waitSec: 1 });
+    const rawCode = generateCode({
+      id: "anchor-test",
+      name: "anchor-test",
+      targetVersion: "6.8.0+",
+      runtime: "Rhino 2.0.0-SNAPSHOT",
+      root: [
+        { id: "a1", ...anchorBlock },
+        { id: "b1", ...safeBackBlock },
+      ],
+      modules: [],
+    });
+    const wrapped = wrapScriptWithGuards(rawCode, DEFAULT_STUDIO_GUARDS);
+    expect(wrapped.startsWith('"use strict";')).toBe(true);
+    expect(wrapped).toContain('var __anchorExpr = "id(\\"com.demo:id/anchorBtn\\")";');
+    expect(wrapped).toContain("function __matchesAnchor");
+
+    // Execute generated __matchesAnchor against mock AutoJs6 selector functions
+    const makeSel = (parts: string[]) => {
+      const api: Record<string, unknown> = {
+        className: (v: string) => makeSel([...parts, `className:${v}`]),
+        depth: (v: number) => makeSel([...parts, `depth:${v}`]),
+        exists: () =>
+          parts.join("|") === "id:com.demo:id/anchorBtn" ||
+          parts.join("|") === "desc:任务中心" ||
+          parts.join("|") === "text:签到|className:android.widget.Button" ||
+          parts.join("|") === "textMatches:/做任务|领奖励/" ||
+          parts.join("|") === "textContains:纯文本锚点",
+      };
+      return api;
+    };
+    const helperHeader = wrapped.split("function main()")[0];
+    const evalAnchor = new Function(
+      "device",
+      "id",
+      "desc",
+      "text",
+      "textContains",
+      "textMatches",
+      "descContains",
+      "className",
+      "depth",
+      `${helperHeader}\nreturn __matchesAnchor;`,
+    )(
+      { width: 1080, height: 2400 },
+      (v: string) => makeSel([`id:${v}`]),
+      (v: string) => makeSel([`desc:${v}`]),
+      (v: string) => makeSel([`text:${v}`]),
+      (v: string) => makeSel([`textContains:${v}`]),
+      (v: RegExp) => makeSel([`textMatches:${String(v)}`]),
+      (v: string) => makeSel([`descContains:${v}`]),
+      (v: string) => makeSel([`className:${v}`]),
+      (v: number) => makeSel([`depth:${v}`]),
+    ) as (expr: string) => boolean;
+
+    expect(evalAnchor('id("com.demo:id/anchorBtn")')).toBe(true);
+    expect(evalAnchor('desc("任务中心")')).toBe(true);
+    expect(evalAnchor('text("签到").className("android.widget.Button")')).toBe(true);
+    expect(evalAnchor("textMatches(/做任务|领奖励/)")).toBe(true);
+    expect(evalAnchor("纯文本锚点")).toBe(true);
+    expect(evalAnchor('id("com.demo:id/missing")')).toBe(false);
+  });
+
+  it("enforces guards.ratioCoords toggle for bounds/ratio fallback and OCR fallback", () => {
+    const node = makeNode();
+    const clickBlock = buildTapBlock({ action: "click", node, snapshot: makeSnapshot([node]) });
+    const rawCode = String(clickBlock.params?.code ?? "");
+
+    const disabledWrapped = wrapScriptWithGuards(rawCode, {
+      ...DEFAULT_STUDIO_GUARDS,
+      ratioCoords: false,
+    });
+    expect(disabledWrapped).toContain("var __RATIO_COORDS_ENABLED = false;");
+
+    const clicks: [number, number][] = [];
+    const nodeClicks: string[] = [];
+    const headerDisabled = disabledWrapped.split("// [TAP:click]")[0];
+    const runnerDisabled = new Function(
+      "device",
+      "click",
+      "textMatches",
+      "textContains",
+      "descContains",
+      "sleep",
+      "toastLog",
+      "swipe",
+      "gesture",
+      "back",
+      "currentPackage",
+      `${headerDisabled}\nreturn { __clickByBounds: __clickByBounds, __clickRatioFallback: __clickRatioFallback, __smartTapImage: __smartTapImage };`,
+    )(
+      { width: 1080, height: 2400 },
+      (x: number, y: number) => clicks.push([x, y]),
+      () => ({ exists: () => false, findOnce: () => null }),
+      () => ({ exists: () => false }),
+      () => ({ exists: () => false }),
+      () => {},
+      () => {},
+      () => {},
+      () => {},
+      () => {},
+      () => "com.example.app",
+    ) as {
+      __clickByBounds: (n: unknown) => boolean;
+      __clickRatioFallback: (x: number, y: number) => boolean;
+      __smartTapImage: (kw: string, x: number, y: number) => boolean;
+    };
+
+    // With ratioCoords=false: uses node.click(), NEVER coordinate click()
+    expect(
+      runnerDisabled.__clickByBounds({
+        bounds: () => ({ centerX: () => 540, width: () => 100, height: () => 50 }),
+        click: () => {
+          nodeClicks.push("node.click");
+          return true;
+        },
+        parent: () => null,
+      }),
+    ).toBe(true);
+    expect(nodeClicks).toEqual(["node.click"]);
+    expect(clicks).toEqual([]);
+    expect(runnerDisabled.__clickRatioFallback(0.5, 0.5)).toBe(false);
+    expect(runnerDisabled.__smartTapImage("找不着", 0.5, 0.5)).toBe(false);
+    expect(clicks).toEqual([]);
+
+    // With ratioCoords=true: uses bounds center click and allows ratio fallback
+    const enabledWrapped = wrapScriptWithGuards(rawCode, {
+      ...DEFAULT_STUDIO_GUARDS,
+      ratioCoords: true,
+    });
+    const headerEnabled = enabledWrapped.split("// [TAP:click]")[0];
+    const enabledClicks: [number, number][] = [];
+    const runnerEnabled = new Function(
+      "device",
+      "click",
+      "textMatches",
+      "textContains",
+      "descContains",
+      "sleep",
+      "toastLog",
+      "swipe",
+      "gesture",
+      "back",
+      "currentPackage",
+      `${headerEnabled}\nreturn { __clickByBounds: __clickByBounds, __clickRatioFallback: __clickRatioFallback };`,
+    )(
+      { width: 1080, height: 2400 },
+      (x: number, y: number) => enabledClicks.push([x, y]),
+      () => ({ exists: () => false, findOnce: () => null }),
+      () => ({ exists: () => false }),
+      () => ({ exists: () => false }),
+      () => {},
+      () => {},
+      () => {},
+      () => {},
+      () => {},
+      () => "com.example.app",
+    ) as {
+      __clickByBounds: (n: unknown) => boolean;
+      __clickRatioFallback: (x: number, y: number) => boolean;
+    };
+
+    expect(
+      runnerEnabled.__clickByBounds({
+        bounds: () => ({ centerX: () => 540, centerY: () => 600, width: () => 100, height: () => 50 }),
+        click: () => true,
+      }),
+    ).toBe(true);
+    expect(enabledClicks).toEqual([[540, 600]]);
+    expect(runnerEnabled.__clickRatioFallback(0.5, 0.25)).toBe(true);
+    expect(enabledClicks).toEqual([
+      [540, 600],
+      [540, 600],
+    ]);
+  });
+
+  it("generalizes browse keywords and hostPackage while keeping JD/ecommerce compatibility", () => {
+    const genericSnap: UiSnapshot = {
+      ...makeSnapshot([]),
+      window: { packageName: "com.example.news" },
+    };
+    const genericBrowse = buildTapBlock({ action: "browse", snapshot: genericSnap, waitSec: 12 });
+    const genericCode = String(genericBrowse.params?.code ?? "");
+    expect(genericCode).not.toContain("+1京豆");
+    expect(genericCode).toContain("已完成");
+
+    const customBrowse = buildTapBlock({
+      action: "browse",
+      snapshot: genericSnap,
+      stopKeywords: ["任务已达标", "领奖成功"],
+    });
+    expect(String(customBrowse.params?.code ?? "")).toContain("任务已达标");
+
+    const jdBrowse = buildTapBlock({
+      action: "browse",
+      snapshot: makeSnapshot([]),
+    });
+    expect(String(jdBrowse.params?.code ?? "")).toContain("+1京豆");
+
+    const genericCross = buildTapBlock({
+      action: "crossReturn",
+      snapshot: genericSnap,
+      waitSec: 8,
+    });
+    expect(String(genericCross.params?.code ?? "")).toContain("com.example.news");
+    expect(String(genericCross.params?.code ?? "")).not.toContain("com.jingdong.app.mall");
+  });
+
+  it("builds launchApp, waitForElement, swipeDir, and sanitized http.request blocks", () => {
+    const snap = makeSnapshot([makeNode()]);
+    const launch = buildTapBlock({ action: "launchApp", snapshot: snap, waitSec: 2 });
+    expect(launch.type).toBe("launchApp");
+    expect(launch.params?.packageName).toBe("com.jingdong.app.mall");
+
+    const waitEl = buildTapBlock({
+      action: "waitForElement",
+      node: makeNode(),
+      snapshot: snap,
+      waitSec: 4,
+      onMissing: "skip",
+    });
+    expect(waitEl.type).toBe("waitForElement");
+    expect(waitEl.params?.onMissing).toBe("skip");
+
+    const swipeLeft = buildTapBlock({ action: "swipeDir", swipeDir: "left", waitSec: 1 });
+    expect(swipeLeft.type).toBe("rawJs");
+    expect(String(swipeLeft.params?.code ?? "")).toContain('__swipeDir("left", 450)');
+    expect(describeBlockHuman({ id: "sw1", ...swipeLeft }).tag).toBe("滑动");
+
+    const httpBlock1 = buildHttpRequestBlock({
+      method: "POST",
+      url: "https://api.example.com/task?token=secret123&page=1",
+      headers: {
+        Cookie: "pt_key=abc; pt_pin=xyz",
+        "User-Agent": "AutoJs6",
+      },
+      body: { action: "claim", secret: "topsecret" },
+    });
+    const httpBlock2 = buildHttpRequestBlock({
+      method: "GET",
+      url: "https://api.example.com/status",
+    });
+    const httpCode1 = String(httpBlock1.params?.code ?? "");
+    expect(httpCode1).not.toContain("secret123");
+    expect(httpCode1).not.toContain("pt_key=abc");
+    expect(httpCode1).not.toContain("topsecret");
+    expect(httpCode1).toContain("<请替换为有效凭证>");
+    expect(describeBlockHuman({ id: "h1", ...httpBlock1 }).tag).toBe("网络请求");
+
+    const combined = wrapScriptWithGuards(
+      generateCode({
+        id: "full-flow",
+        name: "full-flow",
+        targetVersion: "6.8.0+",
+        runtime: "Rhino 2.0.0-SNAPSHOT",
+        root: [
+          { id: "l1", ...launch },
+          { id: "w1", ...waitEl },
+          { id: "sw1", ...swipeLeft },
+          { id: "h1", ...httpBlock1 },
+          { id: "h2", ...httpBlock2 },
+        ],
+        modules: [],
+      }),
+      DEFAULT_STUDIO_GUARDS,
+    );
+    const diags = diagnoseScript(combined, emptyPlugins);
+    expect(diags.some((d) => d.severity === "ERROR")).toBe(false);
+    expect(diags.some((d) => d.code === "UNDEFINED_IDENTIFIER")).toBe(false);
   });
 });

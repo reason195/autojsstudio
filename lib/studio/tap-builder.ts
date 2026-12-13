@@ -12,11 +12,18 @@ export type TapActionKind =
   | "safeBack"
   | "crossReturn"
   | "anchor"
-  | "inputText";
+  | "inputText"
+  | "launchApp"
+  | "waitForElement"
+  | "swipeDir";
 
 export type OnMissingPolicy = "skip" | "retry" | "pause";
 
 export type GestureDirection = "right" | "left";
+
+export type SwipeDirection = "up" | "down" | "left" | "right";
+
+export type BrowsePreset = "generic" | "ecommerce" | "jd";
 
 export type StudioGuards = {
   autoDismissPopups: boolean;
@@ -29,6 +36,21 @@ export const DEFAULT_STUDIO_GUARDS: StudioGuards = {
   pauseOnCaptcha: true,
   ratioCoords: true,
 };
+
+export const DEFAULT_BROWSE_STOP_KEYWORDS = [
+  "已完成",
+  "任务完成",
+  "浏览完成",
+  "已领取",
+  "去领取",
+] as const;
+
+export const ECOMMERCE_BROWSE_STOP_KEYWORDS = [
+  "+1京豆",
+  "京豆+",
+  "已获得京豆",
+  ...DEFAULT_BROWSE_STOP_KEYWORDS,
+] as const;
 
 export type BuildTapBlockOptions = {
   action: TapActionKind;
@@ -44,11 +66,80 @@ export type BuildTapBlockOptions = {
   onMissing?: OnMissingPolicy;
   /** Bottom navigation bar horizontal swipe direction for cross-app return. */
   gestureDir?: GestureDirection;
+  /** Screen swipe direction when action === "swipeDir". */
+  swipeDir?: SwipeDirection;
   /** Host app package name for cross-app detection/return. */
   hostPackage?: string;
+  /** Explicit package name when action === "launchApp". */
+  packageName?: string;
+  /** Explicit app name when action === "launchApp". */
+  appName?: string;
   /** Anchor expression to stop safeBack / verify return. */
   anchorExpr?: string;
+  /** Optional keywords that stop browse early when detected on screen. */
+  stopKeywords?: string[];
+  /** Optional browse preset ("generic" by default; "ecommerce"/"jd" adds e-commerce tokens). */
+  browsePreset?: BrowsePreset;
+  /** Optional explicit timeout in ms (used by waitForElement). */
+  timeoutMs?: number;
 };
+
+export type BuildHttpRequestBlockOptions = {
+  /** Pre-rendered AutoJs6 snippet (e.g. from proxypin.generateAutoJsHttpSnippet). */
+  snippet?: string;
+  method?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  contentType?: string;
+  body?: unknown;
+  label?: string;
+};
+
+const ECOMMERCE_PKG_RE = /(?:jingdong|taobao|tmall|pinduoduo|xunmeng)/i;
+const SENSITIVE_HTTP_HEADER_RE =
+  /(?:^authorization$|^proxy-authorization$|^cookie$|^set-cookie$|token|api[-_]?key|secret|session|passwd|password)/i;
+const SENSITIVE_HTTP_PARAM_RE =
+  /(?:token|api[-_]?key|secret|passwd|password|session[-_]?id|^session$|^auth(?:orization)?$|^cookie$|^sign(?:ature)?$|^sig$|^pwd$|^utsk$|[_-]auth$|[_-]sign(?:ature)?$)/i;
+const SKIPPED_HTTP_HEADERS = new Set([
+  "host",
+  "content-length",
+  "connection",
+  "accept-encoding",
+  "transfer-encoding",
+]);
+const REDACTED_PLACEHOLDER = "<请替换为有效凭证>";
+
+function redactUrlParams(rawUrl: string): string {
+  if (!rawUrl || !rawUrl.includes("?")) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    let changed = false;
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_HTTP_PARAM_RE.test(key)) {
+        parsed.searchParams.set(key, "REDACTED");
+        changed = true;
+      }
+    }
+    return changed ? parsed.toString() : rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+function redactJsonValue(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, depth + 1));
+  if (typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_HTTP_PARAM_RE.test(k) && v !== undefined && v !== null && v !== "") {
+      out[k] = REDACTED_PLACEHOLDER;
+    } else {
+      out[k] = redactJsonValue(v, depth + 1);
+    }
+  }
+  return out;
+}
 
 export function formatNodeLabel(node: UiNode): string {
   const raw =
@@ -80,6 +171,22 @@ export function buildSelectorExprForNode(node: UiNode, allNodes: UiNode[]): stri
   return "";
 }
 
+function resolveBrowseKeywords(
+  options: BuildTapBlockOptions,
+  resolvedHostPkg: string,
+): string[] {
+  const custom = (options.stopKeywords ?? []).map((item) => item.trim()).filter(Boolean);
+  if (custom.length > 0) return custom;
+  if (
+    options.browsePreset === "jd" ||
+    options.browsePreset === "ecommerce" ||
+    ECOMMERCE_PKG_RE.test(resolvedHostPkg)
+  ) {
+    return [...ECOMMERCE_BROWSE_STOP_KEYWORDS];
+  }
+  return [...DEFAULT_BROWSE_STOP_KEYWORDS];
+}
+
 /**
  * Builds a standard Project Block (fully compatible with existing codegen/storage)
  * from a zero-code tap action on a device layout box or screen point.
@@ -96,10 +203,11 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
     inputText = "",
     onMissing = "skip",
     gestureDir = "right",
-    hostPackage = "com.jingdong.app.mall",
+    swipeDir = "up",
     anchorExpr = "",
   } = options;
 
+  const resolvedHostPkg = (options.hostPackage ?? snapshot?.window?.packageName ?? "").trim();
   const label = node ? formatNodeLabel(node) : "屏幕区域";
   const allNodes = snapshot?.nodes ?? [];
   const ratioPoint =
@@ -107,7 +215,20 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   const [rxVal, ryVal] = ratioPoint;
   const waitMs = Math.max(0, Math.round(waitSec * 1000));
 
-  if (action === "inputText" && node) {
+  if (action === "inputText") {
+    const valueText = inputText.trim() || "示例文字";
+    const timeout = onMissing === "retry" ? 6000 : 3000;
+    if (!node) {
+      return {
+        type: "inputText",
+        params: {
+          text: valueText,
+          value: valueText,
+          timeout,
+          onMissing,
+        },
+      };
+    }
     const textKey = node.text.trim();
     const idKey = node.id.trim() ? shortId(node.id.trim()) : "";
     const descKey = node.desc.trim();
@@ -115,12 +236,68 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
       type: "inputText",
       params: {
         ...(idKey ? { id: idKey } : {}),
-        ...(textKey ? { text: textKey } : {}),
-        ...(!idKey && !textKey && descKey ? { desc: descKey } : {}),
-        value: inputText.trim() || "示例文字",
-        timeout: onMissing === "retry" ? 6000 : 3000,
+        ...(!idKey && descKey ? { desc: descKey } : {}),
+        ...(!idKey && !descKey && textKey ? { targetText: textKey } : {}),
+        text: valueText,
+        value: valueText,
+        timeout,
+        onMissing,
       },
     };
+  }
+
+  if (action === "launchApp") {
+    const pkg = (options.packageName ?? resolvedHostPkg).trim();
+    const appName = (options.appName ?? "").trim();
+    return {
+      type: "launchApp",
+      params: {
+        ...(pkg ? { packageName: pkg } : {}),
+        ...(appName ? { appName } : {}),
+        ...(!pkg && !appName ? { appName: "设置" } : {}),
+        ...(waitMs > 0 ? { waitMs } : {}),
+      },
+    };
+  }
+
+  if (action === "waitForElement") {
+    const idKey = node?.id.trim() ? shortId(node.id.trim()) : "";
+    const descKey = node?.desc.trim() ?? "";
+    const textKey = node?.text.trim() ?? "";
+    const fallbackText = !idKey && !descKey && !textKey ? anchorExpr.trim() || "签到" : "";
+    const timeout =
+      options.timeoutMs !== undefined
+        ? Math.max(0, Math.round(options.timeoutMs))
+        : waitSec > 0
+          ? Math.max(2000, waitMs)
+          : 5000;
+    return {
+      type: "waitForElement",
+      params: {
+        ...(idKey ? { id: idKey } : {}),
+        ...(!idKey && descKey ? { desc: descKey } : {}),
+        ...(!idKey && !descKey && (textKey || fallbackText)
+          ? { text: textKey || fallbackText }
+          : {}),
+        timeout,
+        onMissing,
+      },
+    };
+  }
+
+  if (action === "swipeDir") {
+    const dirLabels: Record<SwipeDirection, string> = {
+      up: "向上滑动",
+      down: "向下滑动",
+      left: "向左滑动",
+      right: "向右滑动",
+    };
+    const lines = [
+      `// [TAP:swipeDir] ${dirLabels[swipeDir]}屏幕`,
+      `__swipeDir(${JSON.stringify(swipeDir)}, 450);`,
+      ...(waitMs > 0 ? [`sleep(${waitMs});`] : []),
+    ];
+    return { type: "rawJs", params: { code: lines.join("\n") } };
   }
 
   if (action === "ocrClick") {
@@ -135,13 +312,15 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
 
   if (action === "browse") {
     const browseSec = Math.max(3, Math.round(waitSec || 15));
+    const keywords = resolveBrowseKeywords(options, resolvedHostPkg);
     const lines = [
-      `// [TAP:browse] 安全区慢滑 ${browseSec} 秒（看到 +1 京豆/已完成 提前结束）`,
+      `// [TAP:browse] 安全区慢滑 ${browseSec} 秒（出现完成关键词提前结束）`,
       `(function () {`,
-      `  const endAt = Date.now() + ${browseSec * 1000};`,
+      `  var __stopWords = ${JSON.stringify(keywords)};`,
+      `  var endAt = Date.now() + ${browseSec * 1000};`,
       `  while (Date.now() < endAt) {`,
       `    __guardCheck();`,
-      `    if (textContains("+1京豆").exists() || textContains("已完成").exists()) break;`,
+      `    if (__hasAnyText(__stopWords)) break;`,
       `    __safeScrollUp();`,
       `    sleep(random(2200, 3400));`,
       `  }`,
@@ -155,7 +334,7 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
     const dirLabel = gestureDir === "left" ? "向左" : "向右";
     const lines = [
       `// [TAP:crossReturn] 跨 App 停留 ${staySec} 秒 → 底部手势条${dirLabel}横滑切回原 App`,
-      `__waitAndReturn(${staySec}, ${JSON.stringify(gestureDir)}, ${JSON.stringify(hostPackage)}, ${JSON.stringify(anchorExpr)});`,
+      `__waitAndReturn(${staySec}, ${JSON.stringify(gestureDir)}, ${JSON.stringify(resolvedHostPkg)}, ${JSON.stringify(anchorExpr)});`,
     ];
     return { type: "rawJs", params: { code: lines.join("\n") } };
   }
@@ -170,30 +349,37 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
   }
 
   if (action === "anchor") {
-    const expr = node ? buildSelectorExprForNode(node, allNodes) : anchorExpr;
+    const expr = (node ? buildSelectorExprForNode(node, allNodes) : "") || anchorExpr || "";
     const lines = [
       `// [TAP:anchor] 标记返回锚点「${label}」`,
-      `// 锚点选择器: ${expr || "textMatches(/天天砸金蛋|做任务/)"}`,
+      `var __anchorExpr = ${JSON.stringify(expr)};`,
     ];
     return { type: "rawJs", params: { code: lines.join("\n") } };
   }
 
-  // Default: click with bounds-center fallback to prevent H5/WebView false-positive node.click()
+  // Default: click with bounds-center + ratio fallback when ratioCoords guard is enabled
   const expr = node ? buildSelectorExprForNode(node, allNodes) : "";
   const findTimeout = onMissing === "retry" ? 6000 : 3000;
   if (!expr) {
     const lines = [
       `// [TAP:click] 比例坐标点「${label}」`,
-      `click(__rx(${rxVal}), __ry(${ryVal}));`,
+      `__clickRatioFallback(${rxVal}, ${ryVal});`,
       ...(waitMs > 0 ? [`sleep(${waitMs});`] : []),
     ];
     return { type: "rawJs", params: { code: lines.join("\n") } };
   }
 
-  const missingLine =
+  const missingLines =
     onMissing === "pause"
-      ? `    toastLog(${JSON.stringify(`未找到「${label}」，请手动处理后继续`)}); sleep(8000);`
-      : `    // 未找到时跳过继续`;
+      ? [
+          `    toastLog(${JSON.stringify(`未找到「${label}」，请手动处理后继续`)});`,
+          `    sleep(8000);`,
+        ]
+      : [
+          `    if (__clickRatioFallback(${rxVal}, ${ryVal})) {`,
+          ...(waitMs > 0 ? [`      sleep(${waitMs});`] : []),
+          `    }`,
+        ];
 
   // 同一个控件在不同页面状态下可能只剩 desc / text / id 其中一种，逐级回退而不是一次没中就放弃。
   const fallbackExprs = node
@@ -216,14 +402,128 @@ export function buildTapBlock(options: BuildTapBlockOptions): {
       (item) => `  if (!__el) { try { __el = ${item}.findOne(1200); } catch (e) {} }`,
     ),
     `  if (__el) {`,
-    `    __clickByBounds(__el);`,
+    `    if (!__clickByBounds(__el)) __clickRatioFallback(${rxVal}, ${ryVal});`,
     ...(waitMs > 0 ? [`    sleep(${waitMs});`] : []),
     `  } else {`,
-    missingLine,
+    ...missingLines,
     `  }`,
     `})();`,
   ];
   return { type: "rawJs", params: { code: lines.join("\n") } };
+}
+
+/**
+ * Builds a sanitized, Rhino-safe `http.request` rawJs block from a ProxyPin flow or snippet.
+ * Wraps execution in an IIFE + try/catch so multiple HTTP steps never collide on `const res`.
+ */
+export function buildHttpRequestBlock(options: BuildHttpRequestBlockOptions): {
+  type: BlockType;
+  params: Block["params"];
+} {
+  const method = (options.method ?? "GET").toUpperCase();
+  const safeUrl = redactUrlParams((options.url ?? "").trim());
+
+  let title = (options.label ?? "").trim();
+  if (!title) {
+    if (safeUrl) {
+      try {
+        const parsed = new URL(safeUrl);
+        title = `${method} ${parsed.host}${parsed.pathname}`.slice(0, 48);
+      } catch {
+        title = `${method} ${safeUrl}`.slice(0, 48);
+      }
+    } else {
+      title = `${method} 网络请求`;
+    }
+  }
+
+  let bodySnippet = "";
+  if (options.snippet && options.snippet.trim()) {
+    bodySnippet = options.snippet
+      .trim()
+      .split("\n")
+      .map((line) => `    ${line}`)
+      .join("\n");
+  } else {
+    const headerLines: string[] = [];
+    let contentType = options.contentType ?? "";
+    for (const [key, value] of Object.entries(options.headers ?? {})) {
+      const lower = key.trim().toLowerCase();
+      if (!lower || SKIPPED_HTTP_HEADERS.has(lower)) continue;
+      if (lower === "content-type" && !contentType) contentType = value;
+      if (SENSITIVE_HTTP_HEADER_RE.test(key)) {
+        headerLines.push(
+          `        ${JSON.stringify(key)}: ${JSON.stringify(REDACTED_PLACEHOLDER)}, // 已脱敏`,
+        );
+      } else {
+        headerLines.push(`        ${JSON.stringify(key)}: ${JSON.stringify(value)},`);
+      }
+    }
+
+    const optLines: string[] = [`      method: ${JSON.stringify(method)},`];
+    if (headerLines.length > 0) {
+      optLines.push(`      headers: {\n${headerLines.join("\n")}\n      },`);
+    }
+    const hasBody =
+      options.body !== undefined &&
+      options.body !== null &&
+      !(typeof options.body === "string" && options.body.length === 0) &&
+      method !== "GET" &&
+      method !== "HEAD";
+    if (hasBody) {
+      if (typeof options.body === "string") {
+        const trimmed = options.body.trim();
+        if (
+          (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+          (trimmed.startsWith("[") && trimmed.endsWith("]"))
+        ) {
+          try {
+            const safeJson = redactJsonValue(JSON.parse(trimmed));
+            optLines.push(`      contentType: ${JSON.stringify(contentType || "application/json")},`);
+            optLines.push(
+              `      body: JSON.stringify(${JSON.stringify(safeJson, null, 2).replace(/\n/g, "\n      ")}),`,
+            );
+          } catch {
+            if (contentType) optLines.push(`      contentType: ${JSON.stringify(contentType)},`);
+            optLines.push(`      body: ${JSON.stringify(options.body)},`);
+          }
+        } else {
+          if (contentType) optLines.push(`      contentType: ${JSON.stringify(contentType)},`);
+          optLines.push(`      body: ${JSON.stringify(options.body)},`);
+        }
+      } else {
+        const safeJson = redactJsonValue(options.body);
+        optLines.push(`      contentType: ${JSON.stringify(contentType || "application/json")},`);
+        optLines.push(
+          `      body: JSON.stringify(${JSON.stringify(safeJson, null, 2).replace(/\n/g, "\n      ")}),`,
+        );
+      }
+    }
+
+    bodySnippet = [
+      `    var res = http.request(${JSON.stringify(safeUrl)}, {`,
+      ...optLines,
+      `    });`,
+      `    console.log("status:", res.statusCode);`,
+      `    console.log(res.body.string());`,
+    ].join("\n");
+  }
+
+  const lines = [
+    `// [TAP:httpRequest] ${title}`,
+    `(function () {`,
+    `  try {`,
+    bodySnippet,
+    `  } catch (err) {`,
+    `    console.error("HTTP 请求失败:", err);`,
+    `  }`,
+    `})();`,
+  ];
+
+  return {
+    type: "rawJs",
+    params: { code: lines.join("\n") },
+  };
 }
 
 /**
@@ -262,6 +562,22 @@ export function describeBlockHuman(block: Block): {
         tone: "cyan",
       };
     }
+    if (firstLine.startsWith("// [TAP:swipeDir]")) {
+      return {
+        title: firstLine.replace("// [TAP:swipeDir]", "").trim(),
+        subtitle: "按屏幕比例安全滑动，适配各分辨率",
+        tag: "滑动",
+        tone: "cyan",
+      };
+    }
+    if (firstLine.startsWith("// [TAP:httpRequest]")) {
+      return {
+        title: firstLine.replace("// [TAP:httpRequest]", "").trim(),
+        subtitle: "ProxyPin 脱敏接口请求 · 运行前请检查凭证",
+        tag: "网络请求",
+        tone: "cyan",
+      };
+    }
     if (firstLine.startsWith("// [TAP:safeBack]")) {
       return {
         title: firstLine.replace("// [TAP:safeBack]", "").trim(),
@@ -288,6 +604,24 @@ export function describeBlockHuman(block: Block): {
     }
   }
 
+  if (block.type === "inputText") {
+    const p = block.params ?? {};
+    const val = String(p.value !== undefined && p.value !== "" ? p.value : (p.text ?? ""));
+    const target = p.id
+      ? `id("${p.id}")`
+      : p.desc
+        ? `desc("${p.desc}")`
+        : p.targetText
+          ? `text("${p.targetText}")`
+          : "当前输入框";
+    return {
+      title: `输入文字「${val}」`,
+      subtitle: `目标：${target}`,
+      tag: "输入",
+      tone: "accent",
+    };
+  }
+
   const base = describeBlock(block);
   const isControl = block.type === "if" || block.type === "flow";
   const isEnv =
@@ -295,7 +629,9 @@ export function describeBlockHuman(block: Block): {
     block.type === "keepAwake" ||
     block.type === "sleep" ||
     block.type === "toast" ||
-    block.type === "log";
+    block.type === "log" ||
+    block.type === "launchApp" ||
+    block.type === "waitForElement";
   return {
     title: base.title,
     subtitle: base.detail,
@@ -306,12 +642,11 @@ export function describeBlockHuman(block: Block): {
 
 /**
  * Prepends lightweight runtime helper functions only when the generated code actually references
- * `__rx`, `__clickByBounds`, `__waitAndReturn`, `__smartTapImage`, `__safeScrollUp`, `__guardCheck`,
- * or `__safeBackToAnchor`. Keeps existing non-tap projects completely untouched.
+ * Studio tap helpers. Keeps existing non-tap projects completely untouched.
  */
 export function wrapScriptWithGuards(code: string, guards: StudioGuards): string {
   const needsHelpers =
-    /__rx\(|__ry\(|__clickByBounds\(|__waitAndReturn\(|__smartTapImage\(|__safeScrollUp\(|__guardCheck\(|__safeBackToAnchor\(/.test(
+    /__rx\(|__ry\(|__clickByBounds\(|__clickRatioFallback\(|__waitAndReturn\(|__smartTapImage\(|__safeScrollUp\(|__swipeDir\(|__guardCheck\(|__safeBackToAnchor\(|__matchesAnchor\(|__hasAnyText\(|__anchorExpr\b/.test(
       code,
     );
 
@@ -319,29 +654,173 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
 
   const helperLines: string[] = [
     "// === Studio 自动注入防翻车运行时助手 ===",
+    `var __RATIO_COORDS_ENABLED = ${guards.ratioCoords ? "true" : "false"};`,
+    'var __INITIAL_HOST_PKG = typeof currentPackage === "function" ? (currentPackage() || "") : "";',
+    'var __anchorExpr = "";',
     "function __rx(r) { return Math.round(device.width * r); }",
     "function __ry(r) { return Math.round(device.height * r); }",
     "function __safeScrollUp() { swipe(__rx(0.5), __ry(0.72), __rx(0.5), __ry(0.32), 550); }",
-    "function __clickByBounds(node) {",
-    "  if (!node) return false;",
-    "  var b = node.bounds();",
-    "  if (b && b.centerX() > 0 && b.width() > 0) { click(b.centerX(), b.centerY()); return true; }",
-    "  return node.click();",
+    "function __swipeDir(dir, duration) {",
+    "  var d = duration || 450;",
+    '  if (dir === "down") return swipe(__rx(0.5), __ry(0.28), __rx(0.5), __ry(0.75), d);',
+    '  if (dir === "left") return swipe(__rx(0.82), __ry(0.5), __rx(0.18), __ry(0.5), d);',
+    '  if (dir === "right") return swipe(__rx(0.18), __ry(0.5), __rx(0.82), __ry(0.5), d);',
+    "  return swipe(__rx(0.5), __ry(0.75), __rx(0.5), __ry(0.28), d);",
+    "}",
+    "function __clickRatioFallback(rxVal, ryVal) {",
+    "  if (!__RATIO_COORDS_ENABLED) return false;",
+    '  if (typeof rxVal !== "number" || typeof ryVal !== "number") return false;',
+    "  click(__rx(rxVal), __ry(ryVal));",
+    "  return true;",
+    "}",
+    "function __clickByBounds(node, fallbackRx, fallbackRy) {",
+    "  if (!node) return __clickRatioFallback(fallbackRx, fallbackRy);",
+    "  if (__RATIO_COORDS_ENABLED) {",
+    "    var b = node.bounds();",
+    "    if (b && b.centerX() > 0 && b.width() > 0 && b.height() > 0) {",
+    "      click(b.centerX(), b.centerY());",
+    "      return true;",
+    "    }",
+    "  }",
+    "  if (node.click()) return true;",
+    "  var p = node;",
+    "  for (var step = 0; step < 3; step++) {",
+    "    p = p && typeof p.parent === \"function\" ? p.parent() : null;",
+    "    if (!p) break;",
+    "    if (p.clickable() && p.click()) return true;",
+    "  }",
+    "  return __clickRatioFallback(fallbackRx, fallbackRy);",
+    "}",
+    "function __hasAnyText(words) {",
+    "  if (!words || !words.length) return false;",
+    "  for (var i = 0; i < words.length; i++) {",
+    "    var kw = String(words[i] || \"\");",
+    "    if (!kw) continue;",
+    "    if (textContains(kw).exists() || descContains(kw).exists()) return true;",
+    "  }",
+    "  return false;",
+    "}",
+    "function __isSelectorMethod(name) {",
+    "  switch (name) {",
+    '    case "id": case "idMatches": case "idEndsWith": case "idStartsWith":',
+    '    case "text": case "textContains": case "textMatches": case "textStartsWith": case "textEndsWith":',
+    '    case "desc": case "descContains": case "descMatches": case "descStartsWith": case "descEndsWith":',
+    '    case "className": case "classNameMatches": case "depth": case "indexInParent":',
+    "      return true;",
+    "    default:",
+    "      return false;",
+    "  }",
+    "}",
+    "function __applySelectorPart(sel, method, arg) {",
+    "  switch (method) {",
+    '    case "id": return sel ? sel.id(arg) : id(arg);',
+    '    case "idMatches": return sel ? sel.idMatches(arg) : idMatches(arg);',
+    '    case "idEndsWith": return sel ? sel.idEndsWith(arg) : idEndsWith(arg);',
+    '    case "idStartsWith": return sel ? sel.idStartsWith(arg) : idStartsWith(arg);',
+    '    case "text": return sel ? sel.text(arg) : text(arg);',
+    '    case "textContains": return sel ? sel.textContains(arg) : textContains(arg);',
+    '    case "textMatches": return sel ? sel.textMatches(arg) : textMatches(arg);',
+    '    case "textStartsWith": return sel ? sel.textStartsWith(arg) : textStartsWith(arg);',
+    '    case "textEndsWith": return sel ? sel.textEndsWith(arg) : textEndsWith(arg);',
+    '    case "desc": return sel ? sel.desc(arg) : desc(arg);',
+    '    case "descContains": return sel ? sel.descContains(arg) : descContains(arg);',
+    '    case "descMatches": return sel ? sel.descMatches(arg) : descMatches(arg);',
+    '    case "descStartsWith": return sel ? sel.descStartsWith(arg) : descStartsWith(arg);',
+    '    case "descEndsWith": return sel ? sel.descEndsWith(arg) : descEndsWith(arg);',
+    '    case "className": return sel ? sel.className(arg) : className(arg);',
+    '    case "classNameMatches": return sel ? sel.classNameMatches(arg) : classNameMatches(arg);',
+    '    case "depth": return sel ? sel.depth(arg) : depth(arg);',
+    '    case "indexInParent": return sel ? sel.indexInParent(arg) : indexInParent(arg);',
+    "    default: return null;",
+    "  }",
+    "}",
+    "function __matchesAnchor(anchorExpr) {",
+    '  var raw = String(anchorExpr || "").trim();',
+    "  if (!raw) return false;",
+    "  try {",
+    "    var head = /^([A-Za-z_][A-Za-z0-9_]*)\\s*\\(/.exec(raw);",
+    "    if (!head || !__isSelectorMethod(head[1])) {",
+    "      return textContains(raw).exists() || descContains(raw).exists();",
+    "    }",
+    "    var pos = 0;",
+    "    var len = raw.length;",
+    "    var sel = null;",
+    "    while (pos < len) {",
+    '      while (pos < len && (raw.charAt(pos) === " " || raw.charAt(pos) === "\\t" || raw.charAt(pos) === "\\n")) pos++;',
+    "      if (sel) {",
+    '        if (raw.charAt(pos) !== ".") break;',
+    "        pos++;",
+    "      }",
+    "      var m = /^([A-Za-z_][A-Za-z0-9_]*)\\s*\\(/.exec(raw.slice(pos));",
+    "      if (!m || !__isSelectorMethod(m[1])) return false;",
+    "      var method = m[1];",
+    "      pos += m[0].length;",
+    '      while (pos < len && raw.charAt(pos) === " ") pos++;',
+    "      var ch = raw.charAt(pos);",
+    "      var arg = null;",
+    '      if (ch === \'"\' || ch === "\'") {',
+    "        var quote = ch;",
+    "        var start = pos;",
+    "        pos++;",
+    "        while (pos < len) {",
+    "          var c = raw.charAt(pos);",
+    '          if (c === "\\\\") { pos += 2; continue; }',
+    "          if (c === quote) { pos++; break; }",
+    "          pos++;",
+    "        }",
+    "        var token = raw.slice(start, pos);",
+    '        if (quote === \'"\') arg = JSON.parse(token);',
+    '        else arg = token.slice(1, -1).replace(/\\\\(.)/g, "$1");',
+    '      } else if (ch === "/") {',
+    "        pos++;",
+    "        var patStart = pos;",
+    "        var inClass = false;",
+    "        while (pos < len) {",
+    "          var rc = raw.charAt(pos);",
+    '          if (rc === "\\\\") { pos += 2; continue; }',
+    '          if (rc === "[") inClass = true;',
+    '          else if (rc === "]" && inClass) inClass = false;',
+    '          else if (rc === "/" && !inClass) break;',
+    "          pos++;",
+    "        }",
+    "        var pattern = raw.slice(patStart, pos);",
+    '        if (raw.charAt(pos) === "/") pos++;',
+    "        var flagStart = pos;",
+    "        while (pos < len && /[gimsuy]/.test(raw.charAt(pos))) pos++;",
+    "        arg = new RegExp(pattern, raw.slice(flagStart, pos));",
+    "      } else {",
+    "        var numStart = pos;",
+    '        while (pos < len && raw.charAt(pos) !== ")") pos++;',
+    "        var numToken = raw.slice(numStart, pos).trim();",
+    "        arg = /^-?\\d+$/.test(numToken) ? parseInt(numToken, 10) : numToken;",
+    "      }",
+    '      while (pos < len && raw.charAt(pos) === " ") pos++;',
+    '      if (raw.charAt(pos) !== ")") return false;',
+    "      pos++;",
+    "      sel = __applySelectorPart(sel, method, arg);",
+    "      if (!sel) return false;",
+    "    }",
+    "    return Boolean(sel && sel.exists());",
+    "  } catch (e) {",
+    "    return false;",
+    "  }",
     "}",
     "function __smartTapImage(keyword, rxVal, ryVal) {",
     '  if (keyword && typeof ocr !== "undefined") {',
     "    try {",
     "      var res = ocr.detect();",
     "      for (var i = 0; res && i < res.length; i++) {",
-    "        if (res[i].label && res[i].label.indexOf(keyword) >= 0 && res[i].bounds) {",
+    '        var label = String((res[i] && (res[i].label || res[i].text)) || "");',
+    "        if (label && label.indexOf(keyword) >= 0 && res[i].bounds) {",
     "          click(res[i].bounds.centerX(), res[i].bounds.centerY());",
     "          return true;",
     "        }",
     "      }",
     "    } catch (e) {}",
     "  }",
-    "  click(__rx(rxVal), __ry(ryVal));",
-    "  return true;",
+    "  if (__clickRatioFallback(rxVal, ryVal)) return true;",
+    '  console.warn("OCR 未找到「" + keyword + "」，且已关闭比例坐标兜底");',
+    "  return false;",
     "}",
     "function __guardCheck() {",
   ];
@@ -368,17 +847,20 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     "  gesture(260, [fromX, y], [toX, y]);",
     "  sleep(1100);",
     "}",
-    "function __safeBackToAnchor(maxTries, anchorText) {",
+    "function __safeBackToAnchor(maxTries, anchorExpr) {",
     "  var limit = maxTries || 3;",
+    "  var targetAnchor = anchorExpr || __anchorExpr;",
     "  for (var i = 0; i < limit; i++) {",
-    "    if (anchorText && textContains(anchorText).exists()) return true;",
+    "    if (targetAnchor && __matchesAnchor(targetAnchor)) return true;",
     "    back();",
     "    sleep(1200);",
     "    __guardCheck();",
     "  }",
-    "  return false;",
+    "  return Boolean(targetAnchor && __matchesAnchor(targetAnchor));",
     "}",
-    "function __waitAndReturn(staySec, dir, hostPkg, anchorText) {",
+    "function __waitAndReturn(staySec, dir, hostPkg, anchorExpr) {",
+    "  hostPkg = hostPkg || __INITIAL_HOST_PKG;",
+    "  var targetAnchor = anchorExpr || __anchorExpr;",
     "  var endAt = Date.now() + (staySec || 10) * 1000;",
     "  while (Date.now() < endAt) {",
     "    __guardCheck();",
@@ -394,10 +876,15 @@ export function wrapScriptWithGuards(code: string, guards: StudioGuards): string
     '    __swipeBottomBar(dir === "left" ? "right" : "left");',
     "  }",
     "  __guardCheck();",
-    "  if (anchorText) __safeBackToAnchor(2, anchorText);",
+    "  if (targetAnchor) __safeBackToAnchor(2, targetAnchor);",
     "}",
     "",
   );
 
+  const strictMatch = code.match(/^("use strict";\r?\n+)/);
+  if (strictMatch) {
+    const rest = code.slice(strictMatch[0].length);
+    return `${strictMatch[0]}${helperLines.join("\n")}\n${rest}`;
+  }
   return `${helperLines.join("\n")}\n${code}`;
 }
