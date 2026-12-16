@@ -1,4 +1,9 @@
 import { isRecord } from "../shared/guards";
+import {
+  classifyRpcErrorObject,
+  formatHttpAuthError,
+  type AutoJsMcpErrorCode,
+} from "./error-codes";
 
 export const CURRENT_MCP_PROTOCOL = "2026-07-28";
 export const LEGACY_MCP_PROTOCOL = "2025-11-25";
@@ -30,6 +35,9 @@ export type McpRequestPreview = {
 export class McpClientError extends Error {
   readonly status?: number;
   readonly rpcCode?: number;
+  readonly errorCode?: AutoJsMcpErrorCode;
+  readonly retryAfterMs?: number;
+  readonly fingerprint?: string;
   readonly supportedVersions?: string[];
   readonly legacyCompatible: boolean;
 
@@ -38,6 +46,9 @@ export class McpClientError extends Error {
     options: {
       status?: number;
       rpcCode?: number;
+      errorCode?: AutoJsMcpErrorCode;
+      retryAfterMs?: number;
+      fingerprint?: string;
       supportedVersions?: string[];
       legacyCompatible?: boolean;
     } = {},
@@ -46,6 +57,9 @@ export class McpClientError extends Error {
     this.name = "McpClientError";
     this.status = options.status;
     this.rpcCode = options.rpcCode;
+    this.errorCode = options.errorCode;
+    this.retryAfterMs = options.retryAfterMs;
+    this.fingerprint = options.fingerprint;
     this.supportedVersions = options.supportedVersions;
     this.legacyCompatible = options.legacyCompatible ?? false;
   }
@@ -376,24 +390,35 @@ export class McpClient {
     }
     const message = findRpcMessage(messages, expectedId);
     const errorInfo = message ? getRpcError(message) : undefined;
+    const classifiedRpc =
+      message && isRecord(message.error) ? classifyRpcErrorObject(message.error) : null;
     if (!response.ok) {
       const modernError = Boolean(errorInfo);
       const versions = message ? supportedVersionsFrom(message) : undefined;
+      const authMessage = !errorInfo ? formatHttpAuthError(response.status, text) : null;
       throw new McpClientError(
-        errorInfo?.message ??
+        classifiedRpc?.message ??
+          errorInfo?.message ??
+          authMessage ??
           `MCP Bridge HTTP ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`,
         {
           status: response.status,
           rpcCode: errorInfo?.code,
+          errorCode: classifiedRpc?.code ?? (authMessage ? "AUTH_FAILED" : undefined),
+          retryAfterMs: classifiedRpc?.retryAfterMs,
+          fingerprint: classifiedRpc?.fingerprint,
           supportedVersions: versions,
           legacyCompatible: !modernError && [400, 404, 405].includes(response.status),
         },
       );
     }
     if (errorInfo) {
-      throw new McpClientError(errorInfo.message, {
+      throw new McpClientError(classifiedRpc?.message ?? errorInfo.message, {
         status: response.status,
         rpcCode: errorInfo.code,
+        errorCode: classifiedRpc?.code,
+        retryAfterMs: classifiedRpc?.retryAfterMs,
+        fingerprint: classifiedRpc?.fingerprint,
         supportedVersions: message ? supportedVersionsFrom(message) : undefined,
       });
     }

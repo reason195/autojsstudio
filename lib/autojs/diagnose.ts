@@ -12,19 +12,35 @@ type JsNode = {
 type ParentMap = WeakMap<JsNode, JsNode>;
 
 const autoJsGlobals = new Set(
-  `auto device images ocr barcode yolo flow mail docs app text textContains textMatches textStartsWith textEndsWith desc descContains descMatches descStartsWith descEndsWith id idMatches idEndsWith idStartsWith className classNameMatches depth indexInParent click longClick swipe gesture gestures back home sleep random setText requestScreenCapture waitForActivity waitForPackage openAppSetting threads timers events storages floaty ui dialogs http shell engines files colors context activity runtime currentPackage currentActivity packageName toast toastLog log console require importClass importPackage Packages java javax android com org globalThis Continuation exit captureScreen launch launchApp setTimeout clearTimeout setInterval clearInterval Promise Math JSON Object Array String Number Boolean RegExp Error Date parseInt parseFloat isNaN Infinity NaN undefined Symbol BigInt Map Set WeakMap WeakSet ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array Reflect Proxy Intl Function eval arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape print gc __guardCheck __clickByBounds __clickRatioFallback __rx __ry __safeScrollUp __swipeDir __smartTapImage __waitAndReturn __safeBackToAnchor __matchesAnchor __hasAnyText __anchorExpr __RATIO_COORDS_ENABLED __INITIAL_HOST_PKG __getInitialHostPkg __ensureScreenCapture __screenCaptureReady __isSelectorMethod __applySelectorPart __swipeBottomBar __isWebViewNode __inSafeClickBounds __SELF_PKG_RE __isSelfPkg __screenSize __isInScreen __findVisibleOne __findNearAnchor __hasActiveCountdown __waitCountdown`.split(
+  `auto autojs automator device images ocr barcode yolo flow mail docs app ai alarms audio base64 canvas Canvas Color colors compose continuation coroutine crypto cvt debugging dialogs engines epub events execution files floaty fmt gallery http i18n imgui installer isNullish jsox keys KeyEvent KeyCode media mediainfo memory mime nanoid notice mlkit paddle gmlkit opencc pangu pdf pinyin pinyin4j plugins powerManager power_manager qrcode recorder rhino s13n sensors settings shizuku species speech sqlite storages sharedPreferences sysprops tasks threads timers tts ui util video web webview WebSocket widget work workManager work_manager xlsx zip zips digest encryption okhttp build intent Intent Uri System Arrayx Mathx Numberx e4x xml json ResultAdapter text textContains textMatches textMatch textStartsWith textEndsWith desc descContains descMatches descMatch descStartsWith descEndsWith id idContains idMatches idMatch idEndsWith idStartsWith className classNameContains classNameStartsWith classNameEndsWith classNameMatches classNameMatch packageName packageNameContains packageNameStartsWith packageNameEndsWith packageNameMatches packageNameMatch content contentContains contentStartsWith contentEndsWith contentMatches contentMatch bounds boundsInside boundsContains boundsOverlaps clickable checkable checked selected enabled focusable focused scrollable longClickable visibleToUser editable drawingOrder depth indexInParent row rowSpan column columnSpan selector select pickup detect existsAll existsOne UiSelector UiObject UiObjectCollection click longClick swipe scroll scrollUp scrollDown scrollForward scrollBackward gesture gestures back home recents notifications quickSettings powerDialog splitScreen lockScreen press input paste copy cut selectAll sleep wait waitAsync waitThenClick clickWait waitThenClickBounds clickBoundsWait waitForStable waitForStableThenClick clickWhenStable waitForStableThenClickBounds clickBoundsWhenStable clickWhenStableAfter clickBoundsWhenStableAfter waitForVisible waitForHidden waitForGone smartClick smartClickBounds clickIfExists clickBoundsIfExists clickAny clickBoundsAny findAny scrollUntil typeInto dismissPopups collectList launchAndWait backUntil backToApp toggle random setText requestScreenCapture requestScreenCaptureAsync stopScreenCapture setScreenMetrics findColor findColorInRegion findColorEquals findMultiColors findImage findImageInRegion waitForActivity waitForPackage openAppSetting viewFile editFile uninstall shell su RootShell RootAutomator root context activity runtime currentPackage currentActivity currentComponent launchPackage getPackageName getAppName toast toastLog log err console openConsole clearConsole showConsole hideConsole getClip setClip requiresApi requiresAutojsVersion require importClass importPackage Packages java javax javafx android com org edu net JavaAdapter JavaImporter global globalThis Continuation exit isStopped isRunning captureScreen launch launchApp WIDTH HEIGHT cX cY cYx cXy $mail $ocr $images $files $http $ui $dialogs $events $threads $timers $storages $engines $crypto $base64 $shell $app $device $console $floaty $sensors $media $power_manager $settings $plugins $zip $zips setTimeout clearTimeout setInterval clearInterval Promise Math JSON Object Array String Number Boolean RegExp Error TypeError ReferenceError SyntaxError RangeError Date parseInt parseFloat isNaN isFinite Infinity NaN undefined Symbol BigInt Map Set WeakMap WeakSet ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array Reflect Proxy Intl Function eval arguments decodeURI decodeURIComponent encodeURI encodeURIComponent escape unescape print gc __guardCheck __clickByBounds __clickRatioFallback __rx __ry __safeScrollUp __swipeDir __smartTapImage __waitAndReturn __safeBackToAnchor __matchesAnchor __hasAnyText __anchorExpr __RATIO_COORDS_ENABLED __INITIAL_HOST_PKG __getInitialHostPkg __ensureScreenCapture __screenCaptureReady __isSelectorMethod __applySelectorPart __swipeBottomBar __isWebViewNode __inSafeClickBounds __SELF_PKG_RE __isSelfPkg __screenSize __isInScreen __findVisibleOne __findNearAnchor __hasActiveCountdown __waitCountdown`.split(
     /\s+/,
   ),
 );
 
+const dangerousShadowGlobals = new Set(
+  `text textContains textMatches textMatch desc descContains descMatches descMatch id idMatches idMatch className classNameMatches classNameMatch packageName selector select pickup detect click longClick swipe scroll back home sleep toast log smartClick clickIfExists clickAny scrollUntil typeInto dismissPopups toggle auto autojs flow ai images files http threads timers ui dialogs app device console engines storages`.split(
+    /\s+/,
+  ),
+);
+
+const MATCHES_SELECTOR_NAMES = new Set([
+  "textMatches",
+  "descMatches",
+  "contentMatches",
+  "idMatches",
+  "classNameMatches",
+]);
+
+const REGEX_META_RE = /[\^$.*+?[\](){}|\\]/;
+
 const pluginMessages: Record<PluginName, string> = {
-  ocr: "OCR 引擎由独立插件提供",
-  barcode: "条码识别需要独立插件",
+  ocr: "OCR 引擎由独立插件提供（ML Kit / Paddle / Rapid OCR）",
+  barcode: "条码识别需要独立插件（ML Kit Barcode）",
   opencv: "图像处理接口依赖 OpenCV 插件",
   yolo: "YOLO 需要启用 Provider 插件",
-  flow: "Flow API 需要 AutoJs6 6.8+",
-  mail: "邮件模块由独立插件提供",
-  docs: "Docs API 需要对应插件或设备能力",
+  flow: "Flow 异步动作链需要 AutoJs6 6.8+",
+  mail: "邮件模块由独立插件提供（3-Stamp Mail）",
+  docs: "Docs API 需要 Offline Docs 离线文档插件或设备能力",
 };
 const modulePlugins = new Set<PluginName>(["ocr", "barcode", "yolo", "flow", "mail", "docs"]);
 
@@ -613,10 +629,59 @@ export function diagnoseScript(source: string, plugins: DevicePlugins): Diagnost
     }
   }
 
+  // Top-level declarations shadowing AutoJs6 built-in APIs cause runtime errors like "text is not a function".
+  for (const variable of scopeManager?.globalScope.variables ?? []) {
+    if (!dangerousShadowGlobals.has(variable.name)) continue;
+    const def = variable.defs[0];
+    const line = def?.name?.loc?.start.line;
+    const suggested = `my${variable.name.charAt(0).toUpperCase()}${variable.name.slice(1)}`;
+    diagnostics.push({
+      severity: "WARN",
+      code: "GLOBAL_SHADOW",
+      line,
+      message: `顶层声明「${variable.name}」与 AutoJs6 内置 API 同名，后续调用 ${variable.name}(...) 将触发「${variable.name} is not a function」。`,
+      fix: `建议重命名为不冲突的局部变量名，例如 ${suggested}。`,
+    });
+  }
+
   // Plugin checks only apply to unresolved host module roots, not same-named local variables.
   const unresolvedStarts = new Set(
     scopeManager?.globalScope.through.map((ref) => ref.identifier.start) ?? [],
   );
+
+  // AutoJs6 *Matches requires full-string match; plain literals without regex metacharacters often miss.
+  for (const node of nodes) {
+    if (node.type !== "CallExpression" || !isNode(node.callee)) continue;
+    const calleeId = identifier(node.callee);
+    if (
+      !calleeId ||
+      !MATCHES_SELECTOR_NAMES.has(String(calleeId.name)) ||
+      !unresolvedStarts.has(calleeId.start)
+    ) {
+      continue;
+    }
+    const args = node.arguments;
+    if (!Array.isArray(args) || args.length === 0) continue;
+    const firstArg = args[0];
+    if (
+      isNode(firstArg) &&
+      firstArg.type === "Literal" &&
+      typeof firstArg.value === "string" &&
+      firstArg.value.trim().length > 0 &&
+      !REGEX_META_RE.test(firstArg.value)
+    ) {
+      const fnName = String(calleeId.name);
+      const matchAlt = fnName.replace(/Matches$/, "Match");
+      const containsAlt = fnName.replace(/Matches$/, "Contains");
+      diagnostics.push({
+        severity: "WARN",
+        code: "MATCHES_WHOLE_STRING",
+        line: lineOf(node, source),
+        message: `${fnName}(${JSON.stringify(firstArg.value)}) 在 AutoJs6 中要求整串精确匹配，纯字面量多一个空格或符号就会匹配失败。`,
+        fix: `AutoJs6 6.8.1 建议改用 ${matchAlt}（子串正则）或 ${containsAlt}（包含匹配）。`,
+      });
+    }
+  }
   const pluginUse = new Map<PluginName, JsNode>();
   for (const node of nodes) {
     if (node.type !== "MemberExpression") continue;

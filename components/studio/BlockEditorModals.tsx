@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { AppText, AppTextInput } from "@/components/ui/app-text";
+import { Select } from "@/components/ui/select";
 import { SheetModal } from "@/components/ui/sheet-modal";
 import { StudioButton, type FeatherIconName } from "@/components/ui/studio-button";
 import {
@@ -25,9 +26,10 @@ export const QUICK_ADD_CHIPS: readonly {
   label: string;
   icon: FeatherIconName;
 }[] = [
-  { type: "clickSelector", label: "点击控件", icon: "mouse-pointer" },
+  { type: "smartClick", label: "智能点击", icon: "mouse-pointer" },
+  { type: "dismissPopups", label: "关弹窗", icon: "x-circle" },
+  { type: "typeInto", label: "智能输入", icon: "type" },
   { type: "sleep", label: "延时", icon: "clock" },
-  { type: "inputText", label: "输入", icon: "type" },
   { type: "back", label: "返回", icon: "corner-up-left" },
 ];
 
@@ -51,26 +53,33 @@ export function BlockParamsModal({
   onSave: (params: Record<string, string | number | boolean | undefined>) => void;
 }) {
   const meta = getBlockMetadata(block.type);
-  const [draft, setDraft] = useState<Record<string, string>>(() => {
-    const initial: Record<string, string> = {};
+  const [draft, setDraft] = useState<Record<string, string | boolean>>(() => {
+    const initial: Record<string, string | boolean> = {};
     for (const field of meta.fields) {
       const value = block.params?.[field.key];
-      initial[field.key] = value === undefined ? "" : String(value);
+      if (field.kind === "boolean") {
+        initial[field.key] = typeof value === "boolean" ? value : value === "true";
+      } else {
+        initial[field.key] = value === undefined ? "" : String(value);
+      }
     }
     return initial;
   });
 
   const handleSave = () => {
-    const nextParams: Record<string, string | number | undefined> = {};
+    const nextParams: Record<string, string | number | boolean | undefined> = {};
     for (const field of meta.fields) {
-      const raw = draft[field.key] ?? "";
-      if (field.kind === "number") {
-        if (raw.trim() !== "") {
-          const parsed = Number(raw);
+      const raw = draft[field.key];
+      if (field.kind === "boolean") {
+        nextParams[field.key] = Boolean(raw);
+      } else if (field.kind === "number") {
+        const str = typeof raw === "string" ? raw : "";
+        if (str.trim() !== "") {
+          const parsed = Number(str);
           if (Number.isFinite(parsed)) nextParams[field.key] = parsed;
         }
       } else {
-        nextParams[field.key] = raw;
+        nextParams[field.key] = typeof raw === "string" ? raw : "";
       }
     }
     onSave(nextParams);
@@ -100,21 +109,55 @@ export function BlockParamsModal({
       {meta.fields.length === 0 ? (
         <AppText style={s.mutedText}>此积木没有可配置参数。</AppText>
       ) : (
-        meta.fields.map((field) => (
-          <View key={field.key} style={s.fieldGroup}>
-            <AppText style={s.fieldLabel}>{field.label}</AppText>
-            <AppTextInput
-              value={draft[field.key] ?? ""}
-              onChangeText={(value) => setDraft((prev) => ({ ...prev, [field.key]: value }))}
-              keyboardType={field.kind === "number" ? "numeric" : "default"}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={field.placeholder}
-              placeholderTextColor={STUDIO_COLORS.textMuted}
-              style={s.input}
-            />
-          </View>
-        ))
+        meta.fields.map((field) => {
+          if (field.kind === "boolean") {
+            const checked = Boolean(draft[field.key]);
+            return (
+              <Pressable
+                key={field.key}
+                onPress={() => setDraft((prev) => ({ ...prev, [field.key]: !checked }))}
+                accessibilityRole="switch"
+                accessibilityState={{ checked }}
+                style={({ pressed }) => [s.boolRow, pressed && s.boolRowPressed]}
+              >
+                <AppText style={s.boolLabel}>{field.label}</AppText>
+                <View style={[s.boolPill, checked && s.boolPillOn]}>
+                  <AppText style={[s.boolPillText, checked && s.boolPillTextOn]}>
+                    {checked ? "开启" : "关闭"}
+                  </AppText>
+                </View>
+              </Pressable>
+            );
+          }
+          if (field.kind === "select" && field.options) {
+            const currentVal = typeof draft[field.key] === "string" ? (draft[field.key] as string) : undefined;
+            return (
+              <Select
+                key={field.key}
+                label={field.label}
+                title={field.label}
+                value={currentVal}
+                options={[...field.options]}
+                onChange={(value) => setDraft((prev) => ({ ...prev, [field.key]: value }))}
+              />
+            );
+          }
+          return (
+            <View key={field.key} style={s.fieldGroup}>
+              <AppText style={s.fieldLabel}>{field.label}</AppText>
+              <AppTextInput
+                value={typeof draft[field.key] === "string" ? (draft[field.key] as string) : ""}
+                onChangeText={(value) => setDraft((prev) => ({ ...prev, [field.key]: value }))}
+                keyboardType={field.kind === "number" ? "numeric" : "default"}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder={field.placeholder}
+                placeholderTextColor={STUDIO_COLORS.textMuted}
+                style={s.input}
+              />
+            </View>
+          );
+        })
       )}
     </SheetModal>
   );
@@ -168,7 +211,7 @@ export function InsertBlockModal({
       <AppTextInput
         value={query}
         onChangeText={setQuery}
-        placeholder="搜索全部 18 种积木…"
+        placeholder={`搜索全部 ${ALL_ADDABLE_TYPES.length} 种积木…`}
         placeholderTextColor={STUDIO_COLORS.textMuted}
         autoCapitalize="none"
         autoCorrect={false}
@@ -215,6 +258,47 @@ const s = StyleSheet.create({
   fieldLabel: {
     ...TYPO.label,
     color: STUDIO_COLORS.textSecondary,
+  },
+  boolRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: SPACE.md,
+    minHeight: 42,
+    borderRadius: RADIUS.md,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    backgroundColor: STUDIO_COLORS.codeBg,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: 8,
+  },
+  boolRowPressed: {
+    borderColor: STUDIO_COLORS.borderAccent,
+  },
+  boolLabel: {
+    ...TYPO.body,
+    color: STUDIO_COLORS.text,
+    flex: 1,
+  },
+  boolPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.borderStrong,
+    backgroundColor: STUDIO_COLORS.surfaceElevated,
+  },
+  boolPillOn: {
+    borderColor: STUDIO_COLORS.borderAccent,
+    backgroundColor: STUDIO_COLORS.accentSoft,
+  },
+  boolPillText: {
+    ...TYPO.caption,
+    fontWeight: "600",
+    color: STUDIO_COLORS.textMuted,
+  },
+  boolPillTextOn: {
+    color: STUDIO_COLORS.accent,
   },
   input: {
     minHeight: 42,

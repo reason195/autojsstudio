@@ -27,6 +27,7 @@ import {
   type ProtocolMode,
 } from "@/lib/mcp/client";
 import { findDeviceInfoTool, findPluginTool } from "@/lib/mcp/device-info";
+import { classifyToolFailure } from "@/lib/mcp/error-codes";
 import type { McpSession } from "@/lib/mcp/session";
 import {
   buildJsonFromForm,
@@ -305,8 +306,19 @@ export function McpBridgePanel({
           : error instanceof Error
             ? error.message
             : "MCP Bridge 请求失败。";
-      setStatus(`连接失败：${message}`);
-      setStatusTone("error");
+      const prefix =
+        error instanceof McpClientError &&
+        (error.errorCode === "PAIRING_REQUIRED" ||
+          error.errorCode === "PAIRING_DENIED" ||
+          error.errorCode === "AUTH_FAILED")
+          ? ""
+          : "连接失败：";
+      setStatus(`${prefix}${message}`);
+      setStatusTone(
+        error instanceof McpClientError && error.errorCode === "PAIRING_REQUIRED"
+          ? "warn"
+          : "error",
+      );
       onBridgeReady?.(false);
       onSessionChanged?.(null);
       return null;
@@ -480,9 +492,18 @@ export function McpBridgePanel({
       const result = await activeClient.callTool(selectedTool, parsed, activeMode, activeVersion);
       if (!mountedRef.current || connectSeqRef.current !== seq) return;
       setLastResult(result);
-      const hasError = isRecordResultError(result);
-      setStatus(hasError ? "工具返回错误结果。" : `已执行 ${selectedTool.name}`);
-      setStatusTone(hasError ? "error" : "ok");
+      const classified = classifyToolFailure(selectedTool.name, result);
+      const hasError = Boolean(classified) || isRecordResultError(result);
+      setStatus(
+        classified
+          ? classified.message
+          : hasError
+            ? "工具返回错误结果。"
+            : `已执行 ${selectedTool.name}`,
+      );
+      setStatusTone(
+        classified?.code === "PAIRING_REQUIRED" ? "warn" : hasError ? "error" : "ok",
+      );
       if (/device[_-]?info|plugin/i.test(selectedTool.name) && !hasError) {
         emitDeviceInfo(result);
       }
@@ -512,8 +533,8 @@ export function McpBridgePanel({
     <View style={s.stack}>
       <StudioCard
         eyebrow="MCP CONNECTION"
-        title="Bridge 连接与工具发现"
-        subtitle="自动发现工具与设备信息，手动调用直接发送"
+        title="AutoJs6 MCP 连接与工具发现"
+        subtitle="在手机打开 AutoJs6 → 抽屉/插件 → MCP 服务器；支持局域网配对与 2025-11-25 协议"
         right={
           <StatusBadge
             dot

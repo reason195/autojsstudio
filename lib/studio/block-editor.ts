@@ -1,4 +1,12 @@
-import type { Block, BlockType, Project } from "../autojs/models";
+import {
+  NATIVE_SELECTOR_BY,
+  SCROLL_DIRECTIONS,
+  SCROLL_METHODS,
+  TARGET_SELECTOR_BY,
+  type Block,
+  type BlockType,
+  type Project,
+} from "../autojs/models";
 import { cloneProject } from "./project-store";
 
 export type BlockSlotKey = "body" | "else" | "catch";
@@ -11,6 +19,19 @@ export type BlockListPathStep = {
 export type BlockListPath = BlockListPathStep[];
 
 export const LINEAR_EDITABLE_BLOCK_TYPES = [
+  "smartClick",
+  "dismissPopups",
+  "launchAndWait",
+  "typeInto",
+  "clickIfExists",
+  "clickAny",
+  "scrollUntil",
+  "waitForStable",
+  "waitForGone",
+  "backUntil",
+  "backToApp",
+  "toggleNode",
+  "selectClick",
   "launchApp",
   "waitForAccessibility",
   "waitForElement",
@@ -36,12 +57,68 @@ export const EDITABLE_BLOCK_TYPES = [
 
 export type EditableBlockType = (typeof EDITABLE_BLOCK_TYPES)[number];
 
+export type BlockParamSelectOption = {
+  value: string;
+  label: string;
+};
+
 export type BlockParamField = {
   key: string;
   label: string;
-  kind: "string" | "number";
+  kind: "string" | "number" | "boolean" | "select";
   placeholder?: string;
   helper?: string;
+  options?: readonly BlockParamSelectOption[];
+};
+
+const NATIVE_BY_OPTIONS: readonly BlockParamSelectOption[] = [
+  { value: "textContains", label: "文本包含 (textContains)" },
+  { value: "text", label: "文本精确 (text)" },
+  { value: "descContains", label: "描述包含 (descContains)" },
+  { value: "desc", label: "描述精确 (desc)" },
+  { value: "content", label: "文本或描述 (content)" },
+  { value: "contentContains", label: "文本或描述包含 (contentContains)" },
+  { value: "id", label: "控件 ID (id)" },
+  { value: "idContains", label: "ID 包含 (idContains)" },
+  { value: "textMatch", label: "文本正则·部分 (textMatch)" },
+  { value: "textMatches", label: "文本正则·整串 (textMatches)" },
+  { value: "descMatch", label: "描述正则·部分 (descMatch)" },
+  { value: "descMatches", label: "描述正则·整串 (descMatches)" },
+  { value: "contentMatch", label: "文本/描述正则·部分 (contentMatch)" },
+  { value: "contentMatches", label: "文本/描述正则·整串 (contentMatches)" },
+  { value: "idMatch", label: "ID 正则·部分 (idMatch)" },
+  { value: "idMatches", label: "ID 正则·整串 (idMatches)" },
+  { value: "className", label: "类名 (className)" },
+  { value: "classNameContains", label: "类名包含 (classNameContains)" },
+  { value: "classNameMatch", label: "类名正则·部分 (classNameMatch)" },
+  { value: "classNameMatches", label: "类名正则·整串 (classNameMatches)" },
+];
+
+const TARGET_BY_OPTIONS: readonly BlockParamSelectOption[] = [
+  { value: "textContains", label: "文本包含 (textContains)" },
+  { value: "text", label: "文本精确 (text)" },
+  { value: "descContains", label: "描述包含 (descContains)" },
+  { value: "desc", label: "描述精确 (desc)" },
+  { value: "content", label: "文本或描述（纯文本）" },
+];
+
+const SCROLL_DIR_OPTIONS: readonly BlockParamSelectOption[] = [
+  { value: "down", label: "向下滚动（看下方）" },
+  { value: "up", label: "向上滚动（看上方）" },
+  { value: "left", label: "向左滚动" },
+  { value: "right", label: "向右滚动" },
+];
+
+const SCROLL_METHOD_OPTIONS: readonly BlockParamSelectOption[] = [
+  { value: "action", label: "无障碍动作（推荐）" },
+  { value: "gesture", label: "模拟手势" },
+];
+
+const NATIVE_BY_FIELD: BlockParamField = {
+  key: "by",
+  label: "定位方式",
+  kind: "select",
+  options: NATIVE_BY_OPTIONS,
 };
 
 export type BlockMetadata = {
@@ -210,6 +287,204 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
     slots: [],
     fields: [{ key: "message", label: "日志内容", kind: "string", placeholder: "step" }],
   },
+  smartClick: {
+    type: "smartClick",
+    title: "智能点击",
+    subtitle: "AutoJs6 6.8.1 原生 · 自动寻可点父级与手势兜底",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "匹配值", kind: "string", placeholder: "确定" },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "5000" },
+      { key: "climb", label: "向上寻可点父级", kind: "boolean" },
+      { key: "maxClimb", label: "最多寻父层数 (0-12)", kind: "number", placeholder: "4" },
+      { key: "gestureFallback", label: "不可点时手势兜底", kind: "boolean" },
+      { key: "compass", label: "相对路径 compass（可选，如 p2）", kind: "string", placeholder: "p2" },
+    ],
+  },
+  clickIfExists: {
+    type: "clickIfExists",
+    title: "存在则点击",
+    subtitle: "AutoJs6 6.8.1 原生 · 找不到不报错",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "匹配值", kind: "string", placeholder: "关闭" },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "1500" },
+    ],
+  },
+  clickAny: {
+    type: "clickAny",
+    title: "任一命中即点",
+    subtitle: "AutoJs6 6.8.1 原生 · 多候选目标按序命中",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      {
+        key: "targets",
+        label: "候选文案（逗号分隔）",
+        kind: "string",
+        placeholder: "跳过, 关闭, 以后再说",
+      },
+      { key: "by", label: "匹配方式", kind: "select", options: TARGET_BY_OPTIONS },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "3000" },
+    ],
+  },
+  scrollUntil: {
+    type: "scrollUntil",
+    title: "滚动直到找到",
+    subtitle: "AutoJs6 6.8.1 原生 · 列表查找控件",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "目标匹配值", kind: "string", placeholder: "目标项" },
+      { key: "direction", label: "滚动方向", kind: "select", options: SCROLL_DIR_OPTIONS },
+      { key: "maxSteps", label: "最大步数 (1-100)", kind: "number", placeholder: "10" },
+      { key: "method", label: "滚动方式", kind: "select", options: SCROLL_METHOD_OPTIONS },
+      { key: "timeout", label: "单步查找 (ms)", kind: "number", placeholder: "800" },
+      { key: "varName", label: "结果变量名（可选）", kind: "string", placeholder: "_found" },
+    ],
+  },
+  typeInto: {
+    type: "typeInto",
+    title: "智能输入",
+    subtitle: "AutoJs6 6.8.1 原生 · 清空 / 校验 / 提交",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "输入框定位值", kind: "string", placeholder: "搜索" },
+      { key: "text", label: "输入内容", kind: "string", placeholder: "AutoJs6" },
+      { key: "clear", label: "输入前清空", kind: "boolean" },
+      { key: "submit", label: "输入后提交", kind: "boolean" },
+      { key: "verify", label: "校验输入结果", kind: "boolean" },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "5000" },
+    ],
+  },
+  dismissPopups: {
+    type: "dismissPopups",
+    title: "关闭干扰弹窗",
+    subtitle: "AutoJs6 6.8.1 原生 · 清理开屏 / 广告弹窗",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      {
+        key: "targets",
+        label: "弹窗按钮（逗号分隔）",
+        kind: "string",
+        placeholder: "跳过, 关闭, 暂不, 以后再说, 取消, 我知道了",
+      },
+      { key: "once", label: "只关一次", kind: "boolean" },
+      { key: "maxRounds", label: "最多轮数 (1-20)", kind: "number", placeholder: "3" },
+      { key: "timeout", label: "单轮超时 (ms)", kind: "number", placeholder: "800" },
+    ],
+  },
+  waitForStable: {
+    type: "waitForStable",
+    title: "等待界面稳定",
+    subtitle: "AutoJs6 6.8.1 原生 · 防动画未结束误点",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "页面稳定标志", kind: "string", placeholder: "首页" },
+      { key: "timeout", label: "超时 (ms)", kind: "number", placeholder: "8000" },
+    ],
+  },
+  waitForGone: {
+    type: "waitForGone",
+    title: "等待控件消失",
+    subtitle: "AutoJs6 6.8.1 原生 · 等待加载遮罩结束",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "待消失控件", kind: "string", placeholder: "加载中" },
+      { key: "timeout", label: "超时 (ms)", kind: "number", placeholder: "10000" },
+    ],
+  },
+  launchAndWait: {
+    type: "launchAndWait",
+    title: "启动并等待就绪",
+    subtitle: "AutoJs6 6.8.1 原生 · 等待目标 App 到前台",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "pkg", label: "应用包名或名称", kind: "string", placeholder: "com.tencent.mm" },
+      { key: "timeout", label: "超时 (ms)", kind: "number", placeholder: "10000" },
+      { key: "bringToFront", label: "已在后台时拉回前台", kind: "boolean" },
+    ],
+  },
+  backUntil: {
+    type: "backUntil",
+    title: "连续返回直到",
+    subtitle: "AutoJs6 6.8.1 原生 · 回到目标锚点页",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "目标页面标志", kind: "string", placeholder: "首页" },
+      { key: "maxTimes", label: "最多返回次数 (1-30)", kind: "number", placeholder: "5" },
+      { key: "delay", label: "每次间隔 (ms)", kind: "number", placeholder: "600" },
+    ],
+  },
+  backToApp: {
+    type: "backToApp",
+    title: "返回至应用",
+    subtitle: "AutoJs6 6.8.1 原生 · 跨应用跳转后安全回退",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      { key: "pkg", label: "应用包名或名称", kind: "string", placeholder: "com.tencent.mm" },
+      { key: "maxTimes", label: "最多返回次数 (1-30)", kind: "number", placeholder: "5" },
+      { key: "delay", label: "每次间隔 (ms)", kind: "number", placeholder: "600" },
+    ],
+  },
+  toggleNode: {
+    type: "toggleNode",
+    title: "切换开关",
+    subtitle: "AutoJs6 6.8.1 原生 · 按目标状态幂等切换",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      NATIVE_BY_FIELD,
+      { key: "value", label: "开关名称", kind: "string", placeholder: "通知" },
+      { key: "checked", label: "目标状态（开启）", kind: "boolean" },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "5000" },
+    ],
+  },
+  selectClick: {
+    type: "selectClick",
+    title: "选择器表达式点击",
+    subtitle: "AutoJs6 6.8.1 原生 · select() 语法 + smartClick",
+    category: "linear",
+    editable: true,
+    slots: [],
+    fields: [
+      {
+        key: "query",
+        label: "select() 查询表达式",
+        kind: "string",
+        placeholder: 'text="确定" clickable',
+      },
+      { key: "timeout", label: "等待超时 (ms)", kind: "number", placeholder: "5000" },
+    ],
+  },
   if: {
     type: "if",
     title: "条件分支 (if / else)",
@@ -265,7 +540,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   ocr: {
     type: "ocr",
     title: "读取屏幕文字 (OCR)",
-    subtitle: "插件只读块 · 自动回收截图",
+    subtitle: "ML Kit / Paddle / Rapid 插件 · 自动回收截图",
     category: "readonly",
     editable: false,
     slots: [],
@@ -274,7 +549,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   findColor: {
     type: "findColor",
     title: "单点找色",
-    subtitle: "图像只读块 · 自动回收截图",
+    subtitle: "OpenCV 图像只读块 · 自动回收截图",
     category: "readonly",
     editable: false,
     slots: [],
@@ -283,7 +558,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   findMultiColors: {
     type: "findMultiColors",
     title: "多点找色",
-    subtitle: "图像只读块 · 自动回收截图",
+    subtitle: "OpenCV 图像只读块 · 自动回收截图",
     category: "readonly",
     editable: false,
     slots: [],
@@ -292,7 +567,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   barcodeDetectAll: {
     type: "barcodeDetectAll",
     title: "条码识别",
-    subtitle: "插件只读块",
+    subtitle: "ML Kit Barcode 插件 · 自动截屏回收",
     category: "readonly",
     editable: false,
     slots: [],
@@ -301,7 +576,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   yoloDetect: {
     type: "yoloDetect",
     title: "YOLO 目标检测",
-    subtitle: "插件只读块 · 需 Provider",
+    subtitle: "YOLO Provider 插件 · 自动回收截图",
     category: "readonly",
     editable: false,
     slots: [],
@@ -310,7 +585,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   flow: {
     type: "flow",
     title: "Flow 链式等待点击",
-    subtitle: "6.8+ 插件只读块",
+    subtitle: "AutoJs6 6.8+ 内置异步链",
     category: "readonly",
     editable: false,
     slots: [],
@@ -319,7 +594,7 @@ const BLOCK_METADATA: Record<BlockType, BlockMetadata> = {
   mailSend: {
     type: "mailSend",
     title: "发送邮件",
-    subtitle: "插件只读块",
+    subtitle: "3-Stamp Mail 插件 · 需先配置默认账户",
     category: "readonly",
     editable: false,
     slots: [],
@@ -426,6 +701,60 @@ export function defaultParamsForBlock(type: EditableBlockType): Block["params"] 
       return { message: "运行到这里" };
     case "log":
       return { message: "step" };
+    case "smartClick":
+      return {
+        by: "textContains",
+        value: "确定",
+        timeout: 5000,
+        climb: true,
+        maxClimb: 4,
+        gestureFallback: true,
+      };
+    case "clickIfExists":
+      return { by: "textContains", value: "关闭", timeout: 1500 };
+    case "clickAny":
+      return { targets: "跳过, 关闭, 以后再说", by: "textContains", timeout: 3000 };
+    case "scrollUntil":
+      return {
+        by: "textContains",
+        value: "目标项",
+        direction: "down",
+        maxSteps: 10,
+        method: "action",
+        timeout: 800,
+        varName: "_found",
+      };
+    case "typeInto":
+      return {
+        by: "textContains",
+        value: "搜索",
+        text: "AutoJs6",
+        clear: true,
+        submit: false,
+        verify: true,
+        timeout: 5000,
+      };
+    case "dismissPopups":
+      return {
+        targets: "跳过, 关闭, 暂不, 以后再说, 取消, 我知道了",
+        once: false,
+        maxRounds: 3,
+        timeout: 800,
+      };
+    case "waitForStable":
+      return { by: "textContains", value: "首页", timeout: 8000 };
+    case "waitForGone":
+      return { by: "textContains", value: "加载中", timeout: 10000 };
+    case "launchAndWait":
+      return { pkg: "com.tencent.mm", timeout: 10000, bringToFront: true };
+    case "backUntil":
+      return { by: "textContains", value: "首页", maxTimes: 5, delay: 600 };
+    case "backToApp":
+      return { pkg: "com.tencent.mm", maxTimes: 5, delay: 600 };
+    case "toggleNode":
+      return { by: "textContains", value: "通知", checked: true, timeout: 5000 };
+    case "selectClick":
+      return { query: 'text="确定" clickable', timeout: 5000 };
     case "sleep":
       return { ms: 1000 };
     case "intent":
@@ -616,6 +945,16 @@ function sanitizeEditableParams(
     const trimmed = val.trim();
     return trimmed ? trimmed : undefined;
   };
+  const toBool = (val: unknown, fallback: boolean) => {
+    if (typeof val === "boolean") return val;
+    if (val === "true") return true;
+    if (val === "false") return false;
+    return fallback;
+  };
+  const toEnum = <T extends string>(val: unknown, allowed: readonly T[], fallback: T): T =>
+    typeof val === "string" && (allowed as readonly string[]).includes(val)
+      ? (val as T)
+      : fallback;
 
   const sanitizeSelector = (defaultTimeout: number) => {
     const next: Record<string, string | number> = {
@@ -661,6 +1000,113 @@ function sanitizeEditableParams(
     case "toast":
     case "log":
       return { message: typeof raw.message === "string" ? raw.message : "" };
+    case "smartClick": {
+      const next: Record<string, string | number | boolean> = {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "确定",
+        timeout: toNonNegInt(raw.timeout, 5000),
+        climb: toBool(raw.climb, true),
+        maxClimb: Math.max(0, Math.min(12, toInt(raw.maxClimb, 4))),
+        gestureFallback: toBool(raw.gestureFallback, true),
+      };
+      const compass = toOptString(raw.compass);
+      if (compass) next.compass = compass;
+      return next;
+    }
+    case "clickIfExists":
+      return {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "关闭",
+        timeout: toNonNegInt(raw.timeout, 1500),
+      };
+    case "clickAny":
+      return {
+        targets:
+          typeof raw.targets === "string" && raw.targets.trim()
+            ? raw.targets.trim()
+            : "跳过, 关闭, 以后再说",
+        by: toEnum(raw.by, TARGET_SELECTOR_BY, "textContains"),
+        timeout: toNonNegInt(raw.timeout, 3000),
+      };
+    case "scrollUntil": {
+      const next: Record<string, string | number> = {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "目标项",
+        direction: toEnum(raw.direction, SCROLL_DIRECTIONS, "down"),
+        maxSteps: Math.max(1, Math.min(100, toInt(raw.maxSteps, 10))),
+        method: toEnum(raw.method, SCROLL_METHODS, "action"),
+        timeout: toNonNegInt(raw.timeout, 800),
+      };
+      const varName = toOptString(raw.varName);
+      if (varName) next.varName = varName;
+      return next;
+    }
+    case "typeInto":
+      return {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "搜索",
+        text: typeof raw.text === "string" ? raw.text : "",
+        clear: toBool(raw.clear, true),
+        submit: toBool(raw.submit, false),
+        verify: toBool(raw.verify, true),
+        timeout: toNonNegInt(raw.timeout, 5000),
+      };
+    case "dismissPopups":
+      return {
+        targets:
+          typeof raw.targets === "string" && raw.targets.trim()
+            ? raw.targets.trim()
+            : "跳过, 关闭, 暂不, 以后再说, 取消, 我知道了",
+        once: toBool(raw.once, false),
+        maxRounds: Math.max(1, Math.min(20, toInt(raw.maxRounds, 3))),
+        timeout: toNonNegInt(raw.timeout, 800),
+      };
+    case "waitForStable":
+      return {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "首页",
+        timeout: Math.max(500, toNonNegInt(raw.timeout, 8000)),
+      };
+    case "waitForGone":
+      return {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "加载中",
+        timeout: Math.max(500, toNonNegInt(raw.timeout, 10000)),
+      };
+    case "launchAndWait":
+      return {
+        pkg: typeof raw.pkg === "string" && raw.pkg.trim() ? raw.pkg.trim() : "com.tencent.mm",
+        timeout: Math.max(1000, toNonNegInt(raw.timeout, 10000)),
+        bringToFront: toBool(raw.bringToFront, true),
+      };
+    case "backUntil":
+      return {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "首页",
+        maxTimes: Math.max(1, Math.min(30, toInt(raw.maxTimes, 5))),
+        delay: Math.max(100, toNonNegInt(raw.delay, 600)),
+      };
+    case "backToApp":
+      return {
+        pkg: typeof raw.pkg === "string" && raw.pkg.trim() ? raw.pkg.trim() : "com.tencent.mm",
+        maxTimes: Math.max(1, Math.min(30, toInt(raw.maxTimes, 5))),
+        delay: Math.max(100, toNonNegInt(raw.delay, 600)),
+      };
+    case "toggleNode":
+      return {
+        by: toEnum(raw.by, NATIVE_SELECTOR_BY, "textContains"),
+        value: typeof raw.value === "string" && raw.value.trim() ? raw.value.trim() : "通知",
+        checked: toBool(raw.checked, true),
+        timeout: toNonNegInt(raw.timeout, 5000),
+      };
+    case "selectClick":
+      return {
+        query:
+          typeof raw.query === "string" && raw.query.trim()
+            ? raw.query.trim()
+            : 'text="确定" clickable',
+        timeout: toNonNegInt(raw.timeout, 5000),
+      };
     case "sleep":
       return { ms: toNonNegInt(raw.ms, 1000) };
     case "intent":
@@ -788,6 +1234,49 @@ export function describeBlock(block: Block): {
       break;
     case "log":
       detail = `日志「${String(p.message ?? "")}」`;
+      break;
+    case "smartClick": {
+      const by = String(p.by ?? "textContains");
+      const val = String(p.value ?? "确定");
+      const compass = p.compass ? ` · compass(${String(p.compass)})` : "";
+      detail = `${by}("${val}")${compass} · 超时 ${Number(p.timeout ?? 5000)} ms`;
+      break;
+    }
+    case "clickIfExists":
+      detail = `${String(p.by ?? "textContains")}("${String(p.value ?? "关闭")}") · 超时 ${Number(p.timeout ?? 1500)} ms`;
+      break;
+    case "clickAny":
+      detail = `候选：${String(p.targets ?? "跳过, 关闭, 以后再说")} · 超时 ${Number(p.timeout ?? 3000)} ms`;
+      break;
+    case "scrollUntil":
+      detail = `${String(p.direction ?? "down")} 最多 ${Number(p.maxSteps ?? 10)} 步 → ${String(p.by ?? "textContains")}("${String(p.value ?? "目标项")}")`;
+      break;
+    case "typeInto":
+      detail = `${String(p.by ?? "textContains")}("${String(p.value ?? "搜索")}") ← 「${String(p.text ?? "")}」`;
+      break;
+    case "dismissPopups":
+      detail = `${String(p.targets ?? "跳过, 关闭")} · ${p.once ? "仅一次" : `最多 ${Number(p.maxRounds ?? 3)} 轮`}`;
+      break;
+    case "waitForStable":
+      detail = `稳定标志 ${String(p.by ?? "textContains")}("${String(p.value ?? "首页")}") · ${Number(p.timeout ?? 8000)} ms`;
+      break;
+    case "waitForGone":
+      detail = `等待消失 ${String(p.by ?? "textContains")}("${String(p.value ?? "加载中")}") · ${Number(p.timeout ?? 10000)} ms`;
+      break;
+    case "launchAndWait":
+      detail = `启动 ${String(p.pkg ?? "com.tencent.mm")} · 超时 ${Number(p.timeout ?? 10000)} ms`;
+      break;
+    case "backUntil":
+      detail = `返回直到 ${String(p.by ?? "textContains")}("${String(p.value ?? "首页")}") · 最多 ${Number(p.maxTimes ?? 5)} 次`;
+      break;
+    case "backToApp":
+      detail = `返回至 ${String(p.pkg ?? "com.tencent.mm")} · 最多 ${Number(p.maxTimes ?? 5)} 次`;
+      break;
+    case "toggleNode":
+      detail = `${String(p.by ?? "textContains")}("${String(p.value ?? "通知")}") → ${p.checked === false ? "关" : "开"}`;
+      break;
+    case "selectClick":
+      detail = `select(${String(p.query ?? 'text="确定" clickable')}) · 超时 ${Number(p.timeout ?? 5000)} ms`;
       break;
     case "if":
       detail = `if (${String(p.condition ?? "true")}) · body ${block.body?.length ?? 0} / else ${block.else?.length ?? 0}`;

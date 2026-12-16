@@ -8,7 +8,15 @@ import {
   type AiBlockType,
   type AiProject,
 } from "./ai-schema";
-import type { Block, Project, ProjectModule } from "./models";
+import {
+  NATIVE_SELECTOR_BY,
+  SCROLL_DIRECTIONS,
+  SCROLL_METHODS,
+  TARGET_SELECTOR_BY,
+  type Block,
+  type Project,
+  type ProjectModule,
+} from "./models";
 
 /**
  * Recorded (`rawJs`) and otherwise non-model-friendly blocks cannot be sent to
@@ -122,6 +130,70 @@ function satisfiesValueRules(
       params.onMissing === undefined ||
       (typeof params.onMissing === "string" && policies.includes(params.onMissing))
     );
+  }
+  if (
+    type === "smartClick" ||
+    type === "clickIfExists" ||
+    type === "scrollUntil" ||
+    type === "typeInto" ||
+    type === "waitForStable" ||
+    type === "waitForGone" ||
+    type === "backUntil" ||
+    type === "toggleNode"
+  ) {
+    if (
+      params.by !== undefined &&
+      (typeof params.by !== "string" ||
+        !(NATIVE_SELECTOR_BY as readonly string[]).includes(params.by))
+    ) {
+      return false;
+    }
+  }
+  if (type === "clickAny") {
+    if (
+      params.by !== undefined &&
+      (typeof params.by !== "string" ||
+        !(TARGET_SELECTOR_BY as readonly string[]).includes(params.by))
+    ) {
+      return false;
+    }
+  }
+  if (type === "scrollUntil") {
+    if (
+      params.direction !== undefined &&
+      (typeof params.direction !== "string" ||
+        !(SCROLL_DIRECTIONS as readonly string[]).includes(params.direction))
+    ) {
+      return false;
+    }
+    if (
+      params.method !== undefined &&
+      (typeof params.method !== "string" ||
+        !(SCROLL_METHODS as readonly string[]).includes(params.method))
+    ) {
+      return false;
+    }
+    if (
+      params.varName !== undefined &&
+      params.varName !== "" &&
+      (typeof params.varName !== "string" || !IDENTIFIER_RE.test(params.varName))
+    ) {
+      return false;
+    }
+  }
+  for (const boolKey of [
+    "climb",
+    "gestureFallback",
+    "clear",
+    "submit",
+    "verify",
+    "once",
+    "bringToFront",
+    "checked",
+  ] as const) {
+    if (params[boolKey] !== undefined && typeof params[boolKey] !== "boolean") {
+      return false;
+    }
   }
   return true;
 }

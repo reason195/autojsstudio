@@ -1,5 +1,12 @@
 import { z } from "zod";
-import { AI_BLOCK_TYPES, type AiBlockType } from "./models";
+import {
+  AI_BLOCK_TYPES,
+  NATIVE_SELECTOR_BY,
+  SCROLL_DIRECTIONS,
+  SCROLL_METHODS,
+  TARGET_SELECTOR_BY,
+  type AiBlockType,
+} from "./models";
 
 export { AI_BLOCK_TYPES, type AiBlockType };
 export type AiBlock = {
@@ -68,6 +75,19 @@ export const AI_ALLOWED_PARAMS: Record<AiBlockType, readonly string[]> = {
   clickPoint: ["x", "y"],
   toast: ["message"],
   log: ["message"],
+  smartClick: ["by", "value", "timeout", "climb", "maxClimb", "gestureFallback", "compass"],
+  clickIfExists: ["by", "value", "timeout"],
+  clickAny: ["targets", "by", "timeout"],
+  scrollUntil: ["by", "value", "direction", "maxSteps", "method", "timeout", "varName"],
+  typeInto: ["by", "value", "text", "clear", "submit", "verify", "timeout"],
+  dismissPopups: ["targets", "once", "maxRounds", "timeout"],
+  waitForStable: ["by", "value", "timeout"],
+  waitForGone: ["by", "value", "timeout"],
+  launchAndWait: ["pkg", "timeout", "bringToFront"],
+  backUntil: ["by", "value", "maxTimes", "delay"],
+  backToApp: ["pkg", "maxTimes", "delay"],
+  toggleNode: ["by", "value", "checked", "timeout"],
+  selectClick: ["query", "timeout"],
   ocr: ["engine"],
   findColor: ["color", "x", "y", "width", "height"],
   findMultiColors: ["color", "dx", "dy", "extraColor"],
@@ -190,6 +210,94 @@ const blockSchema: z.ZodType<AiBlock> = z.lazy(() =>
             code: "custom",
             path: ["params", "onMissing"],
             message: `onMissing must be ${policies.join(", ")}`,
+          });
+        }
+      }
+
+      if (
+        (block.type === "smartClick" ||
+          block.type === "clickIfExists" ||
+          block.type === "scrollUntil" ||
+          block.type === "typeInto" ||
+          block.type === "waitForStable" ||
+          block.type === "waitForGone" ||
+          block.type === "backUntil" ||
+          block.type === "toggleNode") &&
+        params.by !== undefined &&
+        (typeof params.by !== "string" ||
+          !(NATIVE_SELECTOR_BY as readonly string[]).includes(params.by))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["params", "by"],
+          message: "Unsupported selector matcher 'by'",
+        });
+      }
+
+      if (
+        block.type === "clickAny" &&
+        params.by !== undefined &&
+        (typeof params.by !== "string" ||
+          !(TARGET_SELECTOR_BY as readonly string[]).includes(params.by))
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["params", "by"],
+          message: "Unsupported clickAny matcher 'by'",
+        });
+      }
+
+      if (block.type === "scrollUntil") {
+        if (
+          params.direction !== undefined &&
+          (typeof params.direction !== "string" ||
+            !(SCROLL_DIRECTIONS as readonly string[]).includes(params.direction))
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "direction"],
+            message: "scrollUntil direction must be down, up, left, or right",
+          });
+        }
+        if (
+          params.method !== undefined &&
+          (typeof params.method !== "string" ||
+            !(SCROLL_METHODS as readonly string[]).includes(params.method))
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "method"],
+            message: "scrollUntil method must be action or gesture",
+          });
+        }
+        if (
+          params.varName !== undefined &&
+          params.varName !== "" &&
+          (typeof params.varName !== "string" || !jsIdentifier.test(params.varName))
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", "varName"],
+            message: "scrollUntil varName must be a simple JavaScript identifier",
+          });
+        }
+      }
+
+      for (const boolKey of [
+        "climb",
+        "gestureFallback",
+        "clear",
+        "submit",
+        "verify",
+        "once",
+        "bringToFront",
+        "checked",
+      ] as const) {
+        if (params[boolKey] !== undefined && typeof params[boolKey] !== "boolean") {
+          ctx.addIssue({
+            code: "custom",
+            path: ["params", boolKey],
+            message: `Parameter '${boolKey}' must be a boolean`,
           });
         }
       }

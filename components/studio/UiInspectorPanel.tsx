@@ -74,11 +74,20 @@ function describeError(error: unknown): string {
       case "NO_TOOL":
         return "设备未提供 ui_dump 或脚本执行工具，无法读取界面。";
       case "ACCESSIBILITY_OFF":
-        return "未读取到控件：请在设备上开启 AutoJs6 无障碍服务后重试。";
+        return "未读取到控件：请在手机系统「无障碍」设置中开启 AutoJs6（Android 13+ 需先在应用信息页允许受限设置）后重试。";
+      case "PAIRING_REQUIRED":
+        return error.message || "请在手机 AutoJs6 弹窗或 MCP 服务器设置页点击「允许」完成配对后重试。";
+      case "TOOL_DISABLED":
+        return error.message || "对应工具分组未开启：请在手机 AutoJs6 → MCP 服务器设置 → 工具权限中启用。";
+      case "CONSENT_COOLDOWN":
+        return (
+          error.message ||
+          "手机截屏授权处于 60 秒冷却期：建议开启无障碍服务（Android 11+ 免授权截屏），或稍后重试。"
+        );
       case "TIMEOUT":
-        return "读取界面超时，请确认设备在线后重试。";
+        return "读取界面超时，请确认设备在线且 AutoJs6 在前台/后台正常运行后重试。";
       case "RATE_LIMIT":
-        return "截图调用过于频繁，请稍后再试。";
+        return error.message || "截图或界面读取触发设备限流（截屏每分钟 30 次共享配额），请稍后再试。";
       case "PARSE":
         return `界面数据解析失败：${error.message}`;
       default:

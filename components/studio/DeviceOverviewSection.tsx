@@ -25,10 +25,20 @@ const PLUGIN_LABELS: Record<PluginName, string> = {
   opencv: "OpenCV",
   barcode: "条码",
   yolo: "YOLO",
-  flow: "Flow",
-  mail: "邮件",
-  docs: "Docs",
+  flow: "Flow (6.8+)",
+  mail: "邮件 (3-Stamp)",
+  docs: "离线文档",
 };
+
+function isOlderAutoJsVersion(versionText?: string): boolean {
+  if (!versionText) return false;
+  const match = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(versionText);
+  if (!match) return false;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  const patch = Number(match[3] ?? 0);
+  return major < 6 || (major === 6 && (minor < 8 || (minor === 8 && patch < 1)));
+}
 
 const PLUGIN_ORDER: readonly PluginName[] = [
   "ocr",
@@ -89,6 +99,7 @@ export function DeviceOverviewSection({
   const summaryItems = rawSummaryItems.filter((item): item is SummaryChipItem => item !== null);
 
   const isProxypin = Boolean(session && isProxypinSession(session.endpoint, session.tools));
+  const versionTooOld = isOlderAutoJsVersion(deviceSummary.autoJs);
 
   return (
     <StudioCard
@@ -97,7 +108,7 @@ export function DeviceOverviewSection({
       subtitle={
         bridgeReady && session
           ? `${session.mode} · ${session.protocolVersion} · ${session.tools.length} 个工具`
-          : "等待连接 MCP Bridge"
+          : "等待连接手机 AutoJs6 MCP 服务器"
       }
       right={
         <StudioButton
@@ -128,19 +139,29 @@ export function DeviceOverviewSection({
           <AppText style={s.placeholderText}>
             {bridgeReady
               ? "已连接 Bridge；若设备支持 device_info，点右上角刷新即可读取。"
-              : "连接 Bridge 后将自动读取设备型号、系统版本与插件状态。"}
+              : "在手机打开 AutoJs6 → 抽屉/插件 → MCP 服务器并连接后，将自动读取设备型号、系统版本与插件状态。"}
           </AppText>
         </View>
       )}
 
+      {versionTooOld ? (
+        <View style={s.versionWarnBox}>
+          <Feather name="alert-triangle" size={14} color={STUDIO_COLORS.warn} />
+          <AppText style={s.versionWarnText}>
+            检测到手机端 AutoJs6 版本较旧（{deviceSummary.autoJs}），建议升级至 6.8.1 及 MCP
+            Server v1.4.0，以完整支持新版选择器、Flow 异步链与结构化错误提示。
+          </AppText>
+        </View>
+      ) : null}
+
       <View style={s.divider} />
 
       <View style={s.pluginHeader}>
-        <AppText style={s.sectionLabel}>已探测插件</AppText>
+        <AppText style={s.sectionLabel}>AutoJs6 插件与能力</AppText>
         <StatusBadge
           tone={isProxypin ? "online" : "neutral"}
           dot={isProxypin}
-          label={isProxypin ? "ProxyPin 已识别" : "点屏幕可读取界面"}
+          label={isProxypin ? "ProxyPin 已识别" : "AutoJs6 6.8.1 对齐"}
         />
       </View>
 
@@ -159,7 +180,7 @@ export function DeviceOverviewSection({
       </View>
 
       <AppText style={s.hintText}>
-        仅当 Bridge 明确返回插件字段时更新状态；未上报项保持「未知」，不会臆测。
+        仅当 Bridge 明确返回插件字段时更新状态；缺失项可在手机「AutoJs6 → 插件中心」安装并授权。
       </AppText>
     </StudioCard>
   );
@@ -198,6 +219,23 @@ const s = StyleSheet.create({
   placeholderText: {
     ...TYPO.caption,
     color: STUDIO_COLORS.textSecondary,
+    flex: 1,
+    lineHeight: 17,
+  },
+  versionWarnBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: SPACE.sm,
+    backgroundColor: STUDIO_COLORS.warnSoft,
+    borderWidth: 1,
+    borderColor: STUDIO_COLORS.warn,
+    borderRadius: RADIUS.md,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm,
+  },
+  versionWarnText: {
+    ...TYPO.caption,
+    color: STUDIO_COLORS.text,
     flex: 1,
     lineHeight: 17,
   },

@@ -3,11 +3,17 @@ import type { UiNode } from "../mcp/ui-tree";
 
 export type SelectorKey =
   | "id"
+  | "idEndsWith"
   | "idMatches"
+  | "idMatch"
   | "text"
   | "textContains"
+  | "textMatch"
   | "desc"
   | "descContains"
+  | "descMatch"
+  | "content"
+  | "contentContains"
   | "className"
   | "depth"
   | "indexInParent";
@@ -71,9 +77,17 @@ function condMatches(c: SelectorCond, n: UiNode): boolean {
   switch (c.key) {
     case "id":
       return n.id === v || (typeof v === "string" && !v.includes(":") && shortId(n.id) === v);
+    case "idEndsWith":
+      return String(v) !== "" && n.id.endsWith(String(v));
     case "idMatches":
       try {
         return new RegExp(`^(?:${String(v)})$`).test(n.id);
+      } catch {
+        return false;
+      }
+    case "idMatch":
+      try {
+        return new RegExp(String(v)).test(n.id);
       } catch {
         return false;
       }
@@ -81,10 +95,26 @@ function condMatches(c: SelectorCond, n: UiNode): boolean {
       return n.text === v;
     case "textContains":
       return String(v) !== "" && n.text.includes(String(v));
+    case "textMatch":
+      try {
+        return new RegExp(String(v)).test(n.text);
+      } catch {
+        return false;
+      }
     case "desc":
       return n.desc === v;
     case "descContains":
       return String(v) !== "" && n.desc.includes(String(v));
+    case "descMatch":
+      try {
+        return new RegExp(String(v)).test(n.desc);
+      } catch {
+        return false;
+      }
+    case "content":
+      return n.text === v || n.desc === v;
+    case "contentContains":
+      return String(v) !== "" && (n.text.includes(String(v)) || n.desc.includes(String(v)));
     case "className":
       return n.className === v || shortClass(n.className) === v;
     case "depth":

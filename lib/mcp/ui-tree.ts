@@ -6,6 +6,7 @@ import {
   type McpTool,
 } from "./client";
 import { parseToolResultText } from "./device-info";
+import { classifyToolFailure } from "./error-codes";
 import type { McpSession } from "./session";
 
 export type UiBounds = { left: number; top: number; right: number; bottom: number };
@@ -55,9 +56,12 @@ export type UiSnapshot = {
 export type UiTreeErrorCode =
   | "NO_TOOL"
   | "ACCESSIBILITY_OFF"
+  | "PAIRING_REQUIRED"
+  | "TOOL_DISABLED"
+  | "RATE_LIMIT"
+  | "CONSENT_COOLDOWN"
   | "PARSE"
   | "TIMEOUT"
-  | "RATE_LIMIT"
   | "UNKNOWN";
 
 export class UiTreeError extends Error {
@@ -243,6 +247,7 @@ function unwrapPayload(result: unknown): unknown {
     const parsed = tryJson(text);
     if (parsed !== undefined) return Array.isArray(parsed) ? { nodes: parsed } : parsed;
     if (/<hierarchy[\s>]/.test(text)) return { xml: text };
+    if (/^\s*#n\d+\s+\S+/m.test(text)) return { compactText: text };
   }
   return result;
 }
@@ -312,9 +317,88 @@ export function parseUiautomatorXml(xml: string, maxNodes = 400): unknown[] {
   return out;
 }
 
+const COMPACT_HEADER_WIN_RE = /window:\s*([^\s/]+)\/([^\s]+)/;
+const COMPACT_DUMP_LINE_RE = /^(\s*)(#n\d+)\s+(\S+)(.*)$/;
+const COMPACT_TEXT_RE = /(?<!=)"((?:\\.|[^"\\])*)"(?=\s|$)/;
+const COMPACT_DESC_RE = /\bdesc="((?:\\.|[^"\\])*)"/;
+const COMPACT_ID_RE = /\bid=(\S+)/;
+const COMPACT_BOUNDS_RE = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/;
+const COMPACT_CENTER_RE = /\bc=\((-?\d+),(-?\d+)\)/;
+
+function unescapeCompactQuoted(raw: string): string {
+  return raw.replace(/\\(["\\])/g, "$1").replace(/\\n/g, "\n");
+}
+
+/** Parse AutoJs6 MCP Server v1.4.0 compact `ui_dump(format="text")` output. */
+export function parseCompactUiDumpText(
+  text: string,
+  maxNodes = 400,
+): { nodes: unknown[]; window?: { packageName?: string; activity?: string } } {
+  const out: unknown[] = [];
+  let pkg: string | undefined;
+  let activity: string | undefined;
+
+  for (const line of text.split(/\r?\n/)) {
+    if (!pkg) {
+      const winMatch = COMPACT_HEADER_WIN_RE.exec(line);
+      if (winMatch) {
+        pkg = winMatch[1];
+        activity = winMatch[2];
+        continue;
+      }
+    }
+    if (out.length >= maxNodes) break;
+    const m = COMPACT_DUMP_LINE_RE.exec(line);
+    if (!m) continue;
+    const indent = m[1].length;
+    const ref = m[2];
+    const className = m[3];
+    const rest = m[4] ?? "";
+    const textMatch = COMPACT_TEXT_RE.exec(rest);
+    const descMatch = COMPACT_DESC_RE.exec(rest);
+    const idMatch = COMPACT_ID_RE.exec(rest);
+    const boundsMatch = COMPACT_BOUNDS_RE.exec(rest);
+    const centerMatch = COMPACT_CENTER_RE.exec(rest);
+    const flags = new Set(rest.split(/\s+/).filter(Boolean));
+    out.push({
+      ref,
+      depth: Math.floor(indent / 2),
+      className,
+      packageName: pkg,
+      text: textMatch ? unescapeCompactQuoted(textMatch[1]) : "",
+      desc: descMatch ? unescapeCompactQuoted(descMatch[1]) : "",
+      id: idMatch ? idMatch[1] : "",
+      bounds: boundsMatch
+        ? {
+            left: Number(boundsMatch[1]),
+            top: Number(boundsMatch[2]),
+            right: Number(boundsMatch[3]),
+            bottom: Number(boundsMatch[4]),
+          }
+        : undefined,
+      center: centerMatch ? [Number(centerMatch[1]), Number(centerMatch[2])] : undefined,
+      clickable: flags.has("clickable") || flags.has("click"),
+      longClickable: flags.has("longClickable") || flags.has("long-clickable"),
+      editable: flags.has("editable") || /EditText/.test(className),
+      scrollable: flags.has("scrollable") || flags.has("scroll"),
+      checkable: flags.has("checkable"),
+      checked: flags.has("checked"),
+      enabled: !flags.has("disabled"),
+      visible: !flags.has("hidden") && !flags.has("invisible"),
+      focused: flags.has("focused"),
+      selected: flags.has("selected"),
+    });
+  }
+
+  return {
+    nodes: out,
+    window: pkg || activity ? { packageName: pkg, activity } : undefined,
+  };
+}
+
 export type ParsedUiTree = Omit<UiSnapshot, "screenshot" | "source" | "capturedAt">;
 
-/** Accepts flat `nodes`, recursive `children`/`root`, MCP content text with embedded JSON, marked script output or uiautomator XML. */
+/** Accepts flat `nodes`, recursive `children`/`root`, MCP content text with embedded JSON, compact text dump, marked script output or uiautomator XML. */
 export function parseUiDumpResult(result: unknown, maxNodes = 2000): ParsedUiTree {
   const payload = unwrapPayload(result);
   if (!isRecord(payload)) throw new UiTreeError("控件树返回内容无法解析。", "PARSE");
@@ -325,8 +409,13 @@ export function parseUiDumpResult(result: unknown, maxNodes = 2000): ParsedUiTre
     throw new UiTreeError(payload.error, code);
   }
   let rawNodes: unknown[];
+  let compactWindow: { packageName?: string; activity?: string } | undefined;
   if (typeof payload.xml === "string") rawNodes = parseUiautomatorXml(payload.xml, maxNodes);
-  else if (Array.isArray(payload.nodes)) {
+  else if (typeof payload.compactText === "string") {
+    const parsedCompact = parseCompactUiDumpText(payload.compactText, maxNodes);
+    rawNodes = parsedCompact.nodes;
+    compactWindow = parsedCompact.window;
+  } else if (Array.isArray(payload.nodes)) {
     const flat = payload.nodes.some((n) => isRecord(n) && Array.isArray(n.children));
     rawNodes = [];
     if (flat) payload.nodes.forEach((n, i) => flattenRecursive(n, 0, i, rawNodes, maxNodes));
@@ -344,8 +433,12 @@ export function parseUiDumpResult(result: unknown, maxNodes = 2000): ParsedUiTre
   const win = isRecord(payload.window) ? payload.window : {};
   const window: UiSnapshot["window"] = {
     packageName:
-      str(win.packageName) || str(payload.packageName) || nodes[0]?.packageName || undefined,
-    activity: str(win.activity) || str(payload.activity) || undefined,
+      str(win.packageName) ||
+      str(payload.packageName) ||
+      compactWindow?.packageName ||
+      nodes[0]?.packageName ||
+      undefined,
+    activity: str(win.activity) || str(payload.activity) || compactWindow?.activity || undefined,
     bounds: isRecord(win.bounds) ? parseBounds(win.bounds) : undefined,
   };
   const sc = isRecord(payload.screen) ? payload.screen : {};
@@ -722,18 +815,46 @@ function withTimeout<T>(p: Promise<T>, ms: number, signal?: AbortSignal): Promis
 
 function toUiError(e: unknown): UiTreeError {
   if (e instanceof UiTreeError) return e;
+  if (e instanceof McpClientError) {
+    if (e.errorCode === "PAIRING_REQUIRED" || e.errorCode === "PAIRING_DENIED") {
+      return new UiTreeError(e.message, "PAIRING_REQUIRED");
+    }
+  }
   const msg = e instanceof Error ? e.message : String(e);
+  if (/PAIRING_REQUIRED|等待.*配对|配对请求/i.test(msg))
+    return new UiTreeError(msg, "PAIRING_REQUIRED");
+  if (/TOOL_DISABLED|工具权限中开启|未启用/i.test(msg))
+    return new UiTreeError(msg, "TOOL_DISABLED");
+  if (/冷却期|SCREEN_CONSENT_COOLDOWN/i.test(msg))
+    return new UiTreeError(msg, "CONSENT_COOLDOWN");
   if (/超时|timeout/i.test(msg)) return new UiTreeError(msg, "TIMEOUT");
   if (/rate|429|限流|too many/i.test(msg) || (e instanceof McpClientError && e.status === 429))
     return new UiTreeError(msg, "RATE_LIMIT");
-  if (/accessib|无障碍/i.test(msg)) return new UiTreeError(msg, "ACCESSIBILITY_OFF");
+  if (/accessib|无障碍|A11Y_SERVICE_NOT_RUNNING/i.test(msg))
+    return new UiTreeError(msg, "ACCESSIBILITY_OFF");
   return new UiTreeError(msg, "UNKNOWN");
 }
 
-function isToolError(result: unknown): string | undefined {
-  if (isRecord(result) && result.isError === true)
-    return parseToolResultText(result) || "设备工具返回错误。";
-  return undefined;
+function mapClassifiedToUiTreeError(toolName: string, result: unknown): UiTreeError | undefined {
+  const classified = classifyToolFailure(toolName, result);
+  if (!classified) return undefined;
+  switch (classified.code) {
+    case "A11Y_SERVICE_NOT_RUNNING":
+      return new UiTreeError(classified.message, "ACCESSIBILITY_OFF");
+    case "PAIRING_REQUIRED":
+    case "PAIRING_DENIED":
+      return new UiTreeError(classified.message, "PAIRING_REQUIRED");
+    case "TOOL_DISABLED":
+      return new UiTreeError(classified.message, "TOOL_DISABLED");
+    case "RATE_LIMITED":
+      return new UiTreeError(classified.message, "RATE_LIMIT");
+    case "SCREEN_CONSENT_COOLDOWN":
+      return new UiTreeError(classified.message, "CONSENT_COOLDOWN");
+    case "TIMEOUT":
+      return new UiTreeError(classified.message, "TIMEOUT");
+    default:
+      return new UiTreeError(classified.message, "UNKNOWN");
+  }
 }
 
 async function call(
@@ -747,8 +868,8 @@ async function call(
     opts.timeoutMs ?? 20_000,
     opts.signal,
   );
-  const err = isToolError(result);
-  if (err) throw toUiError(new Error(err));
+  const err = mapClassifiedToUiTreeError(tool.name, result);
+  if (err) throw err;
   return result;
 }
 

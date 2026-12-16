@@ -2,6 +2,45 @@ export type PluginState = "available" | "missing" | "unknown";
 export type PluginName = "ocr" | "opencv" | "barcode" | "yolo" | "flow" | "mail" | "docs";
 export type DevicePlugins = Record<PluginName, PluginState>;
 
+export const NATIVE_SELECTOR_BY = [
+  "text",
+  "desc",
+  "content",
+  "id",
+  "textContains",
+  "textMatch",
+  "textMatches",
+  "descContains",
+  "descMatch",
+  "descMatches",
+  "contentContains",
+  "contentMatch",
+  "contentMatches",
+  "idContains",
+  "idMatch",
+  "idMatches",
+  "className",
+  "classNameContains",
+  "classNameMatch",
+  "classNameMatches",
+] as const;
+
+export const TARGET_SELECTOR_BY = [
+  "textContains",
+  "text",
+  "descContains",
+  "desc",
+  "content",
+] as const;
+
+export const SCROLL_DIRECTIONS = ["down", "up", "left", "right"] as const;
+export const SCROLL_METHODS = ["action", "gesture"] as const;
+
+export type NativeSelectorBy = (typeof NATIVE_SELECTOR_BY)[number];
+export type TargetSelectorBy = (typeof TARGET_SELECTOR_BY)[number];
+export type ScrollDirection = (typeof SCROLL_DIRECTIONS)[number];
+export type ScrollMethod = (typeof SCROLL_METHODS)[number];
+
 export const AI_BLOCK_TYPES = [
   "waitForAccessibility",
   "sleep",
@@ -17,6 +56,19 @@ export const AI_BLOCK_TYPES = [
   "clickPoint",
   "toast",
   "log",
+  "smartClick",
+  "clickIfExists",
+  "clickAny",
+  "scrollUntil",
+  "typeInto",
+  "dismissPopups",
+  "waitForStable",
+  "waitForGone",
+  "launchAndWait",
+  "backUntil",
+  "backToApp",
+  "toggleNode",
+  "selectClick",
   "ocr",
   "findColor",
   "findMultiColors",

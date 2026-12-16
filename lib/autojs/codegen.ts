@@ -1,4 +1,4 @@
-import type { Block, Project } from "./models";
+import { NATIVE_SELECTOR_BY, type Block, type Project } from "./models";
 
 export type BlockLineRange = {
   startLine: number;
@@ -17,8 +17,41 @@ const ident = (value: unknown, fallback: string) => {
 };
 const expr = (p: Block["params"], key: string, fallback: string) => String(p?.[key] ?? fallback);
 const num = (p: Block["params"], key: string, fallback: number) => Number(p?.[key] ?? fallback);
+const bool = (p: Block["params"], key: string, fallback: boolean) =>
+  typeof p?.[key] === "boolean" ? (p[key] as boolean) : fallback;
 const selectorOf = (p: Block["params"], fallbackText: string) =>
   p?.id ? `id(${q(p.id)})` : p?.desc ? `desc(${q(p.desc)})` : `text(${q(p?.text || fallbackText)})`;
+
+const NATIVE_SELECTOR_BY_SET = new Set<string>(NATIVE_SELECTOR_BY);
+const TARGET_SPLIT_RE = /[,，;；|\n]+/;
+
+function nativeSelectorOf(p: Block["params"], fallbackValue: string): string {
+  const rawBy = String(p?.by ?? "textContains").trim();
+  const by = NATIVE_SELECTOR_BY_SET.has(rawBy) ? rawBy : "textContains";
+  const val = String(p?.value ?? "").trim() || fallbackValue;
+  return `${by}(${q(val)})`;
+}
+
+function targetArrayJs(raw: unknown, by: string): string {
+  const items = String(raw ?? "")
+    .split(TARGET_SPLIT_RE)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const list = items.length > 0 ? items : ["关闭"];
+  return (
+    "[" +
+    list
+      .map((item) => {
+        if (by === "text") return `text(${q(item)})`;
+        if (by === "textContains") return `textContains(${q(item)})`;
+        if (by === "desc") return `desc(${q(item)})`;
+        if (by === "descContains") return `descContains(${q(item)})`;
+        return q(item);
+      })
+      .join(", ") +
+    "]"
+  );
+}
 
 const ACCESSIBILITY_BLOCK_TYPES = new Set([
   "clickSelector",
@@ -28,6 +61,19 @@ const ACCESSIBILITY_BLOCK_TYPES = new Set([
   "swipe",
   "back",
   "home",
+  "smartClick",
+  "clickIfExists",
+  "clickAny",
+  "scrollUntil",
+  "typeInto",
+  "dismissPopups",
+  "waitForStable",
+  "waitForGone",
+  "launchAndWait",
+  "backUntil",
+  "backToApp",
+  "toggleNode",
+  "selectClick",
   "ocr",
   "findColor",
   "findMultiColors",
@@ -39,7 +85,7 @@ const ACCESSIBILITY_BLOCK_TYPES = new Set([
 const SCREEN_CAPTURE_BLOCK_TYPES = new Set(["ocr", "findColor", "findMultiColors", "yoloDetect"]);
 
 const RAW_ACCESSIBILITY_RE =
-  /\b(?:text|textContains|textMatches|desc|descContains|descMatches|id|idMatches|click|longClick|swipe|gesture|back|home|setText|currentPackage|images\.captureScreen|captureScreen)\s*\(|__(?:guardCheck|clickByBounds|safeBackToAnchor|waitAndReturn|safeScrollUp|swipeDir|smartTapImage|matchesAnchor|clickRatioFallback)\b/;
+  /\b(?:text|textContains|textMatch|textMatches|desc|descContains|descMatch|descMatches|content|contentContains|contentMatch|contentMatches|id|idContains|idMatch|idMatches|click|longClick|swipe|gesture|back|home|setText|currentPackage|smartClick|clickIfExists|clickAny|scrollUntil|typeInto|dismissPopups|waitForStable|waitForGone|launchAndWait|backUntil|backToApp|toggle|select|images\.captureScreen|captureScreen)\s*\(|__(?:guardCheck|clickByBounds|safeBackToAnchor|waitAndReturn|safeScrollUp|swipeDir|smartTapImage|matchesAnchor|clickRatioFallback)\b/;
 const RAW_CAPTURE_RE = /(?:images\.captureScreen|captureScreen|__smartTapImage)\s*\(|\bocr\./;
 const RAW_AWAIT_RE = /\bawait\b/;
 
@@ -279,6 +325,162 @@ function renderBlockLines(
     case "log":
       lines.push(`${pad}console.log(${q(p.message)});`);
       break;
+    case "smartClick": {
+      const sel = nativeSelectorOf(p, "确定");
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 5000)));
+      const climb = bool(p, "climb", true);
+      const maxClimb = Math.max(0, Math.min(12, Math.round(num(p, "maxClimb", 4))));
+      const gestureFallback = bool(p, "gestureFallback", true);
+      const compass = String(p.compass ?? "").trim();
+      const opts: string[] = [];
+      if (timeout > 0) opts.push(`timeout: ${timeout}`);
+      if (!climb) opts.push("climb: false");
+      if (climb && maxClimb !== 4) opts.push(`maxClimb: ${maxClimb}`);
+      if (!gestureFallback) opts.push("gestureFallback: false");
+      const optArg = opts.length > 0 ? `, { ${opts.join(", ")} }` : "";
+      if (!compass) {
+        lines.push(`${pad}smartClick(${sel}${optArg});`);
+      } else {
+        const waitMs = timeout > 0 ? timeout : 3000;
+        const clickOpts: string[] = [];
+        if (!climb) clickOpts.push("climb: false");
+        if (climb && maxClimb !== 4) clickOpts.push(`maxClimb: ${maxClimb}`);
+        if (!gestureFallback) clickOpts.push("gestureFallback: false");
+        const clickOptArg = clickOpts.length > 0 ? `, { ${clickOpts.join(", ")} }` : "";
+        const label = String(p.value ?? "确定");
+        pushText(
+          [
+            `${pad}const anchor_${id} = ${sel}.findOne(${waitMs});`,
+            `${pad}const target_${id} = anchor_${id} ? (anchor_${id}.compass(${q(compass)}) || anchor_${id}) : null;`,
+            `${pad}if (target_${id}) {`,
+            `${pad}  smartClick(target_${id}${clickOptArg});`,
+            `${pad}} else {`,
+            `${pad}  console.warn(${q(`未找到控件：${label}`)});`,
+            `${pad}}`,
+          ].join("\n"),
+        );
+      }
+      break;
+    }
+    case "clickIfExists": {
+      const sel = nativeSelectorOf(p, "关闭");
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 1500)));
+      lines.push(
+        timeout > 0
+          ? `${pad}clickIfExists(${sel}, ${timeout});`
+          : `${pad}clickIfExists(${sel});`,
+      );
+      break;
+    }
+    case "clickAny": {
+      const by = String(p.by ?? "textContains").trim() || "textContains";
+      const arr = targetArrayJs(p.targets ?? "跳过, 关闭, 以后再说", by);
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 3000)));
+      lines.push(
+        timeout > 0 ? `${pad}clickAny(${arr}, ${timeout});` : `${pad}clickAny(${arr});`,
+      );
+      break;
+    }
+    case "scrollUntil": {
+      const sel = nativeSelectorOf(p, "目标项");
+      const dir = String(p.direction ?? "down").trim() || "down";
+      const maxSteps = Math.max(1, Math.min(100, Math.round(num(p, "maxSteps", 10))));
+      const method = String(p.method ?? "action").trim() || "action";
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 800)));
+      const rawVar = String(p.varName ?? "").trim();
+      const opts = [`direction: ${q(dir)}`, `maxSteps: ${maxSteps}`];
+      if (method !== "action") opts.push(`method: ${q(method)}`);
+      if (timeout > 0) opts.push(`timeout: ${timeout}`);
+      const call = `scrollUntil(${sel}, { ${opts.join(", ")} });`;
+      lines.push(rawVar ? `${pad}const ${ident(rawVar, "_found")} = ${call}` : `${pad}${call}`);
+      break;
+    }
+    case "typeInto": {
+      const sel = nativeSelectorOf(p, "搜索");
+      const textVal = String(p.text ?? "AutoJs6");
+      const clear = bool(p, "clear", true);
+      const submit = bool(p, "submit", false);
+      const verify = bool(p, "verify", true);
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 5000)));
+      const opts: string[] = [];
+      if (!clear) opts.push("clear: false");
+      if (submit) opts.push("submit: true");
+      if (!verify) opts.push("verify: false");
+      if (timeout > 0) opts.push(`timeout: ${timeout}`);
+      const optArg = opts.length > 0 ? `, { ${opts.join(", ")} }` : "";
+      lines.push(`${pad}typeInto(${sel}, ${q(textVal)}${optArg});`);
+      break;
+    }
+    case "dismissPopups": {
+      const arr = targetArrayJs(
+        p.targets ?? "跳过, 关闭, 暂不, 以后再说, 取消, 我知道了",
+        "content",
+      );
+      const once = bool(p, "once", false);
+      const maxRounds = Math.max(1, Math.min(20, Math.round(num(p, "maxRounds", 3))));
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 800)));
+      const opts = [`once: ${once}`];
+      if (!once) opts.push(`maxRounds: ${maxRounds}`);
+      if (timeout > 0) opts.push(`timeout: ${timeout}`);
+      lines.push(`${pad}dismissPopups(${arr}, { ${opts.join(", ")} });`);
+      break;
+    }
+    case "waitForStable": {
+      const sel = nativeSelectorOf(p, "首页");
+      const timeout = Math.max(500, Math.round(num(p, "timeout", 8000)));
+      lines.push(`${pad}waitForStable(${sel}, ${timeout}).sync();`);
+      break;
+    }
+    case "waitForGone": {
+      const sel = nativeSelectorOf(p, "加载中");
+      const timeout = Math.max(500, Math.round(num(p, "timeout", 10000)));
+      lines.push(`${pad}waitForGone(${sel}, ${timeout}).sync();`);
+      break;
+    }
+    case "launchAndWait": {
+      const pkg = String(p.pkg ?? "").trim() || "com.tencent.mm";
+      const timeout = Math.max(1000, Math.round(num(p, "timeout", 10000)));
+      const bringToFront = bool(p, "bringToFront", true);
+      const opts = [`timeout: ${timeout}`];
+      if (!bringToFront) opts.push("bringToFront: false");
+      lines.push(`${pad}launchAndWait(${q(pkg)}, { ${opts.join(", ")} });`);
+      break;
+    }
+    case "backUntil": {
+      const sel = nativeSelectorOf(p, "首页");
+      const maxTimes = Math.max(1, Math.min(30, Math.round(num(p, "maxTimes", 5))));
+      const delay = Math.max(100, Math.round(num(p, "delay", 600)));
+      lines.push(`${pad}backUntil(${sel}, { maxTimes: ${maxTimes}, delay: ${delay} });`);
+      break;
+    }
+    case "backToApp": {
+      const pkg = String(p.pkg ?? "").trim() || "com.tencent.mm";
+      const maxTimes = Math.max(1, Math.min(30, Math.round(num(p, "maxTimes", 5))));
+      const delay = Math.max(100, Math.round(num(p, "delay", 600)));
+      lines.push(`${pad}backToApp(${q(pkg)}, { maxTimes: ${maxTimes}, delay: ${delay} });`);
+      break;
+    }
+    case "toggleNode": {
+      const sel = nativeSelectorOf(p, "通知");
+      const checked = bool(p, "checked", true);
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 5000)));
+      lines.push(
+        timeout > 0
+          ? `${pad}toggle(${sel}, ${checked}, { timeout: ${timeout} });`
+          : `${pad}toggle(${sel}, ${checked});`,
+      );
+      break;
+    }
+    case "selectClick": {
+      const query = String(p.query ?? "").trim() || "clickable";
+      const timeout = Math.max(0, Math.round(num(p, "timeout", 5000)));
+      lines.push(
+        timeout > 0
+          ? `${pad}smartClick(select(${q(query)}), { timeout: ${timeout} });`
+          : `${pad}smartClick(select(${q(query)}));`,
+      );
+      break;
+    }
     case "swipe": {
       const duration = Math.max(1, num(p, "duration", 450));
       const dir = String(p.dir ?? "").trim();
@@ -404,7 +606,7 @@ function renderBlockLines(
       break;
     case "mailSend":
       pushText(
-        `${pad}// 需安装并配置 3-Stamp Mail 插件；请按已启用插件文档补全账户。\n${pad}mail.send(${q(p.to || "")}, ${q(p.subject || "AutoJs6")}, ${q(p.body || "运行完成")});`,
+        `${pad}// 需安装并启用 3-Stamp Mail 插件，并在插件页设置默认账户或先调用 mail.setDefault(...)。\n${pad}mail.send({ to: ${q(p.to || "")}, subject: ${q(p.subject || "AutoJs6")}, text: ${q(p.body || "运行完成")} });`,
       );
       break;
     case "rawJs":

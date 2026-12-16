@@ -16,6 +16,7 @@ const SYSTEM_PROMPT = [
   "For if/while conditions use only simple identifiers, literals, property access and boolean/comparison/arithmetic operators; never use function calls or global objects.",
   "For forOf.list use a simple identifier or a JSON array of scalar values. Keep the project concise and under 120 blocks.",
   "All block ids must be unique. Use the existing AutoJs6 Block DSL semantics; do not invent Block types.",
+  "Prefer AutoJs6 6.8.1 native blocks when appropriate: launchAndWait, dismissPopups, smartClick, clickIfExists, clickAny, typeInto, scrollUntil, waitForStable, waitForGone, backUntil, backToApp, toggleNode, selectClick.",
   `Blocks whose message starts with "${AI_OPAQUE_MARKER_PREFIX}" are locked recordings that cannot be regenerated. Keep every one of them exactly once, with the same id and message, and keep their relative order. Never add, remove, rename, or rewrite them; you may insert or edit typed blocks around them.`,
   "Locked markers are placeholders only; never put JavaScript, rawJs, or executable code in any block.",
 ].join("\n");

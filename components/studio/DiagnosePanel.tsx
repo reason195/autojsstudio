@@ -53,6 +53,28 @@ function buildAiFixPrompt(diagnostics: Diagnostic[]): string {
   return ["请在不改变脚本核心业务目标的前提下，修复以下静态诊断问题：", ...lines].join("\n");
 }
 
+const DIAG_CODE_LABELS: Record<string, string> = {
+  JS_PARSE_ERROR: "语法解析失败",
+  SCOPE_ANALYSIS_LIMIT: "作用域分析边界",
+  CONST_REASSIGN: "常量重赋值",
+  GLOBAL_SHADOW: "内置 API 遮蔽",
+  MATCHES_WHOLE_STRING: "Matches 整串误用",
+  UNDECLARED_ASSIGNMENT: "未声明赋值",
+  UNDEFINED_IDENTIFIER: "未声明标识符",
+  PLUGIN_MISSING: "插件缺失",
+  PLUGIN_UNKNOWN: "插件状态未知",
+  LOOP_NEVER_EXITS: "循环缺少退出",
+  LOOP_GUARD: "循环缺少等待/上限",
+  UNREACHABLE_CODE: "不可达代码",
+  IMAGE_LEAK: "图像未回收",
+  STATIC_LIMIT: "静态分析边界",
+};
+
+function formatDiagCodeLabel(code: string): string {
+  const cn = DIAG_CODE_LABELS[code];
+  return cn ? `${cn} · ${code}` : code;
+}
+
 export function DiagnosePanel({
   diagnostics,
   code,
@@ -82,7 +104,7 @@ export function DiagnosePanel({
       <StudioCard
         eyebrow="PRE-RUN DIAGNOSTICS"
         title="静态诊断"
-        subtitle="基于轻量 AST 与规则扫描：const 重赋值、插件依赖、循环无等待、图像回收。"
+        subtitle="对齐 AutoJs6 6.8.1：const 重赋值、内置 API 遮蔽、*Matches 整串误用、插件依赖、循环保护与图像回收。"
         right={
           diagnostics.length > 0 ? (
             <StudioButton
@@ -157,7 +179,9 @@ export function DiagnosePanel({
                 <View style={s.diagHead}>
                   <View style={s.diagMeta}>
                     <StatusBadge label={item.severity} tone={isError ? "error" : "warn"} />
-                    <AppText style={[s.diagCode, { color: accentColor }]}>{item.code}</AppText>
+                    <AppText style={[s.diagCode, { color: accentColor }]}>
+                      {formatDiagCodeLabel(item.code)}
+                    </AppText>
                   </View>
                   {item.line ? <AppText style={s.lineBadge}>L{item.line}</AppText> : null}
                 </View>

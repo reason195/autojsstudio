@@ -8,6 +8,7 @@ import {
 } from "../studio/tap-builder";
 import type { McpTool } from "./client";
 import { parseToolResultText } from "./device-info";
+import { classifyToolFailure } from "./error-codes";
 import type { McpSession } from "./session";
 import type { UiNode, UiSnapshot } from "./ui-tree";
 
@@ -94,10 +95,9 @@ function unwrapMcpPayload(result: unknown): unknown {
   return text;
 }
 
-function extractToolError(result: unknown): string | undefined {
-  if (isRecord(result) && result.isError === true) {
-    return parseToolResultText(result) || "设备 MCP 工具返回错误。";
-  }
+function extractToolError(toolName: string, result: unknown): string | undefined {
+  const classified = classifyToolFailure(toolName, result);
+  if (classified) return classified.message;
   return undefined;
 }
 
@@ -145,7 +145,7 @@ async function invokeDeviceTool(
       timeoutMs,
       signal,
     );
-    const err = extractToolError(raw);
+    const err = extractToolError(tool.name, raw);
     if (err) return { ok: false, raw, error: err };
     return { ok: true, raw };
   } catch (err) {
